@@ -315,6 +315,13 @@ impl Parse for AirFnsInput {
                     "logup_batch must be 1 or 2 under the supported degree bound",
                 ));
             }
+            // A pair multiplies two denominators by one cumsum mask: degree 3.
+            if batch >= max_degree {
+                return Err(syn::Error::new(
+                    lit.span(),
+                    "logup_batch: 2 requires max_degree: 3",
+                ));
+            }
             batch
         } else {
             1
@@ -5686,7 +5693,49 @@ mod tests {
         });
         assert!(lowered.is_err());
     }
+
+    #[rstest::rstest]
+    #[case::quadratic_singletons("max_degree: 2, logup_batch: 1,", true)]
+    #[case::quadratic_pairs("max_degree: 2, logup_batch: 2,", false)]
+    #[case::cubic_pairs("max_degree: 3, logup_batch: 2,", true)]
+    #[case::cubic_triples("max_degree: 3, logup_batch: 3,", false)]
+    fn test_logup_batch_fits_the_declared_degree(#[case] header: &str, #[case] accepted: bool) {
+        let source = format!("{header} fn identity(x) {{ return x; }}");
+
+        assert_eq!(syn::parse_str::<AirFnsInput>(&source).is_ok(), accepted);
+    }
+
+    // The enabler gate takes one degree, so a quadratic bound leaves gated
+    // bodies linear.
+    #[rstest::rstest]
+    #[case::quadratic_sum(2, "x + x", true)]
+    #[case::quadratic_product(2, "x * x", false)]
+    #[case::cubic_product(3, "x * x", true)]
+    fn test_gated_bodies_fit_the_declared_degree(
+        #[case] max_degree: usize,
+        #[case] body: &str,
+        #[case] accepted: bool,
+    ) {
+        let source = format!("max_degree: {max_degree}, fn function(x) {{ return {body}; }}");
+        let input: AirFnsInput = syn::parse_str(&source).expect("system parses");
+        let lowered = lower_fn(
+            &input.fns[0],
+            input.max_degree,
+            &HashMap::new(),
+            &HashMap::new(),
+            &HashMap::new(),
+            LowerFnOptions {
+                materialize_rets: false,
+                fixed_params: &std::collections::HashSet::new(),
+                vm_access_enabled: false,
+                materialize_relation_args: true,
+            },
+        );
+
+        assert_eq!(lowered.is_ok(), accepted);
+    }
 }
+
 #[cfg(test)]
 mod handwritten_access_tests {
     use super::*;

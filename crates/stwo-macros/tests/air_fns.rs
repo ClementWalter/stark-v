@@ -80,6 +80,48 @@ mod poseidon {
     }
 }
 
+mod quadratic {
+    stwo_macros::define_air_fns! {
+        max_degree: 2,
+
+        relation product(1);
+
+        fn affine(x) {
+            return 2 * x + 7;
+        }
+
+        fn poly(a, b) {
+            let c = affine(a);
+            constrain a * b - b * a;
+            assert a + b == b + a;
+            emit product(a + c);
+            consume product(a + c);
+            return (c + b, a - b);
+        }
+    }
+}
+
+mod quadratic_component {
+    stwo_macros::define_air_fns! {
+        max_degree: 2,
+        embedded: [],
+        embedded_component: true,
+        embedded_relations: crate::embedded_relation_bundle::Relations,
+        logup_batch: 1,
+
+        relation pass(1);
+        relation record(1);
+
+        fn guarded(value, active) {
+            constrain active * (1 - active);
+            constrain active * (1 - enabler);
+            emit(active) pass(value);
+            consume(active) record(value);
+            return value;
+        }
+    }
+}
+
 fn felt(value: u32) -> BaseField {
     BaseField::from_u32_unchecked(value)
 }
@@ -202,6 +244,53 @@ fn test_constraint_degrees_within_bound() {
         let max = degrees.iter().max().copied().unwrap_or(0);
         assert!(max <= 3, "{name} breaches the degree bound: {degrees:?}");
     }
+}
+
+macro_rules! max_constraint_degree {
+    ($eval:path, $relations:path) => {{
+        use stwo_constraint_framework::FrameworkEval;
+        use stwo_constraint_framework::expr::ExprEvaluator;
+
+        $eval {
+            log_size: 4,
+            relations: <$relations>::dummy(),
+        }
+        .evaluate(ExprEvaluator::new())
+        .constraint_degree_bounds()
+        .into_iter()
+        .max()
+    }};
+}
+
+#[rstest::rstest]
+#[case::affine(max_constraint_degree!(quadratic::affine::air::Eval, quadratic::AirFnRelations))]
+#[case::poly(max_constraint_degree!(quadratic::poly::air::Eval, quadratic::AirFnRelations))]
+#[case::component(max_constraint_degree!(
+    quadratic_component::component::air::Eval,
+    embedded_relation_bundle::Relations
+))]
+fn test_quadratic_constraints_reach_exactly_degree_two(#[case] degree: Option<usize>) {
+    assert_eq!(degree, Some(2));
+}
+
+#[test]
+fn test_quadratic_functions_compute_the_declared_values() {
+    let mut tables = quadratic::Tables::default();
+    let outputs = quadratic::call_poly(&mut tables, [felt(8), felt(5)]);
+
+    // affine(8) = 23.
+    assert_eq!(outputs, [felt(23 + 5), felt(8 - 5)]);
+}
+
+#[test]
+fn test_quadratic_functions_prove_and_verify() {
+    let mut tables = quadratic::Tables::default();
+    let inputs = [felt(8), felt(5)];
+    let outputs = quadratic::call_poly(&mut tables, inputs);
+    let activations = vec![quadratic::Activation::Poly { inputs, outputs }];
+    let proof = quadratic::prove_air_fns(tables, activations, PcsConfig::default());
+
+    assert!(quadratic::verify_air_fns(proof, PcsConfig::default()).is_ok());
 }
 
 fn run_poseidon_both(state: [u32; 16]) -> ([u32; 16], [u32; 16]) {

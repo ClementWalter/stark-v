@@ -130,8 +130,12 @@ fn parse_lookups(input: ParseStream) -> syn::Result<LookupsDef> {
             input.parse::<Token![:]>()?;
             let lit: syn::LitInt = input.parse()?;
             lookups.batch = lit.base10_parse()?;
-            if lookups.batch == 0 {
-                return Err(syn::Error::new(lit.span(), "batch size must be positive"));
+            // The interaction trace writes singletons and pairs only.
+            if !matches!(lookups.batch, 1 | 2) {
+                return Err(syn::Error::new(
+                    lit.span(),
+                    "batch must be 1 or 2 under the supported degree bound",
+                ));
             }
         } else {
             let entry: Expr = input.parse()?;
@@ -1156,12 +1160,8 @@ pub(crate) fn generate_lookup_macros(
         .collect();
     let finalize = if batch == 2 {
         quote! { $eval.finalize_logup_in_pairs(); }
-    } else if batch == 1 {
-        quote! { $eval.finalize_logup(); }
     } else {
-        // Per-fraction batch assignments, computed at expansion time.
-        let assignments: Vec<usize> = (0..n_entries).map(|entry| entry / batch).collect();
-        quote! { $eval.finalize_logup_batched(&vec![#(#assignments),*]); }
+        quote! { $eval.finalize_logup(); }
     };
 
     // Witness side: per-row entry evaluation through the same
@@ -2101,5 +2101,24 @@ fn generate_trace_tables_content(
         }
 
         #(#lookup_macros)*
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use syn::parse::Parser;
+
+    use super::parse_lookups;
+
+    #[rstest::rstest]
+    #[case::empty_batch("batch: 0", false)]
+    #[case::singletons("batch: 1", true)]
+    #[case::pairs("batch: 2", true)]
+    #[case::triples("batch: 3", false)]
+    fn test_lookups_accept_only_batches_within_the_degree_bound(
+        #[case] source: &str,
+        #[case] accepted: bool,
+    ) {
+        assert_eq!(parse_lookups.parse_str(source).is_ok(), accepted);
     }
 }
