@@ -344,3 +344,28 @@ macro_rules! test_lookup_e2e {
         }
     };
 }
+
+/// The guest with its halt-flag store replaced by `loop {}`, as in a panic
+/// that happens one instruction before the store.
+pub fn without_halt_flag_store(elf: &[u8]) -> Vec<u8> {
+    const JUMP_TO_SELF: u32 = 0x0000_006f;
+
+    let final_pc = runner::run_with_input(elf, &[], 10_000_000)
+        .expect("guest halts")
+        .final_pc;
+    let memory = runner::load_elf(elf).expect("guest ELF loads").memory;
+    let halt_sequence = [final_pc - 4, final_pc]
+        .map(|pc| memory.read_u32(pc).to_le_bytes())
+        .concat();
+    let offsets = elf
+        .windows(halt_sequence.len())
+        .enumerate()
+        .filter_map(|(offset, bytes)| (bytes == halt_sequence).then_some(offset))
+        .collect::<Vec<_>>();
+    let [offset] = offsets[..] else {
+        panic!("the halt sequence is not unique: {offsets:?}");
+    };
+    let mut patched = elf.to_vec();
+    patched[offset..offset + 4].copy_from_slice(&JUMP_TO_SELF.to_le_bytes());
+    patched
+}

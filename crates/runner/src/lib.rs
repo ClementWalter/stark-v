@@ -324,8 +324,6 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
         let prev_pc = cpu.pc;
 
         let inst = next_inst;
-        tracer.trace_instr_access(cpu.pc);
-
         // Early-exit on explicit self-loop sentinels (e.g., `jal x0, 0` used to halt tests).
         // Avoid tracing this noop instruction so the final trace doesn't contain a bogus row.
         let is_self_loop = match inst.opcode {
@@ -339,6 +337,9 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
         if is_self_loop {
             break cpu.pc;
         }
+
+        // Every fetch in the trace is matched by an executed row.
+        tracer.trace_instr_access(cpu.pc);
 
         // Update tracer clock before executing instruction
         tracer.clock += 1;
