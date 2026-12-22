@@ -1,15 +1,16 @@
 //! Semantic payload adapter for the recursion transcript.
 //!
 //! Each trusted payload slot has one fixed source class, item coordinate, and
-//! limb coordinate. Protocol and PCS words are constrained directly from
-//! verifier-owned constants. Statement and proof words are exported through
-//! a scoped input relation so later verification gadgets must use the same
-//! values that entered Fiat-Shamir. Fixed relation multiplicities account for
-//! semantic words that feed more than one verifier circuit.
+//! limb coordinate. Protocol words, PCS words and the preprocessed roots of
+//! the segment lanes are constrained directly from verifier-owned constants.
+//! Statement and proof words are exported through a scoped input relation so
+//! later verification gadgets must use the same values that entered
+//! Fiat-Shamir. Fixed relation multiplicities account for semantic words that
+//! feed more than one verifier circuit.
 
 use core::fmt;
 
-use air::digest::{M31Word, ProtocolId};
+use air::digest::{Digest8, M31Word, ProtocolId};
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::prover::backend::simd::SimdBackend;
@@ -34,6 +35,7 @@ const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 const DIGEST_WORDS: usize = 8;
 const QM31_WORDS: u32 = 4;
+const PREPROCESSED_TREE: u32 = 0;
 
 /// Non-interchangeable source classes for transcript payload words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -101,11 +103,19 @@ impl PayloadSource {
     }
 }
 
+/// Payload values the verifier owns; a proof that absorbs others is rejected.
+#[derive(Clone, Copy, Debug)]
+pub struct PayloadConstants {
+    pub protocol_id: ProtocolId,
+    pub vm_preprocessed_root: Digest8,
+    pub poseidon2_preprocessed_root: Digest8,
+    pub poseidon2_log_size: M31Word,
+}
+
 #[derive(Clone, Copy)]
 struct LaneContext<'a> {
     plan: &'a VerifierControlPlan,
-    protocol_words: &'a [M31Word; DIGEST_WORDS],
-    poseidon2_log_size: M31Word,
+    constants: &'a PayloadConstants,
     verifier_id: u32,
     segment_mask: u32,
     binary_mask: u32,
@@ -130,10 +140,22 @@ pub struct TranscriptPayloadPreprocessed {
 }
 
 impl TranscriptPayloadPreprocessed {
+    /// First limb of one lane's preprocessed-tree commitment.
+    #[cfg(test)]
+    pub(crate) fn preprocessed_root_row(&self, verifier_id: u32) -> usize {
+        self.rows
+            .iter()
+            .position(|row| {
+                row.fixed.verifier_id == verifier_id
+                    && row.fixed.source_kind == VerifierInputKind::Commitment.as_u32()
+                    && row.fixed.item_index == PREPROCESSED_TREE
+            })
+            .expect("every lane absorbs a preprocessed commitment")
+    }
+
     pub fn new(
         calls: &TranscriptCallPreprocessed,
-        protocol_id: ProtocolId,
-        poseidon2_log_size: M31Word,
+        constants: &PayloadConstants,
     ) -> Result<Self, TranscriptPayloadError> {
         let vm_layout = calls.vm_layout().clone();
         let poseidon2_layout = calls.poseidon2_layout().clone();
@@ -159,15 +181,13 @@ impl TranscriptPayloadPreprocessed {
             return Err(TranscriptPayloadError::LogSizeOutOfRange { log_size });
         }
 
-        let protocol_words = *protocol_id.digest().words();
         let mut rows = Vec::with_capacity(row_count);
         append_layout_rows(
             &mut rows,
             &vm_layout,
             LaneContext {
                 plan: calls.vm_plan(),
-                protocol_words: &protocol_words,
-                poseidon2_log_size,
+                constants,
                 verifier_id: SEGMENT_VERIFIER_ID,
                 segment_mask: 1,
                 binary_mask: 0,
@@ -178,8 +198,7 @@ impl TranscriptPayloadPreprocessed {
             &poseidon2_layout,
             LaneContext {
                 plan: calls.poseidon2_plan(),
-                protocol_words: &protocol_words,
-                poseidon2_log_size,
+                constants,
                 verifier_id: POSEIDON2_VERIFIER_ID,
                 segment_mask: 1,
                 binary_mask: 0,
@@ -190,8 +209,7 @@ impl TranscriptPayloadPreprocessed {
             &recursion_layout,
             LaneContext {
                 plan: calls.recursion_plan(),
-                protocol_words: &protocol_words,
-                poseidon2_log_size,
+                constants,
                 verifier_id: LEFT_RECURSION_VERIFIER_ID,
                 segment_mask: 0,
                 binary_mask: 1,
@@ -202,8 +220,7 @@ impl TranscriptPayloadPreprocessed {
             &recursion_layout,
             LaneContext {
                 plan: calls.recursion_plan(),
-                protocol_words: &protocol_words,
-                poseidon2_log_size,
+                constants,
                 verifier_id: RIGHT_RECURSION_VERIFIER_ID,
                 segment_mask: 0,
                 binary_mask: 1,
@@ -305,13 +322,7 @@ fn append_layout_rows(
             }
             let word_index = u32::try_from(word_index)
                 .map_err(|_| TranscriptPayloadError::WordIndexOutOfRange { word_index })?;
-            let source = payload_source(
-                lane.plan,
-                lane.protocol_words,
-                lane.poseidon2_log_size,
-                operation.step(),
-                index,
-            )?;
+            let source = payload_source(lane.plan, lane.constants, operation.step(), index)?;
             rows.push(PayloadRow {
                 fixed: TranscriptPayloadFixedRow {
                     row_mask: 1,
@@ -355,8 +366,7 @@ fn append_layout_rows(
 
 fn payload_source(
     plan: &VerifierControlPlan,
-    protocol_words: &[M31Word; DIGEST_WORDS],
-    poseidon2_log_size: M31Word,
+    constants: &PayloadConstants,
     step: VerifierStep,
     payload_index: u32,
 ) -> Result<PayloadSource, TranscriptPayloadError> {
@@ -375,7 +385,11 @@ fn payload_source(
     let source = match step {
         VerifierStep::BindProtocol => constant(
             VerifierInputKind::Protocol,
-            indexed_word("protocol", protocol_words, payload_index)?,
+            indexed_word(
+                "protocol",
+                constants.protocol_id.digest().words(),
+                payload_index,
+            )?,
         ),
         VerifierStep::BindStatement => dynamic(VerifierInputKind::Statement, 0, payload_index),
         VerifierStep::BindPcsParameters => constant(
@@ -388,7 +402,20 @@ fn payload_source(
         ),
         VerifierStep::AbsorbTraceCommitment { tree, .. } => {
             require_payload_width("commitment", payload_index, DIGEST_WORDS as u32)?;
-            dynamic(VerifierInputKind::Commitment, tree, payload_index)
+            // The preprocessed columns are the verifier's lookup tables, so
+            // their root is never the proof's to choose.
+            let trusted_root = match plan.schema() {
+                VerifierSchema::Vm => Some(&constants.vm_preprocessed_root),
+                VerifierSchema::Poseidon2 => Some(&constants.poseidon2_preprocessed_root),
+                VerifierSchema::Recursion => None,
+            };
+            match trusted_root {
+                Some(root) if tree == PREPROCESSED_TREE => constant(
+                    VerifierInputKind::Commitment,
+                    indexed_word("preprocessed root", root.words(), payload_index)?,
+                ),
+                _ => dynamic(VerifierInputKind::Commitment, tree, payload_index),
+            }
         }
         VerifierStep::VerifyAndAbsorbInteractionPow { .. } => {
             require_payload_width("interaction PoW nonce", payload_index, QM31_WORDS)?;
@@ -435,7 +462,10 @@ fn payload_source(
             }
             VerifierSchema::Poseidon2 => {
                 require_payload_width("Poseidon2 log size", payload_index, 1)?;
-                constant(VerifierInputKind::Poseidon2LogSize, poseidon2_log_size)
+                constant(
+                    VerifierInputKind::Poseidon2LogSize,
+                    constants.poseidon2_log_size,
+                )
             }
             VerifierSchema::Recursion => {
                 return Err(TranscriptPayloadError::UnexpectedPayload {
@@ -864,11 +894,12 @@ mod tests {
         .expect("active transcript layouts are valid");
         let preprocessing = TranscriptPayloadPreprocessed::new(
             &calls,
-            profile.manifest().protocol_id(),
-            M31Word::from(
-                u16::try_from(crate::profile::POSEIDON2_COMPONENT_LOG_SIZE)
-                    .expect("the active Poseidon2 log size fits u16"),
-            ),
+            &PayloadConstants {
+                protocol_id: profile.manifest().protocol_id(),
+                vm_preprocessed_root: profile.vm_preprocessed_root(),
+                poseidon2_preprocessed_root: profile.poseidon2_preprocessed_root(),
+                poseidon2_log_size: M31Word::ZERO,
+            },
         )
         .expect("active payload layout is valid");
         let active_nonce_rows = preprocessing
@@ -911,8 +942,12 @@ mod tests {
         let log_size = M31Word::from(11_u16);
         let source = payload_source(
             &plan,
-            &[M31Word::ZERO; DIGEST_WORDS],
-            log_size,
+            &PayloadConstants {
+                protocol_id: ProtocolId::from(Digest8::ZERO),
+                vm_preprocessed_root: Digest8::ZERO,
+                poseidon2_preprocessed_root: Digest8::ZERO,
+                poseidon2_log_size: log_size,
+            },
             VerifierStep::AbsorbPublicClaim,
             0,
         )

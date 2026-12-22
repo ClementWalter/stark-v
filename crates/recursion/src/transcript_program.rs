@@ -922,6 +922,7 @@ pub(crate) mod tests {
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
 
     use super::*;
+    use crate::control_air::{POSEIDON2_VERIFIER_ID, SEGMENT_VERIFIER_ID};
     use crate::kernel::{VerifierProgramSpec, VerifierSchema};
     use crate::protocol::{FixedProofShape, OptionalM31Word, PcsParameters};
     use crate::statement::{CompleteExecutionStatement, JobContext, MachineState, SpanStatement};
@@ -933,8 +934,9 @@ pub(crate) mod tests {
     };
     use crate::transcript_layout::TranscriptLayout;
     use crate::transcript_payload_air::{
-        TranscriptPayloadPreprocessed, TranscriptPayloadTable, eval as transcript_payload_eval,
-        gen_interaction_trace as gen_payload_interaction_trace, push_transcript_payloads,
+        PayloadConstants, TranscriptPayloadPreprocessed, TranscriptPayloadTable,
+        eval as transcript_payload_eval, gen_interaction_trace as gen_payload_interaction_trace,
+        push_transcript_payloads,
     };
     use crate::transcript_state_air::{
         TranscriptFrameStateTable, TranscriptStatePreprocessed, eval as transcript_state_eval,
@@ -966,6 +968,7 @@ pub(crate) mod tests {
     enum PayloadTamper {
         None,
         ProtocolConstant,
+        PreprocessedRoot { verifier_id: u32 },
         InactiveValue,
     }
 
@@ -1392,15 +1395,24 @@ pub(crate) mod tests {
         );
     }
 
+    /// The values the fixture executions absorb.
+    fn payload_constants() -> PayloadConstants {
+        PayloadConstants {
+            protocol_id: ProtocolId::from(digest(9)),
+            vm_preprocessed_root: digest(80),
+            poseidon2_preprocessed_root: digest(80),
+            poseidon2_log_size: word(180),
+        }
+    }
+
     fn assert_payload_constraints(kind: ProofKind, tamper: PayloadTamper) {
         let vm_plan = plan_for_schema(VerifierSchema::Vm, 1);
         let poseidon2_plan = plan_for_schema(VerifierSchema::Poseidon2, 1);
         let recursion_plan = plan_for_schema(VerifierSchema::Recursion, 1);
         let calls = TranscriptCallPreprocessed::new(&vm_plan, &poseidon2_plan, &recursion_plan)
             .expect("fixture plans occupy their canonical transcript lanes");
-        let preprocessing =
-            TranscriptPayloadPreprocessed::new(&calls, ProtocolId::from(digest(9)), word(180))
-                .expect("trusted payload slots have canonical semantic sources");
+        let preprocessing = TranscriptPayloadPreprocessed::new(&calls, &payload_constants())
+            .expect("trusted payload slots have canonical semantic sources");
         let segment = recording_execution_for(&vm_plan, 1);
         let poseidon2 = recording_execution_for(&poseidon2_plan, 1);
         let left = recording_execution_for(&recursion_plan, 1);
@@ -1423,6 +1435,9 @@ pub(crate) mod tests {
             PayloadTamper::None => {}
             PayloadTamper::ProtocolConstant | PayloadTamper::InactiveValue => {
                 table.value[0] = 1;
+            }
+            PayloadTamper::PreprocessedRoot { verifier_id } => {
+                table.value[preprocessing.preprocessed_root_row(verifier_id)] += 1;
             }
         }
 
@@ -1455,7 +1470,7 @@ pub(crate) mod tests {
         let word_preprocessing = TranscriptWordPreprocessed::new(&calls)
             .expect("trusted call layout has canonical word ownership");
         let payload_preprocessing =
-            TranscriptPayloadPreprocessed::new(&calls, ProtocolId::from(digest(9)), word(180))
+            TranscriptPayloadPreprocessed::new(&calls, &payload_constants())
                 .expect("trusted payload slots have canonical semantic sources");
         let execution = recording_execution_for(&vm_plan, 1);
         let poseidon2_execution = recording_execution_for(&poseidon2_plan, 1);
@@ -1666,9 +1681,8 @@ pub(crate) mod tests {
             &plan_for_schema(VerifierSchema::Recursion, 1),
         )
         .expect("fixture plans occupy their canonical transcript lanes");
-        let preprocessing =
-            TranscriptPayloadPreprocessed::new(&calls, ProtocolId::from(digest(9)), word(180))
-                .expect("trusted payload slots have canonical semantic sources");
+        let preprocessing = TranscriptPayloadPreprocessed::new(&calls, &payload_constants())
+            .expect("trusted payload slots have canonical semantic sources");
         assert_eq!(
             (
                 preprocessing.active_payload_count(kind),
@@ -1682,6 +1696,17 @@ pub(crate) mod tests {
     #[should_panic]
     fn protocol_payload_words_are_verifier_owned_constants() {
         assert_payload_constraints(ProofKind::SegmentLeaf, PayloadTamper::ProtocolConstant);
+    }
+
+    #[rstest]
+    #[case::vm(SEGMENT_VERIFIER_ID)]
+    #[case::poseidon2(POSEIDON2_VERIFIER_ID)]
+    #[should_panic]
+    fn segment_lanes_absorb_the_trusted_preprocessed_root(#[case] verifier_id: u32) {
+        assert_payload_constraints(
+            ProofKind::SegmentLeaf,
+            PayloadTamper::PreprocessedRoot { verifier_id },
+        );
     }
 
     #[rstest]

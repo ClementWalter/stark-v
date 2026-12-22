@@ -85,7 +85,7 @@ use crate::trace_merkle_air::{
 };
 use crate::transcript::{RecordingTranscriptBackend, TranscriptTrace};
 use crate::transcript_binding_air::{TranscriptCallPreprocessed, UniversalTranscriptWitness};
-use crate::transcript_payload_air::TranscriptPayloadPreprocessed;
+use crate::transcript_payload_air::{PayloadConstants, TranscriptPayloadPreprocessed};
 use crate::transcript_program::{
     JointInteractionContext, VerifierPublicClaim, VerifierTranscriptExecution,
     derive_interaction_seed, execute_fixed_transcript, execute_fixed_transcript_with_joint,
@@ -2867,8 +2867,12 @@ impl UniversalPreprocessing {
         );
         let transcript_payload = TranscriptPayloadPreprocessed::new(
             &transcript_calls,
-            manifest.protocol_id(),
-            poseidon2_log_size,
+            &PayloadConstants {
+                protocol_id: manifest.protocol_id(),
+                vm_preprocessed_root: profile.vm_preprocessed_root(),
+                poseidon2_preprocessed_root: profile.poseidon2_preprocessed_root(),
+                poseidon2_log_size,
+            },
         )
         .map_err(|error| stage("transcript-payload preprocessing", error))?;
         let relation_challenge = RelationChallengePreprocessed::new(vm_plan, recursion_plan)

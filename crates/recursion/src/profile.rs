@@ -131,7 +131,17 @@ pub const RECURSION_TRACE_PATH_COUNT: usize = COMMITMENT_TREE_COUNT * FRI_QUERY_
 pub const PROTOCOL_ID_WORDS: [u32; 8] = [
     1122088815, 199896233, 548794552, 565669788, 1855511304, 1221397337, 1681829803, 847892263,
 ];
-/// Digest of all ordered VM preprocessing identifiers and log sizes.
+/// Commitment to the VM lookup tables under the VM PCS parameters.
+///
+/// Pinned because committing the tables costs seconds; a test recomputes it.
+pub const VM_PREPROCESSED_ROOT_WORDS: [u32; 8] = [
+    895799480, 1052823049, 494170798, 313543217, 1817632886, 1439418344, 2097894864, 372538607,
+];
+/// Commitment to the empty preprocessed tree of the detached Poseidon2 proof.
+pub const POSEIDON2_PREPROCESSED_ROOT_WORDS: [u32; 8] = [
+    1845545950, 688808333, 646919410, 1071375230, 1203217412, 195412421, 76233378, 1064654244,
+];
+/// Digest of the VM preprocessing identifiers, log sizes and commitment roots.
 pub const VM_PREPROCESSING_WORDS: [u32; 8] = [
     1116674675, 115993613, 1828303903, 4516276, 1991287759, 768823330, 1822402021, 923054849,
 ];
@@ -251,6 +261,8 @@ pub struct FrozenProtocolProfile {
         FixedProofShape<POSEIDON2_TABLE_COUNT, COMMITMENT_TREE_COUNT, POSEIDON2_FRI_LAYER_COUNT>,
     recursion_program: RecursionAirProgram,
     vm_layout: VmPcsLayout,
+    vm_preprocessed_root: Digest8,
+    poseidon2_preprocessed_root: Digest8,
     plans: FrozenVerifierPlans,
 }
 
@@ -284,6 +296,15 @@ impl FrozenProtocolProfile {
 
     pub const fn vm_layout(&self) -> &VmPcsLayout {
         &self.vm_layout
+    }
+
+    /// The only VM lookup tables a leaf accepts a proof over.
+    pub const fn vm_preprocessed_root(&self) -> Digest8 {
+        self.vm_preprocessed_root
+    }
+
+    pub const fn poseidon2_preprocessed_root(&self) -> Digest8 {
+        self.poseidon2_preprocessed_root
     }
 
     pub const fn manifest(&self) -> &ValidatedFrozenProtocolManifest {
@@ -447,17 +468,23 @@ fn build_frozen_protocol_profile(
         .column_log_sizes()
         .first()
         .ok_or_else(|| ProfileError::at("recursion preprocessing", "missing tree zero"))?;
+    let vm_preprocessed_root = pinned_root("VM", VM_PREPROCESSED_ROOT_WORDS)?;
+    let poseidon2_preprocessed_root = pinned_root("Poseidon2", POSEIDON2_PREPROCESSED_ROOT_WORDS)?;
     let manifest = ProtocolManifest {
         version: ProtocolVersion(M31Word::from(PROTOCOL_VERSION)),
         hash_suite: hash_suite_digest(),
         vm_preprocessing: VmPreprocessingDigest::from(preprocessing_registry_digest(
             &vm_preprocessed_ids,
             &vm_preprocessed_log_sizes,
+            &[vm_preprocessed_root, poseidon2_preprocessed_root],
             VM_PREPROCESSING_HASH_DOMAIN,
         )?),
         recursion_preprocessing: RecursionPreprocessingDigest::from(preprocessing_registry_digest(
             &recursion_ids,
             recursion_preprocessed_log_sizes,
+            // This root commits to columns that hold the protocol identifier,
+            // so the statement carries it instead.
+            &[],
             RECURSION_PREPROCESSING_HASH_DOMAIN,
         )?),
         vm_air_program: VmAirProgramDigest::from(vm_plan.digest()),
@@ -480,6 +507,8 @@ fn build_frozen_protocol_profile(
         poseidon2_proof_shape,
         recursion_program,
         vm_layout,
+        vm_preprocessed_root,
+        poseidon2_preprocessed_root,
         plans,
     })
 }
@@ -785,6 +814,7 @@ fn validate_recursion_shape(
 fn preprocessing_registry_digest(
     ids: &[PreProcessedColumnId],
     log_sizes: &[u32],
+    roots: &[Digest8],
     domain: u16,
 ) -> Result<Digest8, ProfileError> {
     if ids.len() != log_sizes.len() {
@@ -806,7 +836,12 @@ fn preprocessing_registry_digest(
         ]);
         words.extend(id.id.bytes().map(|byte| M31Word::from(u16::from(byte))));
     }
+    words.extend(roots.iter().flat_map(|root| root.into_words()));
     Ok(poseidon2_hash_m31_words(&words, M31Word::from(domain)))
+}
+
+fn pinned_root(field: &'static str, words: [u32; 8]) -> Result<Digest8, ProfileError> {
+    Digest8::try_from(words).map_err(|error| ProfileError::at(field, error))
 }
 
 fn hash_suite_digest() -> HashSuiteDigest {
@@ -864,7 +899,10 @@ fn profile_word(value: u32) -> Result<M31Word, ProfileError> {
 mod tests {
     use air::poseidon2::{T, poseidon2_traced_state};
     use air::trace::Poseidon2Table;
+    use prover::poseidon2_channel::{Poseidon2M31MerkleChannel, Poseidon2M31MerkleHasher};
     use stwo::core::fields::m31::M31;
+    use stwo::prover::backend::simd::SimdBackend;
+    use stwo::prover::vcs_lifted::ops::MerkleOpsLifted;
 
     use super::*;
     use crate::protocol::CanonicalWords;
@@ -954,14 +992,51 @@ mod tests {
     fn every_vm_preprocessing_identifier_is_bound_by_the_registry_digest() {
         let ids = vm_preprocessed_column_ids();
         let logs = PreProcessedTrace::column_log_sizes();
-        let baseline = preprocessing_registry_digest(&ids, &logs, VM_PREPROCESSING_HASH_DOMAIN)
-            .expect("the VM preprocessing registry is valid");
+        let baseline =
+            preprocessing_registry_digest(&ids, &logs, &[], VM_PREPROCESSING_HASH_DOMAIN)
+                .expect("the VM preprocessing registry is valid");
         let mut changed = ids;
         changed[0].id.push('#');
         assert_ne!(
-            preprocessing_registry_digest(&changed, &logs, VM_PREPROCESSING_HASH_DOMAIN),
+            preprocessing_registry_digest(&changed, &logs, &[], VM_PREPROCESSING_HASH_DOMAIN),
             Ok(baseline)
         );
+    }
+
+    #[test]
+    fn the_vm_root_enters_the_registry_digest() {
+        let ids = vm_preprocessed_column_ids();
+        let logs = PreProcessedTrace::column_log_sizes();
+        let digest_of = |root| {
+            preprocessing_registry_digest(&ids, &logs, &[root], VM_PREPROCESSING_HASH_DOMAIN)
+        };
+        assert_ne!(
+            digest_of(digest(VM_PREPROCESSED_ROOT_WORDS)),
+            digest_of(Digest8::ZERO)
+        );
+    }
+
+    #[test]
+    fn the_pinned_vm_root_commits_to_the_vm_lookup_tables() {
+        let config = pcs_parameters()
+            .and_then(|pcs| {
+                pcs.validate()
+                    .map_err(|error| ProfileError::at("PCS", error))
+            })
+            .expect("the frozen PCS parameters are valid")
+            .config();
+        let tables = prover::preprocess_with_channel::<Poseidon2M31MerkleChannel>(config);
+        assert_eq!(
+            tables.commitment_root().map(|root| root.0),
+            Some(VM_PREPROCESSED_ROOT_WORDS)
+        );
+    }
+
+    #[test]
+    fn the_pinned_poseidon2_root_commits_to_no_column() {
+        let layers =
+            <SimdBackend as MerkleOpsLifted<Poseidon2M31MerkleHasher>>::build_leaves(&[], 0);
+        assert_eq!(layers[0].0, POSEIDON2_PREPROCESSED_ROOT_WORDS);
     }
 
     #[test]
@@ -970,12 +1045,12 @@ mod tests {
         let ids = recursion_preprocessed_column_ids();
         let logs = &profile.recursion_program().column_log_sizes()[0];
         let baseline =
-            preprocessing_registry_digest(&ids, logs, RECURSION_PREPROCESSING_HASH_DOMAIN)
+            preprocessing_registry_digest(&ids, logs, &[], RECURSION_PREPROCESSING_HASH_DOMAIN)
                 .expect("the recursion preprocessing registry is valid");
         let mut changed = ids;
         changed[0].id.push('#');
         assert_ne!(
-            preprocessing_registry_digest(&changed, logs, RECURSION_PREPROCESSING_HASH_DOMAIN),
+            preprocessing_registry_digest(&changed, logs, &[], RECURSION_PREPROCESSING_HASH_DOMAIN),
             Ok(baseline)
         );
     }

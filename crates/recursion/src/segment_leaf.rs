@@ -119,6 +119,40 @@ pub fn adapt_vm_segment_leaf(
     metadata: &SegmentRunMetadata,
     job: JobContext,
 ) -> Result<Box<VmSegmentLeafWire>, SegmentLeafError> {
+    validate_preprocessed_root(
+        "VM",
+        profile.vm_preprocessed_root(),
+        &proof.vm.stark_proof.commitments,
+    )?;
+    validate_preprocessed_root(
+        "Poseidon2",
+        profile.poseidon2_preprocessed_root(),
+        &proof.poseidon2.stark_proof.commitments,
+    )?;
+    adapt_over_any_preprocessing(profile, proof, metadata, job)
+}
+
+/// Refuses early what the recursion AIR refuses anyway.
+pub(crate) fn validate_preprocessed_root(
+    constituent: &'static str,
+    trusted: Digest8,
+    commitments: &[Poseidon2M31Hash],
+) -> Result<(), SegmentLeafError> {
+    let words = trusted.words().map(M31Word::as_u32);
+    if commitments.first().is_some_and(|root| root.0 == words) {
+        Ok(())
+    } else {
+        Err(SegmentLeafError::PreprocessedRootMismatch { constituent })
+    }
+}
+
+/// Adapts a proof without comparing its lookup tables with the trusted ones.
+pub(crate) fn adapt_over_any_preprocessing(
+    profile: &FrozenProtocolProfile,
+    proof: &SegmentProof<Poseidon2M31MerkleHasher>,
+    metadata: &SegmentRunMetadata,
+    job: JobContext,
+) -> Result<Box<VmSegmentLeafWire>, SegmentLeafError> {
     validate_runner_metadata(&proof.vm.public_data, metadata)?;
     if job.complete().protocol() != profile.manifest().protocol_id() {
         return Err(SegmentLeafError::ProtocolMismatch);
@@ -1160,6 +1194,9 @@ pub enum SegmentLeafError {
     Wire(WireError),
     MissingProverAuxiliaryData,
     PcsConfigMismatch,
+    PreprocessedRootMismatch {
+        constituent: &'static str,
+    },
     ComponentLogSizeMismatch,
     InteractionLogSizeMismatch,
     SharedRelationMismatch,
@@ -1247,6 +1284,10 @@ impl fmt::Display for SegmentLeafError {
             Self::PcsConfigMismatch => {
                 formatter.write_str("VM proof PCS configuration differs from the frozen profile")
             }
+            Self::PreprocessedRootMismatch { constituent } => write!(
+                formatter,
+                "{constituent} proof commits to other preprocessed columns than the profile"
+            ),
             Self::ComponentLogSizeMismatch => {
                 formatter.write_str("VM proof component log sizes differ from the frozen profile")
             }
@@ -1468,6 +1509,56 @@ pub(crate) mod tests {
     }
 
     fn build_real_fixture() -> Box<RealFixture> {
+        build_fixture(preprocess_with_channel::<Poseidon2M31MerkleChannel>)
+    }
+
+    /// Bitwise row of the unused operation id 3: no instruction looks it up.
+    const UNUSED_BITWISE_ROW: usize = 3 << 16;
+
+    /// Commits the VM lookup tables with one result cell of an unused bitwise
+    /// row changed, so an honest run still proves against the new root.
+    fn foreign_vm_preprocessing(
+        config: stwo::core::pcs::PcsConfig,
+    ) -> prover::Preprocessing<Poseidon2M31MerkleHasher> {
+        use stwo::prover::backend::Column;
+
+        let mut tables = prover::relations::PreProcessedTrace::new();
+        let result = tables
+            .ids
+            .iter()
+            .position(|id| id.id == "bitwise_result")
+            .expect("the bitwise table has a result column");
+        tables.trace[result]
+            .values
+            .set(UNUSED_BITWISE_ROW, BaseField::from(1_u32));
+        prover::preprocessed::preprocess_trace_with_channel::<Poseidon2M31MerkleChannel>(
+            config,
+            tables.ids,
+            tables.trace,
+        )
+    }
+
+    /// A real segment proven over `foreign_vm_preprocessing` and adapted to the leaf wire.
+    fn foreign_preprocessing_fixture() -> &'static RealFixture {
+        static FIXTURE: OnceLock<Box<RealFixture>> = OnceLock::new();
+        FIXTURE
+            .get_or_init(|| {
+                std::thread::Builder::new()
+                    .name("recursion-foreign-preprocessing-proof".into())
+                    .stack_size(32 * 1024 * 1024)
+                    .spawn(|| build_fixture(foreign_vm_preprocessing))
+                    .expect("foreign-preprocessing fixture thread starts")
+                    .join()
+                    .expect("foreign-preprocessing fixture thread completes")
+            })
+            .as_ref()
+    }
+
+    fn build_fixture(
+        preprocess: fn(
+            stwo::core::pcs::PcsConfig,
+        ) -> prover::Preprocessing<Poseidon2M31MerkleHasher>,
+    ) -> Box<RealFixture> {
         ensure_guest_built();
         let elf = std::fs::read(guest_bin_dir().join("commit_once"))
             .expect("read the checked-in test guest");
@@ -1489,7 +1580,7 @@ pub(crate) mod tests {
         )
         .expect("fixture public claim fits the frozen profile");
         let config = profile.manifest().vm_pcs().config();
-        let preprocessing = preprocess_with_channel::<Poseidon2M31MerkleChannel>(config);
+        let preprocessing = preprocess(config);
         let channel = crate::profiled_channel::ProfiledPoseidon2M31Channel::for_vm_proof(
             profile.vm_plan(),
             profile.manifest().protocol_id(),
@@ -1529,7 +1620,7 @@ pub(crate) mod tests {
             .finish()
             .expect("the Poseidon2 prover consumes the complete verifier transcript");
         let prover_draws = channel.vm.draws().to_vec();
-        let wire = adapt_vm_segment_leaf(&profile, &proof, &metadata, job)
+        let wire = adapt_over_any_preprocessing(&profile, &proof, &metadata, job)
             .expect("the real proof adapts to one fixed leaf");
         Box::new(RealFixture {
             profile,
@@ -1654,7 +1745,22 @@ pub(crate) mod tests {
 
     #[test]
     fn profiled_vm_proof_is_accepted_by_the_native_stwo_verifier() {
-        let fixture = real_fixture();
+        assert_eq!(
+            native_stwo_replay(real_fixture()),
+            (true, true, "Ok(())".to_owned(), Ok(()))
+        );
+    }
+
+    /// Replays the VM proof through the STWO verifier with the fixture's own
+    /// preprocessed root: PoW validity, layout match, verdict, transcript end.
+    fn native_stwo_replay(
+        fixture: &RealFixture,
+    ) -> (
+        bool,
+        bool,
+        String,
+        Result<(), crate::profiled_channel::ProfiledChannelError>,
+    ) {
         let claim_digest = crate::vm_public_claim::vm_public_claim_digest_from_words(
             fixture.wire.public_claim_words(),
             fixture.profile.public_claim_shape(),
@@ -1744,15 +1850,105 @@ pub(crate) mod tests {
             &mut commitment_scheme,
             fixture.proof.vm.stark_proof.clone(),
         );
-        assert_eq!(
-            (
-                interaction_pow_valid,
-                log_sizes_match,
-                format!("{verification:?}"),
-                channel.finish(),
+        (
+            interaction_pow_valid,
+            log_sizes_match,
+            format!("{verification:?}"),
+            channel.finish(),
+        )
+    }
+
+    /// How the universal leaf AIR treats one adapted segment proof.
+    #[derive(Debug, PartialEq, Eq)]
+    enum LeafVerdict {
+        Accepted,
+        RejectedByAssembler,
+        ConstraintsNotSatisfied,
+    }
+
+    fn leaf_verdict(fixture: &RealFixture) -> LeafVerdict {
+        let mut channel = prover::poseidon2_channel::Poseidon2M31Channel::default();
+        let relations = crate::universal_relations::UniversalRelations::draw(&mut channel);
+        let Ok(witness) = crate::universal_witness::assemble_segment_leaf(
+            &fixture.profile,
+            &fixture.wire,
+            &relations,
+        ) else {
+            return LeafVerdict::RejectedByAssembler;
+        };
+        // The constraint gate panics on the first component that rejects.
+        let accepted_components = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::recursion_air_program::assert_universal_constraints(
+                witness.traces(),
+                witness.preprocessing_ids(),
+                &relations,
+                witness.proof_kind(),
+                witness.component_log_sizes(),
+                witness.claimed_sums(),
+            )
+        }));
+        match accepted_components {
+            Ok(crate::roster::UNIVERSAL_COMPONENT_COUNT)
+                if witness.global_relation_sum().is_zero() =>
+            {
+                LeafVerdict::Accepted
+            }
+            _ => LeafVerdict::ConstraintsNotSatisfied,
+        }
+    }
+
+    #[test]
+    fn foreign_vm_preprocessing_has_another_commitment_root() {
+        let fixture = foreign_preprocessing_fixture();
+        let trusted = preprocess_with_channel::<Poseidon2M31MerkleChannel>(
+            fixture.profile.manifest().vm_pcs().config(),
+        );
+        assert_ne!(
+            fixture.proof.vm.stark_proof.commitments[0],
+            trusted
+                .commitment_root()
+                .expect("preprocessing has one root")
+        );
+    }
+
+    #[test]
+    fn the_adapter_refuses_a_vm_proof_over_foreign_preprocessed_columns() {
+        let fixture = foreign_preprocessing_fixture();
+        assert!(matches!(
+            adapt_vm_segment_leaf(
+                &fixture.profile,
+                &fixture.proof,
+                &fixture.metadata,
+                fixture.job
             ),
+            Err(SegmentLeafError::PreprocessedRootMismatch { constituent: "VM" })
+        ));
+    }
+
+    #[test]
+    fn vm_proof_over_foreign_preprocessing_is_a_valid_stark_for_its_own_root() {
+        assert_eq!(
+            native_stwo_replay(foreign_preprocessing_fixture()),
             (true, true, "Ok(())".to_owned(), Ok(()))
         );
+    }
+
+    #[test]
+    fn segment_leaf_rejects_a_vm_proof_over_foreign_preprocessed_columns() {
+        let _assembly_guard = universal_assembly_guard();
+        let fixture = foreign_preprocessing_fixture();
+        assert_ne!(
+            leaf_verdict(fixture),
+            LeafVerdict::Accepted,
+            "the leaf accepted a VM proof whose preprocessed root is {:?}",
+            fixture.proof.vm.stark_proof.commitments[0]
+        );
+    }
+
+    #[test]
+    fn segment_leaf_accepts_a_vm_proof_over_the_verifier_preprocessed_columns() {
+        let _assembly_guard = universal_assembly_guard();
+        assert_eq!(leaf_verdict(real_fixture()), LeafVerdict::Accepted);
     }
 
     #[test]

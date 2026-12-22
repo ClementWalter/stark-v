@@ -7,10 +7,10 @@
 //! statement, transcript-draw, AIR-challenge, and proof-input terms remain
 //! explicit verifier anchors.
 
-use air::digest::M31Word;
+use air::digest::{Digest8, M31Word};
 use air::trace::Poseidon2Table;
 use num_traits::Zero;
-use prover::poseidon2_channel::Poseidon2M31Channel;
+use prover::poseidon2_channel::{Poseidon2M31Channel, Poseidon2M31Hash};
 use stwo::core::channel::Channel;
 use stwo::core::fields::FieldExpOps;
 use stwo::core::fields::m31::M31;
@@ -27,6 +27,7 @@ use super::relation_challenge_air::{
     AIR_EVALUATION_CHALLENGE_SCOPE, RelationChallengePreprocessed, RelationChallengeTable,
     gen_interaction_trace as gen_relation_challenge_interaction, push_relation_challenges,
 };
+use super::segment_leaf::{SegmentLeafError, validate_preprocessed_root};
 use super::statement::SPAN_STATEMENT_CANONICAL_WORDS;
 use super::statement_input_air::VM_CLAIM_STATEMENT_SCOPE;
 use super::transcript::RecordingTranscriptBackend;
@@ -745,4 +746,22 @@ fn vm_leaf_public_boundary_closure_is_challenge_independent() {
     let mut channel = Poseidon2M31Channel::default();
     channel.mix_u32s(&[1]);
     assert_eq!(leaf_binding_relation_sum(channel), SecureField::zero());
+}
+
+#[test]
+fn the_adapter_accepts_the_trusted_preprocessed_root() {
+    let trusted = Digest8::try_from([7; 8]).expect("small words are canonical");
+    assert_eq!(
+        validate_preprocessed_root("VM", trusted, &[Poseidon2M31Hash([7; 8])]),
+        Ok(())
+    );
+}
+
+#[test]
+fn the_adapter_refuses_another_preprocessed_root() {
+    let trusted = Digest8::try_from([7; 8]).expect("small words are canonical");
+    assert_eq!(
+        validate_preprocessed_root("VM", trusted, &[Poseidon2M31Hash([7, 7, 7, 7, 7, 7, 7, 8])]),
+        Err(SegmentLeafError::PreprocessedRootMismatch { constituent: "VM" })
+    );
 }
