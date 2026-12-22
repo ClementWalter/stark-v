@@ -743,8 +743,6 @@ fn constrain_add_constant_u32(
     addend: u32,
     output: [Rec; 2],
 ) {
-    let expected = raw_input.checked_add(addend);
-    let raw_output = expected.unwrap_or(0);
     let input_low = raw_input & U16_MAX;
     let add_low = addend & U16_MAX;
     let carry_value = u32::from(input_low + add_low >= U16_BASE);
@@ -759,13 +757,6 @@ fn constrain_add_constant_u32(
     builder.constrain(
         gate,
         input[1].clone() + constant(addend >> 16) + carry - output[1].clone(),
-    );
-    if expected.is_none() {
-        builder.constrain(gate, constant(1));
-    }
-    debug_assert_eq!(
-        raw_output,
-        (raw_output & U16_MAX) | ((raw_output >> 16) << 16)
     );
 }
 
@@ -1092,6 +1083,38 @@ pub(crate) mod tests {
         claim[address] = M31Word::try_from(claim[address].as_u32() + 4)
             .expect("tampered fixture address remains canonical M31");
         assert_ne!(circuit(&claim, &statement).nonzero_output_count(), 0);
+    }
+
+    /// Claims two data words whose second address passes `u32::MAX`.
+    fn overflowing_address_circuit() -> VmPublicClaimSemanticsCircuit {
+        let (mut claim, statement) = valid_words();
+        let output_count = claim_layout::output_word_count_start(shape());
+        for start in [claim_layout::HEADER_OUTPUT_WORD_COUNT_START, output_count] {
+            claim[start] = M31Word::from(3);
+        }
+        for start in [
+            claim_layout::OUTPUT_DATA_ADDRESS_START,
+            claim_layout::output_slot_address_start(shape(), 1),
+        ] {
+            claim[start] = M31Word::from(0xfffc);
+            claim[start + 1] = M31Word::from(0xffff);
+        }
+        claim[claim_layout::output_slot_present(shape(), 2)] = M31Word::from(1);
+        circuit(&claim, &statement)
+    }
+
+    #[rstest]
+    fn an_overflowing_output_address_fails() {
+        assert_ne!(overflowing_address_circuit().nonzero_output_count(), 0);
+    }
+
+    #[rstest]
+    fn an_overflowing_output_address_keeps_the_circuit_structure() {
+        let (claim, statement) = valid_words();
+        assert_eq!(
+            overflowing_address_circuit().circuit().outputs(),
+            circuit(&claim, &statement).circuit().outputs()
+        );
     }
 
     #[rstest]
