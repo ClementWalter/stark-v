@@ -304,6 +304,9 @@ The finished system must preserve all of these properties:
 - Every opened value is bound to an authenticated trace or FRI path.
 - Every public LogUp term is accumulated, and the global relation sum is zero.
 - A segment leaf binds the VM public claim to exactly one height-zero span.
+- The claim circuit only keeps the COMMIT count and last COMMIT clock canonical.
+  The `journal` relation fixes both: they end the chain of COMMIT rows, whose
+  clocks are the execution clocks of the segment.
 - A binary node verifies both children, checks adjacency, and exposes only the
   unique folded parent statement.
 - Empty leaves can only pad slots beyond the declared segment count.
