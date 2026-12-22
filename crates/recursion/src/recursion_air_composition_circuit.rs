@@ -12,6 +12,7 @@ use stwo::core::fields::FieldExpOps;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::{SECURE_EXTENSION_DEGREE, SecureField};
 
+use crate::air_program::AirProgramError;
 use crate::air_relation_parameters::{
     AirRelationParameterError, RELATION_CHALLENGE_WORD_COUNT, RelationChallengeCircuit,
     bind_relation_parameters,
@@ -19,7 +20,7 @@ use crate::air_relation_parameters::{
 use crate::oods_circuit::{OodsCircuitError, oods_point_from_seed};
 use crate::protocol::CanonicalTag;
 use crate::recorder::{CircuitBuilder, ConstraintCircuit, Rec};
-use crate::recursion_air_program::{RecursionAirProgram, RecursionAirProgramError};
+use crate::recursion_air_program::{RecursionAirProgram, };
 use crate::roster::{UNIVERSAL_COMPONENT_COUNT, UniversalComponentLogSizes};
 use crate::statement::{SPAN_STATEMENT_CANONICAL_WORDS, canonical_layout};
 use crate::statement_input_air::PARENT_STATEMENT_SCOPE;
@@ -441,7 +442,7 @@ fn compose_secure(values: [Rec; SECURE_VALUE_WORD_COUNT]) -> Rec {
 /// Invalid child-composition profile, input assignment, or AIR evaluation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum RecursionAirCompositionCircuitError {
-    Program(RecursionAirProgramError),
+    Program(AirProgramError),
     Relation(AirRelationParameterError),
     Oods(OodsCircuitError),
     ProgramGeometryMismatch,
@@ -458,8 +459,8 @@ impl fmt::Display for RecursionAirCompositionCircuitError {
 
 impl std::error::Error for RecursionAirCompositionCircuitError {}
 
-impl From<RecursionAirProgramError> for RecursionAirCompositionCircuitError {
-    fn from(error: RecursionAirProgramError) -> Self {
+impl From<AirProgramError> for RecursionAirCompositionCircuitError {
+    fn from(error: AirProgramError) -> Self {
         Self::Program(error)
     }
 }

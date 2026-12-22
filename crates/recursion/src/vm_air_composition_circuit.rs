@@ -19,9 +19,8 @@ use super::air_relation_parameters::{
     bind_relation_parameters,
 };
 use super::oods_circuit::{OodsCircuitError, oods_point_from_seed};
-use super::vm_air_program::{
-    Poseidon2AirProgram, VM_AIR_COMPONENT_COUNT, VmAirProgram, VmAirProgramError,
-};
+use super::vm_air_program::{Poseidon2AirProgram, VM_AIR_COMPONENT_COUNT, VmAirProgram};
+use crate::air_program::AirProgramError;
 use crate::recorder::{CircuitBuilder, ConstraintCircuit, Rec};
 
 /// Base-field words in one secure-field verifier value.
@@ -543,13 +542,13 @@ pub enum VmAirCompositionCircuitError {
     ClaimedSumCountMismatch { expected: usize, actual: usize },
     RelationChallengeCountMismatch { expected: usize, actual: usize },
     CountOutOfRange { field: &'static str, value: usize },
-    Program(VmAirProgramError),
+    Program(AirProgramError),
     RelationParameters(AirRelationParameterError),
     Oods(OodsCircuitError),
 }
 
-impl From<VmAirProgramError> for VmAirCompositionCircuitError {
-    fn from(value: VmAirProgramError) -> Self {
+impl From<AirProgramError> for VmAirCompositionCircuitError {
+    fn from(value: AirProgramError) -> Self {
         Self::Program(value)
     }
 }

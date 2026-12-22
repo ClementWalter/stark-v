@@ -1,7 +1,10 @@
 //! Shared typed fixtures for recursion component tests.
 
 use air::digest::{Digest8, IoDigest, M31Word, MemoryDigest, ProgramDigest, ProtocolId};
+use stwo::core::fields::qm31::SecureField;
+use stwo::core::pcs::TreeVec;
 
+use super::air_program::SampleCoordinate;
 use super::statement::{
     CompleteExecutionStatement, EdgeClaim, ExecutedSpan, JobContext, MachineState, SpanStatement,
 };
@@ -92,4 +95,25 @@ pub(crate) fn two_empty() -> (SpanStatement, SpanStatement, SpanStatement) {
     let right = SpanStatement::empty_leaf(job, 7).expect("slot seven is suffix padding");
     let parent = SpanStatement::fold(&left, &right).expect("padding children fold");
     (left, right, parent)
+}
+
+/// Rebuilds STWO's nested sample trees from the flat sampled-value order.
+pub(crate) fn inflate_samples(
+    coordinates: &[SampleCoordinate],
+    values: &[SecureField],
+) -> TreeVec<Vec<Vec<SecureField>>> {
+    let tree_count = coordinates
+        .iter()
+        .map(|coordinate| coordinate.tree)
+        .max()
+        .expect("every AIR has sampled columns")
+        + 1;
+    let mut samples = TreeVec::new(vec![Vec::new(); tree_count]);
+    for (coordinate, &value) in coordinates.iter().zip(values) {
+        if samples[coordinate.tree].len() <= coordinate.column {
+            samples[coordinate.tree].resize(coordinate.column + 1, Vec::new());
+        }
+        samples[coordinate.tree][coordinate.column].push(value);
+    }
+    samples
 }

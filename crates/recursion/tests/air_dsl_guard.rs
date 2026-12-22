@@ -380,6 +380,30 @@ fn every_reachable_air_owner_uses_only_the_direct_dsl() {
 }
 
 #[test]
+fn circuit_row_evaluation_has_one_owner() {
+    // A second dynamic-relation evaluator could replay a roster in an order
+    // that differs from the shared sample layout.
+    assert_eq!(
+        recursion_sources_implementing("DynamicRelationEvalAtRow"),
+        vec!["air_program.rs"]
+    );
+}
+
+#[test]
+fn sample_layouts_are_resolved_only_by_the_shared_program() {
+    let calls = recursion_sources()
+        .into_iter()
+        .filter(|(name, source)| {
+            // Component tests rebuild the layout from STWO as an oracle.
+            let production = source.split("#[cfg(test)]").next().unwrap_or(source);
+            name != "air_program.rs" && production.contains(".mask_points(")
+        })
+        .map(|(name, _)| name)
+        .collect::<Vec<_>>();
+    assert!(calls.is_empty(), "restated sample layouts: {calls:#?}");
+}
+
+#[test]
 fn opcode_runners_do_not_construct_manual_air_rows() {
     let ops = workspace_root().join("crates/runner/src/ops");
     let violations = fs::read_dir(ops)
@@ -480,6 +504,46 @@ fn module_source(module: &[&str]) -> String {
         .map(|depth| format!("crates/{package}/src/{}.rs", segments[..depth].join("/")))
         .find(|source| workspace_root().join(source).is_file())
         .unwrap_or_else(|| panic!("no source file owns module {}", module.join("::")))
+}
+
+fn recursion_sources() -> Vec<(String, String)> {
+    let mut sources = fs::read_dir(workspace_root().join("crates/recursion/src"))
+        .expect("read recursion source directory")
+        .map(|entry| entry.expect("read recursion source entry").path())
+        .filter(|path| path.extension().is_some_and(|extension| extension == "rs"))
+        .map(|path| {
+            let name = path
+                .file_name()
+                .expect("source files are named")
+                .to_string_lossy()
+                .into_owned();
+            let source = fs::read_to_string(&path).expect("read recursion source");
+            (name, source)
+        })
+        .collect::<Vec<_>>();
+    sources.sort();
+    sources
+}
+
+fn recursion_sources_implementing(trait_name: &str) -> Vec<String> {
+    recursion_sources()
+        .into_iter()
+        .filter(|(name, source)| {
+            syn::parse_file(source)
+                .unwrap_or_else(|error| panic!("failed to parse {name}: {error}"))
+                .items
+                .iter()
+                .any(|item| match item {
+                    Item::Impl(item_impl) => item_impl
+                        .trait_
+                        .as_ref()
+                        .and_then(|(_, path, _)| path.segments.last())
+                        .is_some_and(|segment| segment.ident == trait_name),
+                    _ => false,
+                })
+        })
+        .map(|(name, _)| name)
+        .collect()
 }
 
 fn inspect_source(relative_path: &str) -> SourceInspection {

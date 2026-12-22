@@ -17,9 +17,10 @@ use stwo::core::fields::qm31::{SECURE_EXTENSION_DEGREE, SecureField};
 use stwo::core::fields::{ComplexConjugate, FieldExpOps};
 use stwo::core::poly::circle::{CanonicCoset, MAX_CIRCLE_DOMAIN_LOG_SIZE};
 
+use super::air_program::SampleCoordinate;
 use super::oods_circuit::{OodsCircuitError, OodsPointCircuit, oods_point_from_seed};
 use super::protocol::{FixedProofShape, ProofShapeError, ValidatedPcsParameters};
-use super::vm_air_program::{Poseidon2AirProgram, SampleCoordinate, VmAirProgram};
+use super::vm_air_program::{Poseidon2AirProgram, VmAirProgram};
 use super::vm_pcs_layout::VmPcsLayout;
 use crate::recorder::{CircuitBuilder, ConstraintCircuit, Rec};
 

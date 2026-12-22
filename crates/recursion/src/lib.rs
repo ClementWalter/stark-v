@@ -12,6 +12,7 @@
 #![allow(clippy::too_many_arguments)] // generated table push takes one arg per column
 
 pub mod air_expression_circuit;
+pub mod air_program;
 pub mod air_relation_parameters;
 pub mod circuit;
 pub mod control_air;

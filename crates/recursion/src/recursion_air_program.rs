@@ -14,17 +14,12 @@
 //! program over circuit wires via [`super::air_expression_circuit`], avoiding
 //! any separately transcribed constraint system.
 
-use core::fmt;
 use std::collections::HashMap;
 
-use air::relation_eval::DynamicRelationFrameworkEval;
-use num_traits::{One, Zero};
-use stwo::core::Fraction;
-use stwo::core::circle::{CirclePoint, CirclePointIndex};
+use num_traits::Zero;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::{SECURE_EXTENSION_DEGREE, SecureField};
+use stwo::core::fields::qm31::SecureField;
 use stwo::core::pcs::{TreeSubspan, TreeVec};
-use stwo::core::poly::circle::{MAX_CIRCLE_DOMAIN_LOG_SIZE, MIN_CIRCLE_DOMAIN_LOG_SIZE};
 use stwo::prover::ComponentProver;
 use stwo::prover::backend::Column;
 use stwo::prover::backend::simd::SimdBackend;
@@ -34,7 +29,7 @@ use stwo_constraint_framework::expr::degree::NamedExprs;
 use stwo_constraint_framework::expr::{BaseExpr, ColumnExpr, ExprEvaluator};
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 use stwo_constraint_framework::{
-    EvalAtRow, FrameworkComponent, FrameworkEval, PREPROCESSED_TRACE_IDX, TraceLocationAllocator,
+    FrameworkComponent, FrameworkEval, PREPROCESSED_TRACE_IDX, TraceLocationAllocator,
     assert_constraints_on_trace,
 };
 
@@ -63,16 +58,17 @@ pub(crate) fn constraint_degree_bounds_with_preprocessed(
 }
 
 use super::air_expression_circuit::{
-    AirExpressionError, AirExpressionInputs, accumulate_air_constraints, evaluate_air_expressions,
+    AirExpressionInputs, accumulate_air_constraints, evaluate_air_expressions,
 };
-use super::oods_circuit::{
-    OodsCircuitError, OodsPointCircuit, combine_split_composition, coset_vanishing_inverse,
+use super::air_program::{
+    AirEvaluation, AirProgram, AirProgramError, ComponentProgram, CompositionInputs,
+    MaskConsumptionRecorder, SampleCoordinate, validate_component_log_sizes,
 };
 use super::roster::{
     PerComponent, UNIVERSAL_COMPONENT_COUNT, UNIVERSAL_COMPONENT_NAMES, UniversalComponentLogSizes,
 };
+use super::oods_circuit::OodsPointCircuit;
 use super::universal_relations::UniversalRelations;
-use super::vm_air_program::SampleCoordinate;
 use super::wire::ProofKind;
 use crate::recorder::Rec;
 
@@ -192,96 +188,6 @@ pub(crate) fn universal_components(
     }
 }
 
-/// Records the exact mask-consumption order of one component's `evaluate`.
-///
-/// `ExprEvaluator` indexes formal columns with a counter shared across all
-/// interaction trees, so the circuit binding needs the interleaved call order
-/// to map each formal column back to its tree position. Running the same
-/// `evaluate` against this recorder yields the authoritative order; it also
-/// replaces `InfoEvaluator` for constraint counts and preprocessed usage.
-#[derive(Default)]
-struct MaskConsumptionRecorder {
-    consumption: Vec<(usize, Vec<isize>)>,
-    preprocessed_columns: Vec<PreProcessedColumnId>,
-    n_constraints: usize,
-    open_fracs: usize,
-}
-
-impl MaskConsumptionRecorder {
-    fn mask_offsets(&self) -> TreeVec<Vec<Vec<isize>>> {
-        let mut offsets = TreeVec::new(vec![]);
-        for (interaction, column) in &self.consumption {
-            if offsets.len() <= *interaction {
-                offsets.0.resize_with(interaction + 1, Vec::new);
-            }
-            offsets[*interaction].push(column.clone());
-        }
-        offsets
-    }
-}
-
-impl EvalAtRow for MaskConsumptionRecorder {
-    type F = BaseField;
-    type EF = SecureField;
-
-    fn next_interaction_mask<const N: usize>(
-        &mut self,
-        interaction: usize,
-        offsets: [isize; N],
-    ) -> [Self::F; N] {
-        self.consumption.push((interaction, offsets.to_vec()));
-        [BaseField::zero(); N]
-    }
-
-    fn get_preprocessed_column(&mut self, column: PreProcessedColumnId) -> Self::F {
-        self.preprocessed_columns.push(column);
-        BaseField::zero()
-    }
-
-    fn add_constraint<G>(&mut self, _constraint: G)
-    where
-        Self::EF: core::ops::Mul<G, Output = Self::EF> + From<G>,
-    {
-        self.n_constraints += 1;
-    }
-
-    fn combine_ef(_values: [Self::F; SECURE_EXTENSION_DEGREE]) -> Self::EF {
-        SecureField::zero()
-    }
-
-    fn write_logup_frac(&mut self, _fraction: Fraction<Self::EF, Self::EF>) {
-        self.open_fracs += 1;
-    }
-
-    fn finalize_logup_batched(&mut self, batching: &Vec<usize>) {
-        assert_eq!(batching.len(), self.open_fracs);
-        let last_batch = *batching.iter().max().expect("LogUp requires a fraction");
-        for _ in 0..last_batch {
-            self.next_extension_interaction_mask(
-                stwo_constraint_framework::INTERACTION_TRACE_IDX,
-                [0],
-            );
-            self.n_constraints += 1;
-        }
-        self.next_extension_interaction_mask(
-            stwo_constraint_framework::INTERACTION_TRACE_IDX,
-            [-1, 0],
-        );
-        self.n_constraints += 1;
-        self.open_fracs = 0;
-    }
-
-    fn finalize_logup(&mut self) {
-        let batches = (0..self.open_fracs).collect();
-        self.finalize_logup_batched(&batches)
-    }
-
-    fn finalize_logup_in_pairs(&mut self) {
-        let batches = (0..self.open_fracs).map(|index| index / 2).collect();
-        self.finalize_logup_batched(&batches)
-    }
-}
-
 /// How one component's composition contribution is evaluated over wires.
 ///
 /// Every standard protocol component compiles to a formal expression program
@@ -297,44 +203,14 @@ enum ComponentEvaluation {
     Poseidon2(Box<air::poseidon2::component::air::Eval>),
 }
 
-struct RecursionComponentProgram {
-    name: &'static str,
-    log_size: u32,
-    constraint_count: usize,
-    sampled_mask: TreeVec<Vec<Vec<usize>>>,
-    mask_offsets: TreeVec<Vec<Vec<isize>>>,
-    preprocessed_column_ids: Vec<PreProcessedColumnId>,
-    evaluation: ComponentEvaluation,
-}
-
-struct UnresolvedComponentProgram {
-    name: &'static str,
-    log_size: u32,
-    constraint_count: usize,
-    sampled_mask: TreeVec<Vec<Vec<UnresolvedSample>>>,
-    mask_offsets: TreeVec<Vec<Vec<isize>>>,
-    preprocessed_column_ids: Vec<PreProcessedColumnId>,
-    evaluation: ComponentEvaluation,
-}
-
-#[derive(Clone, Copy, Debug)]
-struct UnresolvedSample {
-    tree: usize,
-    column: usize,
-    point: usize,
+/// The universal components at one fixed log-size profile.
+pub struct UniversalRoster {
+    component_log_sizes: UniversalComponentLogSizes,
+    evaluations: Vec<ComponentEvaluation>,
 }
 
 /// Verifier-owned universal component program and exact STWO sample layout.
-pub struct RecursionAirProgram {
-    component_log_sizes: UniversalComponentLogSizes,
-    components: Vec<RecursionComponentProgram>,
-    column_log_sizes: TreeVec<Vec<u32>>,
-    sample_coordinates: Vec<SampleCoordinate>,
-    sample_point_offsets: Vec<CirclePointIndex>,
-    composition_samples: [usize; COMPOSITION_SAMPLE_COUNT],
-    max_log_degree_bound: u32,
-    air_instruction_count: usize,
-}
+pub type RecursionAirProgram = AirProgram<UniversalRoster>;
 
 impl RecursionAirProgram {
     /// Compiles one fixed universal log-size profile into a compact mask map.
@@ -347,7 +223,7 @@ impl RecursionAirProgram {
     pub fn new(
         component_log_sizes: UniversalComponentLogSizes,
         preprocessed_ids: &[PreProcessedColumnId],
-    ) -> Result<Self, RecursionAirProgramError> {
+    ) -> Result<Self, AirProgramError> {
         Self::build(
             component_log_sizes,
             preprocessed_ids,
@@ -362,7 +238,7 @@ impl RecursionAirProgram {
         component_log_sizes: UniversalComponentLogSizes,
         preprocessed_ids: &[PreProcessedColumnId],
         proof_kind: ProofKind,
-    ) -> Result<Self, RecursionAirProgramError> {
+    ) -> Result<Self, AirProgramError> {
         Self::build(component_log_sizes, preprocessed_ids, proof_kind, None)
     }
 
@@ -371,7 +247,7 @@ impl RecursionAirProgram {
         component_log_sizes: UniversalComponentLogSizes,
         preprocessed_ids: &[PreProcessedColumnId],
         max_log_degree_bound: u32,
-    ) -> Result<Self, RecursionAirProgramError> {
+    ) -> Result<Self, AirProgramError> {
         Self::build(
             component_log_sizes,
             preprocessed_ids,
@@ -385,16 +261,8 @@ impl RecursionAirProgram {
         preprocessed_ids: &[PreProcessedColumnId],
         proof_kind: ProofKind,
         requested_max_log_degree_bound: Option<u32>,
-    ) -> Result<Self, RecursionAirProgramError> {
-        for (component, log_size) in component_log_sizes.iter().copied().enumerate() {
-            if !(MIN_CIRCLE_DOMAIN_LOG_SIZE..=MAX_CIRCLE_DOMAIN_LOG_SIZE).contains(&log_size) {
-                return Err(RecursionAirProgramError::ComponentLogSizeOutOfRange {
-                    component,
-                    log_size,
-                });
-            }
-        }
-
+    ) -> Result<Self, AirProgramError> {
+        validate_component_log_sizes(&UNIVERSAL_COMPONENT_NAMES, &component_log_sizes)?;
         let relations = UniversalRelations::dummy();
         let mut allocator = TraceLocationAllocator::new_with_preprocessed_columns(preprocessed_ids);
         let mut collector = RosterCollector::default();
@@ -405,112 +273,33 @@ impl RecursionAirProgram {
             &component_log_sizes,
             &PerComponent::default(),
         );
-        let RosterCollector {
-            components,
-            component_refs,
-            constraint_checkers: _,
-        } = collector;
-        if components.len() != UNIVERSAL_COMPONENT_COUNT {
-            return Err(RecursionAirProgramError::ComponentCountMismatch {
+        if collector.components.len() != UNIVERSAL_COMPONENT_COUNT {
+            return Err(AirProgramError::ComponentCountMismatch {
                 expected: UNIVERSAL_COMPONENT_COUNT,
-                actual: components.len(),
+                actual: collector.components.len(),
             });
         }
 
-        let core_components = stwo::core::air::Components {
-            components: component_refs
-                .iter()
-                .map(|component| component.as_verifier())
-                .collect(),
-            n_preprocessed_columns: preprocessed_ids.len(),
-        };
-        let composition_log_degree_bound = core_components.composition_log_degree_bound();
-        let minimum_max_log_degree_bound = composition_log_degree_bound
-            .checked_sub(stwo::core::verifier::COMPOSITION_LOG_SPLIT)
-            .ok_or(RecursionAirProgramError::CompositionSplitUnderflow {
-                composition_log_degree_bound,
-            })?;
-        let max_log_degree_bound =
-            requested_max_log_degree_bound.unwrap_or(minimum_max_log_degree_bound);
-        if !(minimum_max_log_degree_bound..=MAX_CIRCLE_DOMAIN_LOG_SIZE)
-            .contains(&max_log_degree_bound)
-        {
-            return Err(RecursionAirProgramError::MaxLogDegreeBoundOutOfRange {
-                minimum: minimum_max_log_degree_bound,
-                actual: max_log_degree_bound,
-            });
-        }
-        let mut column_log_sizes = core_components.column_log_sizes();
-        column_log_sizes.push(vec![max_log_degree_bound; COMPOSITION_SAMPLE_COUNT]);
-        let layout_point = CirclePoint {
-            x: SecureField::zero(),
-            y: SecureField::one(),
-        };
-        let mut sample_points =
-            core_components.mask_points(layout_point, max_log_degree_bound, false);
-        sample_points.push(vec![vec![layout_point]; COMPOSITION_SAMPLE_COUNT]);
-        let (sample_coordinates, sampled_indices) = index_sample_layout(&sample_points);
-        let composition_tree = sample_points.len() - 1;
-        let composition_samples =
-            core::array::from_fn(|column| sampled_indices[composition_tree][column][0]);
-        let sample_point_offsets = resolve_sample_point_offsets(
-            &components,
-            &sampled_indices,
-            sample_coordinates.len(),
-            composition_samples,
-            max_log_degree_bound,
-        )?;
-        let components = components
-            .into_iter()
-            .map(|component| resolve_component(component, &sampled_indices))
-            .collect::<Result<Vec<_>, _>>()?;
-        let air_instruction_count = components
-            .iter()
-            .try_fold(0_usize, |count, component| {
-                count.checked_add(component.constraint_count)
-            })
-            .ok_or(RecursionAirProgramError::AirInstructionCountOverflow)?;
-
-        Ok(Self {
-            component_log_sizes,
-            components,
-            column_log_sizes,
-            sample_coordinates,
-            sample_point_offsets,
-            composition_samples,
-            max_log_degree_bound,
-            air_instruction_count,
-        })
-    }
-
-    pub fn sample_coordinates(&self) -> &[SampleCoordinate] {
-        &self.sample_coordinates
-    }
-
-    /// Returns the base-circle shift from OODS for every sampled value.
-    pub fn sample_point_offsets(&self) -> &[CirclePointIndex] {
-        &self.sample_point_offsets
-    }
-
-    /// Returns every committed column degree in tree-major order.
-    pub const fn column_log_sizes(&self) -> &TreeVec<Vec<u32>> {
-        &self.column_log_sizes
-    }
-
-    pub const fn max_log_degree_bound(&self) -> u32 {
-        self.max_log_degree_bound
-    }
-
-    pub const fn air_instruction_count(&self) -> usize {
-        self.air_instruction_count
+        Self::compile(
+            UniversalRoster {
+                component_log_sizes,
+                evaluations: collector.evaluations,
+            },
+            collector.components,
+            &stwo::core::air::Components {
+                components: collector
+                    .component_refs
+                    .iter()
+                    .map(|component| component.as_verifier())
+                    .collect(),
+                n_preprocessed_columns: preprocessed_ids.len(),
+            },
+            requested_max_log_degree_bound,
+        )
     }
 
     pub const fn component_log_sizes(&self) -> &UniversalComponentLogSizes {
-        &self.component_log_sizes
-    }
-
-    pub fn component_names(&self) -> impl Iterator<Item = &'static str> + '_ {
-        self.components.iter().map(|component| component.name)
+        &self.roster.component_log_sizes
     }
 
     /// Evaluates every universal component and the split-composition equality.
@@ -521,148 +310,108 @@ impl RecursionAirProgram {
         relation_parameters: &HashMap<String, Rec>,
         random_coefficient: Rec,
         oods_point: &OodsPointCircuit,
-    ) -> Result<RecursionAirEvaluation, RecursionAirProgramError> {
-        if sampled_values.len() != self.sample_coordinates.len() {
-            return Err(RecursionAirProgramError::SampledValueCountMismatch {
-                expected: self.sample_coordinates.len(),
-                actual: sampled_values.len(),
-            });
-        }
-        if claimed_sums.len() != self.components.len() {
-            return Err(RecursionAirProgramError::ClaimedSumCountMismatch {
-                expected: self.components.len(),
-                actual: claimed_sums.len(),
-            });
-        }
-        let denominator_inverse = coset_vanishing_inverse(oods_point, self.max_log_degree_bound)?;
-        let mut accumulator = Rec::zero();
-        for (index, component) in self.components.iter().enumerate() {
-            match &component.evaluation {
-                ComponentEvaluation::Expressions { .. } => {
-                    let inputs = component.expression_inputs(
-                        sampled_values,
-                        &claimed_sums[index],
-                        relation_parameters,
-                    );
-                    let ComponentEvaluation::Expressions { expressions, .. } =
-                        &component.evaluation
-                    else {
-                        unreachable!("matched expressions above")
-                    };
-                    let constraints = evaluate_air_expressions(expressions, &inputs)?;
-                    accumulator = accumulate_air_constraints(
-                        accumulator,
-                        random_coefficient.clone(),
-                        denominator_inverse.clone(),
-                        constraints,
-                    );
-                }
-                ComponentEvaluation::Poseidon2(eval) => {
-                    let mask = component.sampled_mask.clone().map_cols(|column| {
-                        column
-                            .into_iter()
-                            .map(|sample| sampled_values[sample].clone())
-                            .collect::<Vec<_>>()
-                    });
-                    let evaluator = CircuitPointEvaluator::new(
-                        component.name,
-                        mask,
-                        component.mask_offsets.clone(),
-                        accumulator,
-                        random_coefficient.clone(),
-                        denominator_inverse.clone(),
-                        claimed_sums[index].clone(),
-                        component.log_size,
-                        relation_parameters,
-                    );
-                    let evaluator = eval.evaluate_dynamic_relations(evaluator);
-                    accumulator = evaluator.finish(component.constraint_count)?;
-                }
-            }
-        }
-
-        let left =
-            core::array::from_fn(|index| sampled_values[self.composition_samples[index]].clone());
-        let right = core::array::from_fn(|index| {
-            sampled_values[self.composition_samples[SECURE_EXTENSION_DEGREE + index]].clone()
-        });
-        let claimed_value = combine_split_composition(
-            left,
-            right,
-            oods_point.x.clone(),
-            self.max_log_degree_bound,
-        )?;
-        let equality = accumulator.clone() - claimed_value.clone();
-        Ok(RecursionAirEvaluation {
-            air_value: accumulator,
-            claimed_value,
-            equality,
-        })
+    ) -> Result<AirEvaluation, AirProgramError> {
+        self.evaluate_composition(
+            sampled_values,
+            claimed_sums,
+            relation_parameters,
+            random_coefficient,
+            oods_point,
+            |inputs| {
+                self.components
+                    .iter()
+                    .zip(&self.roster.evaluations)
+                    .zip(claimed_sums)
+                    .try_fold(
+                        Rec::zero(),
+                        |accumulator, ((component, evaluation), claimed_sum)| {
+                            evaluation.accumulate(component, inputs, claimed_sum, accumulator)
+                        },
+                    )
+            },
+        )
     }
 }
 
-/// Computed and proof-claimed sides of the OODS composition assertion.
-#[derive(Clone, Debug)]
-pub struct RecursionAirEvaluation {
-    pub air_value: Rec,
-    pub claimed_value: Rec,
-    pub equality: Rec,
-}
-
-impl RecursionComponentProgram {
-    /// Assigns circuit wires to every formal variable of the component's
-    /// compiled expression program.
-    fn expression_inputs(
+impl ComponentEvaluation {
+    /// Folds one component's constraints into the composition accumulator.
+    fn accumulate(
         &self,
-        sampled_values: &[Rec],
+        component: &ComponentProgram,
+        inputs: &CompositionInputs<'_>,
         claimed_sum: &Rec,
-        relation_parameters: &HashMap<String, Rec>,
-    ) -> AirExpressionInputs {
-        let ComponentEvaluation::Expressions {
-            column_variables, ..
-        } = &self.evaluation
-        else {
-            unreachable!("expression inputs are only built for compiled components")
-        };
-        let mut columns = HashMap::new();
-        for (&(interaction, variable), &tree_column) in column_variables {
-            for (point, offset) in self.mask_offsets[interaction][tree_column]
-                .iter()
-                .copied()
-                .enumerate()
-            {
-                let sample = self.sampled_mask[interaction][tree_column][point];
-                columns.insert(
-                    (interaction, variable, offset),
-                    sampled_values[sample].clone(),
-                );
+        accumulator: Rec,
+    ) -> Result<Rec, AirProgramError> {
+        match self {
+            Self::Expressions {
+                expressions,
+                column_variables,
+            } => {
+                let constraints = evaluate_air_expressions(
+                    expressions,
+                    &expression_inputs(component, column_variables, inputs, claimed_sum),
+                )?;
+                Ok(accumulate_air_constraints(
+                    accumulator,
+                    inputs.random_coefficient.clone(),
+                    inputs.denominator_inverse.clone(),
+                    constraints,
+                ))
+            }
+            Self::Poseidon2(eval) => {
+                component.accumulate_dynamic(&**eval, inputs, claimed_sum, accumulator)
             }
         }
+    }
+}
 
-        let mut base_parameters = HashMap::new();
-        for (position, column_id) in self.preprocessed_column_ids.iter().enumerate() {
-            let sample = self.sampled_mask[PREPROCESSED_TRACE_IDX][position][0];
-            base_parameters.insert(column_id.id.clone(), sampled_values[sample].clone());
+/// Assigns circuit wires to every formal variable of a component's compiled
+/// expression program.
+fn expression_inputs(
+    component: &ComponentProgram,
+    column_variables: &HashMap<(usize, usize), usize>,
+    inputs: &CompositionInputs<'_>,
+    claimed_sum: &Rec,
+) -> AirExpressionInputs {
+    let mut columns = HashMap::new();
+    for (&(interaction, variable), &tree_column) in column_variables {
+        for (point, offset) in component.mask_offsets[interaction][tree_column]
+            .iter()
+            .copied()
+            .enumerate()
+        {
+            let sample = component.sampled_mask[interaction][tree_column][point];
+            columns.insert(
+                (interaction, variable, offset),
+                inputs.sampled_values[sample].clone(),
+            );
         }
-        base_parameters.insert(
-            "column_size".to_owned(),
-            Rec::from(BaseField::from_u32_unchecked(1_u32 << self.log_size)),
-        );
+    }
 
-        let mut extension_parameters = relation_parameters.clone();
-        extension_parameters.insert("claimed_sum".to_owned(), claimed_sum.clone());
+    let mut base_parameters = HashMap::new();
+    for (position, column_id) in component.preprocessed_column_ids.iter().enumerate() {
+        let sample = component.sampled_mask[PREPROCESSED_TRACE_IDX][position][0];
+        base_parameters.insert(column_id.id.clone(), inputs.sampled_values[sample].clone());
+    }
+    base_parameters.insert(
+        "column_size".to_owned(),
+        Rec::from(BaseField::from_u32_unchecked(1_u32 << component.log_size)),
+    );
 
-        AirExpressionInputs {
-            columns,
-            base_parameters,
-            extension_parameters,
-        }
+    let mut extension_parameters = inputs.relation_parameters.clone();
+    extension_parameters.insert("claimed_sum".to_owned(), claimed_sum.clone());
+
+    AirExpressionInputs {
+        columns,
+        base_parameters,
+        extension_parameters,
     }
 }
 
 #[derive(Default)]
 struct RosterCollector {
-    components: Vec<UnresolvedComponentProgram>,
+    components: Vec<ComponentProgram<SampleCoordinate>>,
+    evaluations: Vec<ComponentEvaluation>,
     component_refs: Vec<Box<dyn UniversalComponent>>,
     constraint_checkers: Vec<Box<dyn UniversalConstraintChecker>>,
 }
@@ -724,64 +473,11 @@ impl RosterCollector {
         recorder: MaskConsumptionRecorder,
         checker_eval: E,
     ) {
-        let mask_offsets = recorder.mask_offsets();
-        let mut sampled_mask = TreeVec::new(vec![Vec::new(); mask_offsets.len().max(1)]);
-        for (interaction, columns) in mask_offsets.iter().enumerate() {
-            let Some(location) = component
-                .trace_locations()
-                .iter()
-                .find(|location| location.tree_index == interaction)
-            else {
-                panic!("component {name} has no trace location for interaction {interaction}");
-            };
-            assert_eq!(
-                location.col_end - location.col_start,
-                columns.len(),
-                "component {name} column count mismatch on interaction {interaction}"
-            );
-            sampled_mask[interaction] = columns
-                .iter()
-                .enumerate()
-                .map(|(local_column, offsets)| {
-                    offsets
-                        .iter()
-                        .enumerate()
-                        .map(|(point, _)| UnresolvedSample {
-                            tree: interaction,
-                            column: location.col_start + local_column,
-                            point,
-                        })
-                        .collect()
-                })
-                .collect();
-        }
-        let preprocessed_columns = component.preprocessed_column_indices().to_vec();
-        sampled_mask[PREPROCESSED_TRACE_IDX] = preprocessed_columns
-            .iter()
-            .copied()
-            .map(|column| {
-                vec![UnresolvedSample {
-                    tree: PREPROCESSED_TRACE_IDX,
-                    column,
-                    point: 0,
-                }]
-            })
-            .collect();
-        let mut mask_offsets = mask_offsets;
-        if mask_offsets.is_empty() {
-            mask_offsets.push(Vec::new());
-        }
-        mask_offsets[PREPROCESSED_TRACE_IDX] = vec![vec![0]; preprocessed_columns.len()];
-
-        self.components.push(UnresolvedComponentProgram {
-            name,
-            log_size: (*component).log_size(),
-            constraint_count: recorder.n_constraints,
-            sampled_mask,
-            mask_offsets,
-            preprocessed_column_ids: recorder.preprocessed_columns,
-            evaluation,
-        });
+        self.components.push(
+            ComponentProgram::compile(name, &component, recorder)
+                .unwrap_or_else(|error| panic!("universal component {name}: {error}")),
+        );
+        self.evaluations.push(evaluation);
         self.constraint_checkers
             .push(Box::new(FrameworkConstraintChecker {
                 eval: checker_eval,
@@ -1174,514 +870,18 @@ impl RosterCollector {
     }
 }
 
-fn index_sample_layout<T>(
-    sample_points: &TreeVec<Vec<Vec<T>>>,
-) -> (Vec<SampleCoordinate>, TreeVec<Vec<Vec<usize>>>) {
-    let mut coordinates = Vec::new();
-    let mut indices = Vec::with_capacity(sample_points.len());
-    for (tree, columns) in sample_points.iter().enumerate() {
-        let mut tree_indices = Vec::with_capacity(columns.len());
-        for (column, points) in columns.iter().enumerate() {
-            let mut column_indices = Vec::with_capacity(points.len());
-            for _point in 0..points.len() {
-                column_indices.push(coordinates.len());
-                coordinates.push(SampleCoordinate {
-                    tree,
-                    column,
-                    point: _point,
-                });
-            }
-            tree_indices.push(column_indices);
-        }
-        indices.push(tree_indices);
-    }
-    (coordinates, TreeVec::new(indices))
-}
-
-fn resolve_sample_point_offsets(
-    components: &[UnresolvedComponentProgram],
-    sampled_indices: &TreeVec<Vec<Vec<usize>>>,
-    sample_count: usize,
-    composition_samples: [usize; COMPOSITION_SAMPLE_COUNT],
-    max_log_degree_bound: u32,
-) -> Result<Vec<CirclePointIndex>, RecursionAirProgramError> {
-    let trace_step = stwo::core::poly::circle::CanonicCoset::new(max_log_degree_bound).step_size();
-    let mut offsets: Vec<Option<CirclePointIndex>> = vec![None; sample_count];
-    for (component_index, component) in components.iter().enumerate() {
-        for (interaction, columns) in component.sampled_mask.iter().enumerate() {
-            let component_offsets = component.mask_offsets.get(interaction).ok_or(
-                RecursionAirProgramError::ComponentMaskInteractionMissing {
-                    component: component_index,
-                    interaction,
-                },
-            )?;
-            if component_offsets.len() != columns.len() {
-                return Err(RecursionAirProgramError::ComponentMaskColumnCountMismatch {
-                    component: component_index,
-                    interaction,
-                    expected: columns.len(),
-                    actual: component_offsets.len(),
-                });
-            }
-            for (column, (samples, sample_offsets)) in
-                columns.iter().zip(component_offsets).enumerate()
-            {
-                if samples.len() != sample_offsets.len() {
-                    return Err(RecursionAirProgramError::ComponentMaskPointCountMismatch {
-                        component: component_index,
-                        interaction,
-                        column,
-                        expected: samples.len(),
-                        actual: sample_offsets.len(),
-                    });
-                }
-                for (sample, &offset) in samples.iter().zip(sample_offsets) {
-                    let sample_index =
-                        sampled_index(sampled_indices, sample.tree, sample.column, sample.point)?;
-                    let point_offset = signed_index_multiple(trace_step, offset);
-                    match offsets[sample_index] {
-                        Some(existing) if existing != point_offset => {
-                            return Err(RecursionAirProgramError::SamplePointOffsetConflict {
-                                sample: sample_index,
-                                expected: existing.0,
-                                actual: point_offset.0,
-                            });
-                        }
-                        Some(_) => {}
-                        None => offsets[sample_index] = Some(point_offset),
-                    }
-                }
-            }
-        }
-    }
-    for sample in composition_samples {
-        offsets[sample] = Some(CirclePointIndex::zero());
-    }
-    offsets
-        .into_iter()
-        .enumerate()
-        .map(|(sample, offset)| {
-            offset.ok_or(RecursionAirProgramError::SamplePointOffsetMissing { sample })
-        })
-        .collect()
-}
-
-fn signed_index_multiple(step: CirclePointIndex, multiplier: isize) -> CirclePointIndex {
-    let magnitude = step * multiplier.unsigned_abs();
-    if multiplier.is_negative() {
-        -magnitude
-    } else {
-        magnitude
-    }
-}
-
-fn resolve_component(
-    component: UnresolvedComponentProgram,
-    sampled_indices: &TreeVec<Vec<Vec<usize>>>,
-) -> Result<RecursionComponentProgram, RecursionAirProgramError> {
-    let sampled_mask = component.sampled_mask.map_cols(|column| {
-        column
-            .into_iter()
-            .map(|sample| sampled_index(sampled_indices, sample.tree, sample.column, sample.point))
-            .collect::<Result<Vec<_>, _>>()
-    });
-    let sampled_mask = TreeVec::new(
-        sampled_mask
-            .0
-            .into_iter()
-            .map(|tree| tree.into_iter().collect::<Result<Vec<_>, _>>())
-            .collect::<Result<Vec<_>, _>>()?,
-    );
-    Ok(RecursionComponentProgram {
-        name: component.name,
-        log_size: component.log_size,
-        constraint_count: component.constraint_count,
-        sampled_mask,
-        mask_offsets: component.mask_offsets,
-        preprocessed_column_ids: component.preprocessed_column_ids,
-        evaluation: component.evaluation,
-    })
-}
-
-fn sampled_index(
-    sampled_indices: &TreeVec<Vec<Vec<usize>>>,
-    tree: usize,
-    column: usize,
-    point: usize,
-) -> Result<usize, RecursionAirProgramError> {
-    sampled_indices
-        .get(tree)
-        .and_then(|columns| columns.get(column))
-        .and_then(|points| points.get(point))
-        .copied()
-        .ok_or(RecursionAirProgramError::SampleCoordinateOutOfRange {
-            tree,
-            column,
-            point,
-        })
-}
-
-/// Invalid fixed universal profile, mask layout, or per-proof assignment.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum RecursionAirProgramError {
-    ComponentLogSizeOutOfRange {
-        component: usize,
-        log_size: u32,
-    },
-    ComponentCountMismatch {
-        expected: usize,
-        actual: usize,
-    },
-    CompositionSplitUnderflow {
-        composition_log_degree_bound: u32,
-    },
-    MaxLogDegreeBoundOutOfRange {
-        minimum: u32,
-        actual: u32,
-    },
-    AirInstructionCountOverflow,
-    SampledValueCountMismatch {
-        expected: usize,
-        actual: usize,
-    },
-    ClaimedSumCountMismatch {
-        expected: usize,
-        actual: usize,
-    },
-    SampleCoordinateOutOfRange {
-        tree: usize,
-        column: usize,
-        point: usize,
-    },
-    ComponentMaskInteractionMissing {
-        component: usize,
-        interaction: usize,
-    },
-    ComponentMaskColumnCountMismatch {
-        component: usize,
-        interaction: usize,
-        expected: usize,
-        actual: usize,
-    },
-    ComponentMaskPointCountMismatch {
-        component: usize,
-        interaction: usize,
-        column: usize,
-        expected: usize,
-        actual: usize,
-    },
-    SamplePointOffsetConflict {
-        sample: usize,
-        expected: usize,
-        actual: usize,
-    },
-    SamplePointOffsetMissing {
-        sample: usize,
-    },
-    DynamicConstraintCountMismatch {
-        component: &'static str,
-        expected: usize,
-        actual: usize,
-    },
-    ComponentMaskNotFullyConsumed {
-        component: &'static str,
-        interaction: usize,
-        expected: usize,
-        actual: usize,
-    },
-    ComponentMaskColumnMissing {
-        component: &'static str,
-        interaction: usize,
-        column: usize,
-    },
-    DynamicMaskInteractionMissing {
-        component: &'static str,
-        interaction: usize,
-    },
-    ComponentMaskOffsetMismatch {
-        component: &'static str,
-        interaction: usize,
-        column: usize,
-        expected: Vec<isize>,
-        actual: Vec<isize>,
-    },
-    DynamicMaskPointCountMismatch {
-        component: &'static str,
-        interaction: usize,
-        column: usize,
-        expected: usize,
-        actual: usize,
-    },
-    RelationDescriptorMissing {
-        name: String,
-    },
-    RelationArityExceeded {
-        name: String,
-        maximum: usize,
-        actual: usize,
-    },
-    RelationParameterMissing {
-        name: String,
-    },
-    Oods(OodsCircuitError),
-    AirExpression(AirExpressionError),
-}
-
-impl From<OodsCircuitError> for RecursionAirProgramError {
-    fn from(value: OodsCircuitError) -> Self {
-        Self::Oods(value)
-    }
-}
-
-impl From<AirExpressionError> for RecursionAirProgramError {
-    fn from(value: AirExpressionError) -> Self {
-        Self::AirExpression(value)
-    }
-}
-
-impl fmt::Display for RecursionAirProgramError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{self:?}")
-    }
-}
-
-impl std::error::Error for RecursionAirProgramError {}
-
-/// Circuit-valued point evaluator for components with a generated
-/// dynamic-relation evaluation path.
-///
-/// Mirrors the VM composition circuit's evaluator: masks are consumed in
-/// declaration order with offset validation, relation tuples are combined
-/// from transcript-bound formal parameters looked up by name, and the LogUp
-/// accumulation reuses the shared proxy so native and circuit claimed sums
-/// follow identical constraint order.
-struct CircuitPointEvaluator<'a> {
-    component: &'static str,
-    mask: TreeVec<Vec<Vec<Rec>>>,
-    mask_offsets: TreeVec<Vec<Vec<isize>>>,
-    column_index: Vec<usize>,
-    random_coefficient: Rec,
-    denominator_inverse: Rec,
-    accumulator: Rec,
-    relation_parameters: &'a HashMap<String, Rec>,
-    constraint_count: usize,
-    error: Option<RecursionAirProgramError>,
-    logup: crate::dynamic_logup::CircuitLogup,
-}
-
-impl<'a> CircuitPointEvaluator<'a> {
-    #[allow(clippy::too_many_arguments)]
-    fn new(
-        component: &'static str,
-        mask: TreeVec<Vec<Vec<Rec>>>,
-        mask_offsets: TreeVec<Vec<Vec<isize>>>,
-        accumulator: Rec,
-        random_coefficient: Rec,
-        denominator_inverse: Rec,
-        claimed_sum: Rec,
-        log_size: u32,
-        relation_parameters: &'a HashMap<String, Rec>,
-    ) -> Self {
-        let column_size_inverse = BaseField::from_u32_unchecked(1_u32 << log_size).inverse();
-        let cumsum_shift = claimed_sum * column_size_inverse;
-        let column_index = vec![0; mask.len()];
-        Self {
-            component,
-            mask,
-            mask_offsets,
-            column_index,
-            random_coefficient,
-            denominator_inverse,
-            accumulator,
-            relation_parameters,
-            constraint_count: 0,
-            error: None,
-            logup: crate::dynamic_logup::CircuitLogup::new(
-                stwo_constraint_framework::INTERACTION_TRACE_IDX,
-                cumsum_shift,
-            ),
-        }
-    }
-
-    fn finish(self, expected_constraints: usize) -> Result<Rec, RecursionAirProgramError> {
-        if let Some(error) = self.error {
-            return Err(error);
-        }
-        if self.constraint_count != expected_constraints {
-            return Err(RecursionAirProgramError::DynamicConstraintCountMismatch {
-                component: self.component,
-                expected: expected_constraints,
-                actual: self.constraint_count,
-            });
-        }
-        for (interaction, (consumed, columns)) in
-            self.column_index.iter().zip(self.mask.iter()).enumerate()
-        {
-            if *consumed != columns.len() {
-                return Err(RecursionAirProgramError::ComponentMaskNotFullyConsumed {
-                    component: self.component,
-                    interaction,
-                    expected: columns.len(),
-                    actual: *consumed,
-                });
-            }
-        }
-        Ok(self.accumulator)
-    }
-
-    fn relation_parameter(&mut self, name: String) -> Rec {
-        match self.relation_parameters.get(&name) {
-            Some(value) => value.clone(),
-            None => {
-                self.error = Some(RecursionAirProgramError::RelationParameterMissing { name });
-                Rec::zero()
-            }
-        }
-    }
-}
-
-impl EvalAtRow for CircuitPointEvaluator<'_> {
-    type F = Rec;
-    type EF = Rec;
-
-    fn next_interaction_mask<const N: usize>(
-        &mut self,
-        interaction: usize,
-        offsets: [isize; N],
-    ) -> [Self::F; N] {
-        let Some(column_index) = self.column_index.get_mut(interaction) else {
-            self.error = Some(RecursionAirProgramError::DynamicMaskInteractionMissing {
-                component: self.component,
-                interaction,
-            });
-            return core::array::from_fn(|_| Rec::zero());
-        };
-        let column = *column_index;
-        *column_index += 1;
-        let Some(expected_offsets) = self
-            .mask_offsets
-            .get(interaction)
-            .and_then(|columns| columns.get(column))
-        else {
-            self.error = Some(RecursionAirProgramError::ComponentMaskColumnMissing {
-                component: self.component,
-                interaction,
-                column,
-            });
-            return core::array::from_fn(|_| Rec::zero());
-        };
-        if expected_offsets.as_slice() != offsets {
-            self.error = Some(RecursionAirProgramError::ComponentMaskOffsetMismatch {
-                component: self.component,
-                interaction,
-                column,
-                expected: expected_offsets.clone(),
-                actual: offsets.to_vec(),
-            });
-            return core::array::from_fn(|_| Rec::zero());
-        }
-        let Some(values) = self
-            .mask
-            .get(interaction)
-            .and_then(|columns| columns.get(column))
-        else {
-            self.error = Some(RecursionAirProgramError::ComponentMaskColumnMissing {
-                component: self.component,
-                interaction,
-                column,
-            });
-            return core::array::from_fn(|_| Rec::zero());
-        };
-        if values.len() != N {
-            self.error = Some(RecursionAirProgramError::DynamicMaskPointCountMismatch {
-                component: self.component,
-                interaction,
-                column,
-                expected: N,
-                actual: values.len(),
-            });
-            return core::array::from_fn(|_| Rec::zero());
-        }
-        core::array::from_fn(|index| values[index].clone())
-    }
-
-    fn add_constraint<G>(&mut self, constraint: G)
-    where
-        Self::EF: core::ops::Mul<G, Output = Self::EF> + From<G>,
-    {
-        self.constraint_count += 1;
-        let constraint = Self::EF::from(constraint);
-        let previous = <Rec as core::ops::Mul<Rec>>::mul(
-            self.accumulator.clone(),
-            self.random_coefficient.clone(),
-        );
-        let constraint =
-            <Rec as core::ops::Mul<Rec>>::mul(self.denominator_inverse.clone(), constraint);
-        self.accumulator = <Rec as core::ops::Add<Rec>>::add(previous, constraint);
-    }
-
-    fn combine_ef(values: [Self::F; SECURE_EXTENSION_DEGREE]) -> Self::EF {
-        values
-            .into_iter()
-            .enumerate()
-            .fold(Rec::zero(), |value, (index, limb)| {
-                value + limb * secure_basis(index)
-            })
-    }
-
-    crate::dynamic_logup::recursion_logup_proxy!();
-}
-
-impl air::relation_eval::DynamicRelationEvalAtRow for CircuitPointEvaluator<'_> {
-    fn add_to_named_relation(
-        &mut self,
-        relation: &'static str,
-        multiplicity: Self::EF,
-        values: &[Self::F],
-    ) {
-        let Some(descriptor) = prover::relations::Relations::DESCRIPTORS
-            .iter()
-            .find(|descriptor| descriptor.name == relation)
-        else {
-            self.error = Some(RecursionAirProgramError::RelationDescriptorMissing {
-                name: relation.into(),
-            });
-            return;
-        };
-        if values.len() > descriptor.size {
-            self.error = Some(RecursionAirProgramError::RelationArityExceeded {
-                name: relation.into(),
-                maximum: descriptor.size,
-                actual: values.len(),
-            });
-            return;
-        }
-        let mut denominator = Rec::zero();
-        for (index, value) in values.iter().enumerate() {
-            let alpha_power = self.relation_parameter(format!("{relation}_alpha{index}"));
-            denominator += value.clone() * alpha_power;
-        }
-        denominator = denominator - self.relation_parameter(format!("{relation}_z"));
-        self.write_logup_frac(Fraction::new(multiplicity, denominator));
-    }
-}
-
-fn secure_basis(index: usize) -> SecureField {
-    SecureField::from_m31_array(core::array::from_fn(|limb| {
-        BaseField::from(u32::from(limb == index))
-    }))
-}
-
 #[cfg(test)]
 mod tests {
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use stwo::core::channel::Channel;
+    use stwo::core::circle::CirclePoint;
     use stwo::core::fields::m31::M31;
 
     use super::*;
     use crate::air_relation_parameters::{RelationChallengeCircuit, bind_relation_parameters};
     use crate::oods_circuit::oods_point_from_seed;
     use crate::recorder::CircuitBuilder;
+    use crate::test_fixtures::inflate_samples;
     use crate::universal_relations::universal_relation_descriptors;
 
     const LOG_SIZE: u32 = 5;
@@ -1736,26 +936,6 @@ mod tests {
             .collect::<Vec<_>>();
         bind_relation_parameters(descriptors, &challenges)
             .expect("the universal registry owns every native draw")
-    }
-
-    fn inflate_samples(
-        coordinates: &[SampleCoordinate],
-        values: &[SecureField],
-    ) -> TreeVec<Vec<Vec<SecureField>>> {
-        let tree_count = coordinates
-            .iter()
-            .map(|coordinate| coordinate.tree)
-            .max()
-            .expect("universal AIR has sampled columns")
-            + 1;
-        let mut samples = TreeVec::new(vec![Vec::new(); tree_count]);
-        for (coordinate, &value) in coordinates.iter().zip(values) {
-            if samples[coordinate.tree].len() <= coordinate.column {
-                samples[coordinate.tree].resize(coordinate.column + 1, Vec::new());
-            }
-            samples[coordinate.tree][coordinate.column].push(value);
-        }
-        samples
     }
 
     #[test]
