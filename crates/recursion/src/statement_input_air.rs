@@ -44,6 +44,29 @@ pub const RIGHT_STATEMENT_SCOPE: u32 = 2;
 pub const PARENT_STATEMENT_SCOPE: u32 = 3;
 pub const VM_CLAIM_STATEMENT_SCOPE: u32 = 4;
 
+/// Tables that read every word of one statement scope, once per entry.
+///
+/// The number of emitted copies is the length of this list.
+pub const fn statement_readers(scope: u32) -> &'static [&'static str] {
+    match scope {
+        // `statement_input` reads the copy that ties the Poseidon2 lane.
+        SEGMENT_STATEMENT_SCOPE => &["statement_input", "statement_semantics_input"],
+        LEFT_STATEMENT_SCOPE | RIGHT_STATEMENT_SCOPE => {
+            &["statement_semantics_input", "vm_air_composition_input"]
+        }
+        PARENT_STATEMENT_SCOPE => &["statement_semantics_input"],
+        VM_CLAIM_STATEMENT_SCOPE => &["vm_public_claim_semantics_input"],
+        _ => &[],
+    }
+}
+
+const fn statement_copies(scope: u32) -> u32 {
+    statement_readers(scope).len() as u32
+}
+
+// `public_statement_terms` emits each parent word once.
+const _: () = assert!(statement_copies(PARENT_STATEMENT_SCOPE) == 1);
+
 /// Fixed statement-word routing for two segment lanes and two recursion lanes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatementInputPreprocessed {
@@ -84,9 +107,8 @@ impl StatementInputPreprocessed {
             SEGMENT_STATEMENT_SCOPE,
             1,
             0,
-            // Read by the statement semantics and by the Poseidon2 lane.
-            2,
-            1,
+            statement_copies(SEGMENT_STATEMENT_SCOPE),
+            statement_copies(VM_CLAIM_STATEMENT_SCOPE),
         )?;
         append_lane_rows(
             &mut rows,
@@ -104,7 +126,7 @@ impl StatementInputPreprocessed {
             LEFT_STATEMENT_SCOPE,
             0,
             1,
-            2,
+            statement_copies(LEFT_STATEMENT_SCOPE),
             0,
         )?;
         append_lane_rows(
@@ -113,7 +135,7 @@ impl StatementInputPreprocessed {
             RIGHT_STATEMENT_SCOPE,
             0,
             1,
-            2,
+            statement_copies(RIGHT_STATEMENT_SCOPE),
             0,
         )?;
         Ok(Self { log_size, rows })
@@ -753,5 +775,66 @@ mod tests {
             .evaluate(ExprEvaluator::new())
             .constraint_degree_bounds();
         assert_eq!((degrees.len(), degrees.into_iter().max()), (4, Some(3)));
+    }
+
+    /// Words that `kind` does not read exactly as `statement_readers` declares.
+    fn wrongly_declared_statement_words(kind: ProofKind, scopes: &[u32]) -> Vec<Vec<u32>> {
+        let tables = crate::word_flow::frozen_fixed_tables();
+        let flows = crate::word_flow::word_flows(&tables, "StatementWordRelation", kind);
+        let declared = scopes.iter().flat_map(|&scope| {
+            let readers = crate::word_flow::sorted(statement_readers(scope));
+            (0..SPAN_STATEMENT_CANONICAL_WORDS as u32)
+                .map(move |word| (vec![scope, word], readers.clone()))
+        });
+        let mut declared = declared.collect::<std::collections::BTreeMap<_, _>>();
+        let mut wrong = Vec::new();
+        for (word, flow) in flows {
+            // The verifier emits the parent words outside every table.
+            let is_parent = word[0] == PARENT_STATEMENT_SCOPE;
+            let emitted = flow.emitters.len() + usize::from(is_parent);
+            if declared.remove(&word) != Some(flow.readers.clone()) || emitted != flow.readers.len()
+            {
+                wrong.push(word);
+            }
+        }
+        wrong.extend(declared.into_keys());
+        wrong
+    }
+
+    #[rstest]
+    #[case::segment(
+        ProofKind::SegmentLeaf,
+        &[SEGMENT_STATEMENT_SCOPE, VM_CLAIM_STATEMENT_SCOPE, PARENT_STATEMENT_SCOPE]
+    )]
+    #[case::binary(
+        ProofKind::BinaryNode,
+        &[LEFT_STATEMENT_SCOPE, RIGHT_STATEMENT_SCOPE, PARENT_STATEMENT_SCOPE]
+    )]
+    #[case::empty(ProofKind::EmptyLeaf, &[PARENT_STATEMENT_SCOPE])]
+    fn statement_words_are_read_by_the_declared_tables(
+        #[case] kind: ProofKind,
+        #[case] scopes: &[u32],
+    ) {
+        assert_eq!(
+            wrongly_declared_statement_words(kind, scopes),
+            Vec::<Vec<u32>>::new()
+        );
+    }
+
+    /// Dropping a lookup together with its declaration must be deliberate.
+    #[rstest]
+    #[case::segment(SEGMENT_STATEMENT_SCOPE, &["statement_input", "statement_semantics_input"])]
+    #[case::left(
+        LEFT_STATEMENT_SCOPE,
+        &["statement_semantics_input", "vm_air_composition_input"]
+    )]
+    #[case::right(
+        RIGHT_STATEMENT_SCOPE,
+        &["statement_semantics_input", "vm_air_composition_input"]
+    )]
+    #[case::parent(PARENT_STATEMENT_SCOPE, &["statement_semantics_input"])]
+    #[case::vm_claim(VM_CLAIM_STATEMENT_SCOPE, &["vm_public_claim_semantics_input"])]
+    fn each_statement_scope_keeps_its_readers(#[case] scope: u32, #[case] expected: &[&str]) {
+        assert_eq!(statement_readers(scope), expected);
     }
 }

@@ -109,3 +109,5 @@ mod schedule_padding_tests;
 pub(crate) mod test_fixtures;
 #[cfg(test)]
 mod vm_leaf_binding_tests;
+#[cfg(test)]
+mod word_flow;

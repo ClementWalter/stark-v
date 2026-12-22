@@ -147,8 +147,9 @@ pub const fn payload_declaration(
         (Kind::ClaimedSum, Vm) => (EVALUATED, &["vm_public_logup_input"]),
         (Kind::ClaimedSum, Poseidon2) => (EVALUATED, &["vm_public_logup_control"]),
         (Kind::ClaimedSum, Recursion) => (EVALUATED, &["vm_air_composition_input"]),
-        // Re-export of a claimed sum: no transcript step absorbs it.
-        (Kind::AirClaimedSum, _) => (EVALUATED, &[]),
+        // Second export of a claimed sum: no transcript step absorbs it.
+        (Kind::AirClaimedSum, Vm | Poseidon2) => (EVALUATED, &["vm_air_composition_input"]),
+        (Kind::AirClaimedSum, Recursion) => (EVALUATED, &[]),
         (Kind::SampledValue, _) => (EVALUATED, &["vm_air_composition_input", "pcs_deep_input"]),
         (Kind::LastLayerCoefficient, _) => (FOLDED, &["fri_verifier_input"]),
         (Kind::VmPublicClaimDigest, _) => (Checked, &["vm_public_claim_hash"]),
@@ -166,6 +167,21 @@ impl PayloadSource {
             CONSUME_ONCE
         } else {
             self.declaration(schema).consumers.len() as u32
+        }
+    }
+
+    /// Copies exported a second time, for the segment AIR evaluation.
+    const fn air_claimed_sum_use_count(self, schema: VerifierSchema) -> u32 {
+        match self.kind {
+            VerifierInputKind::ClaimedSum => payload_declaration(
+                schema,
+                VerifierInputKind::AirClaimedSum,
+                self.item_index,
+                self.limb_index,
+            )
+            .consumers
+            .len() as u32,
+            _ => 0,
         }
     }
 }
@@ -443,12 +459,7 @@ fn append_layout_rows(
                     constant_mask: u32::from(source.constant.is_some()),
                     input_use_count: source.input_relation_use_count(lane.plan.schema()),
                     constant_value: source.constant.unwrap_or(M31Word::ZERO).as_u32(),
-                    vm_air_claimed_sum_mask: u32::from(
-                        matches!(
-                            lane.verifier_id,
-                            SEGMENT_VERIFIER_ID | POSEIDON2_VERIFIER_ID
-                        ) && source.kind == VerifierInputKind::ClaimedSum,
-                    ),
+                    vm_air_claimed_sum_mask: source.air_claimed_sum_use_count(lane.plan.schema()),
                 },
                 hash_id: frame.hash_id(),
                 word_index,
@@ -972,6 +983,7 @@ impl std::error::Error for TranscriptPayloadError {}
 mod tests {
     use std::collections::BTreeMap;
 
+    use itertools::Itertools;
     use rstest::rstest;
 
     use super::*;
@@ -1015,34 +1027,49 @@ mod tests {
         }
     }
 
-    /// Every source that the frozen plans absorb, with one entry per tree.
-    fn frozen_declarations() -> BTreeMap<String, PayloadDeclaration> {
+    /// Every absorbed word of the frozen plans with its verifier schema.
+    fn frozen_sources() -> Vec<(VerifierSchema, PayloadSource)> {
         let profile = crate::profile::frozen_protocol_profile().expect("frozen profile is valid");
         let constants = frozen_constants(&profile);
-        let mut declarations = BTreeMap::new();
+        let mut sources = Vec::new();
         for plan in [
             profile.vm_plan(),
             profile.poseidon2_plan(),
             profile.recursion_plan(),
         ] {
-            let schema = plan.schema();
             let layout = TranscriptLayout::new(plan).expect("frozen plan has a layout");
             for operation in layout.operations() {
                 for index in 0..operation.payload_word_count() {
                     let source = payload_source(plan, &constants, operation.step(), index)
                         .expect("every frozen payload word has a source");
-                    let tree = match source.kind {
-                        VerifierInputKind::Commitment => format!(" {}", source.item_index),
-                        _ => String::new(),
-                    };
-                    declarations.insert(
-                        format!("{schema:?} {:?}{tree}", source.kind),
-                        source.declaration(schema),
-                    );
+                    sources.push((plan.schema(), source));
                 }
             }
         }
-        declarations
+        sources
+    }
+
+    /// Every source that the frozen plans absorb, with one entry per tree.
+    fn frozen_declarations() -> BTreeMap<String, PayloadDeclaration> {
+        frozen_sources()
+            .into_iter()
+            .map(|(schema, source)| {
+                let detail = match source.kind {
+                    VerifierInputKind::Commitment => format!(" {}", source.item_index),
+                    VerifierInputKind::Statement
+                        if schema == VerifierSchema::Recursion
+                            && is_recursion_root_word(source.limb_index) =>
+                    {
+                        " root".to_owned()
+                    }
+                    _ => String::new(),
+                };
+                (
+                    format!("{schema:?} {:?}{detail}", source.kind),
+                    source.declaration(schema),
+                )
+            })
+            .collect()
     }
 
     /// Everything a prover may choose. A value that must match a trusted one
@@ -1088,14 +1115,114 @@ mod tests {
         );
     }
 
+    /// Readers of every exported word of the lanes that `kind` runs.
+    fn declared_readers(kind: ProofKind) -> BTreeMap<Vec<u32>, Vec<&'static str>> {
+        let mut words = BTreeMap::new();
+        for (schema, source) in frozen_sources() {
+            let lanes: &[u32] = match (schema, kind) {
+                (VerifierSchema::Vm, ProofKind::SegmentLeaf) => &[SEGMENT_VERIFIER_ID],
+                (VerifierSchema::Poseidon2, ProofKind::SegmentLeaf) => &[POSEIDON2_VERIFIER_ID],
+                (VerifierSchema::Recursion, ProofKind::BinaryNode) => {
+                    &[LEFT_RECURSION_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID]
+                }
+                _ => &[],
+            };
+            let mut kinds = vec![source.kind];
+            if source.kind == VerifierInputKind::ClaimedSum {
+                kinds.push(VerifierInputKind::AirClaimedSum);
+            }
+            for (&lane, &exported) in lanes.iter().cartesian_product(&kinds) {
+                let (item, limb) = (source.item_index, source.limb_index);
+                let readers = payload_declaration(schema, exported, item, limb).consumers;
+                if !readers.is_empty() {
+                    words.insert(
+                        vec![lane, exported.as_u32(), item, limb],
+                        crate::word_flow::sorted(readers),
+                    );
+                }
+            }
+        }
+        words
+    }
+
+    #[rstest]
+    #[case::segment(ProofKind::SegmentLeaf)]
+    #[case::binary(ProofKind::BinaryNode)]
+    #[case::empty(ProofKind::EmptyLeaf)]
+    fn exported_words_are_read_by_the_declared_tables(#[case] kind: ProofKind) {
+        let tables = crate::word_flow::frozen_fixed_tables();
+        let flows = crate::word_flow::word_flows(&tables, "VerifierInputWordRelation", kind);
+        let mut declared = declared_readers(kind);
+        let mut wrong = Vec::new();
+        for (word, flow) in flows {
+            if declared.remove(&word) != Some(flow.readers.clone())
+                || flow.emitters.len() != flow.readers.len()
+            {
+                wrong.push(word);
+            }
+        }
+        wrong.extend(declared.into_keys());
+        assert_eq!(wrong, Vec::<Vec<u32>>::new());
+    }
+
+    /// Dropping a lookup together with its declaration must be deliberate.
     #[test]
-    fn every_declared_consumer_is_a_component() {
-        let unknown = frozen_declarations()
-            .into_values()
-            .flat_map(|declared| declared.consumers)
-            .filter(|name| !crate::roster::UNIVERSAL_COMPONENT_NAMES.contains(name))
+    fn each_absorbed_value_keeps_its_readers() {
+        let readers = frozen_declarations()
+            .into_iter()
+            .filter(|(_, declared)| !declared.consumers.is_empty())
+            .map(|(source, declared)| format!("{source}: {}", declared.consumers.join(", ")))
             .collect::<Vec<_>>();
-        assert_eq!(unknown, Vec::<&&str>::new());
+        assert_eq!(
+            readers,
+            [
+                "Poseidon2 ClaimedSum: vm_public_logup_control",
+                "Poseidon2 Commitment 0: merkle_root",
+                "Poseidon2 Commitment 1: merkle_root",
+                "Poseidon2 Commitment 2: merkle_root",
+                "Poseidon2 Commitment 3: merkle_root",
+                "Poseidon2 FriCommitment: merkle_root",
+                "Poseidon2 InteractionPowNonce: vm_public_logup_control",
+                "Poseidon2 JointInteractionSeed: vm_public_logup_control",
+                "Poseidon2 LastLayerCoefficient: fri_verifier_input",
+                "Poseidon2 SampledValue: vm_air_composition_input, pcs_deep_input",
+                "Poseidon2 Statement: statement_input",
+                "Recursion ClaimedSum: vm_air_composition_input",
+                "Recursion Commitment 1: merkle_root",
+                "Recursion Commitment 2: merkle_root",
+                "Recursion Commitment 3: merkle_root",
+                "Recursion FriCommitment: merkle_root",
+                "Recursion LastLayerCoefficient: fri_verifier_input",
+                "Recursion SampledValue: vm_air_composition_input, pcs_deep_input",
+                "Recursion Statement: statement_input",
+                "Recursion Statement root: statement_input, transcript_payload, merkle_root",
+                "Vm ClaimedSum: vm_public_logup_input",
+                "Vm Commitment 0: merkle_root",
+                "Vm Commitment 1: merkle_root",
+                "Vm Commitment 2: merkle_root",
+                "Vm Commitment 3: merkle_root",
+                "Vm FriCommitment: merkle_root",
+                "Vm InteractionPowNonce: vm_public_logup_control",
+                "Vm JointInteractionSeed: vm_public_logup_control",
+                "Vm LastLayerCoefficient: fri_verifier_input",
+                "Vm SampledValue: vm_air_composition_input, pcs_deep_input",
+                "Vm SharedRelationSum: vm_public_logup_input, vm_public_logup_control",
+                "Vm Statement: statement_input",
+                "Vm VmPublicClaimDigest: vm_public_claim_hash",
+            ]
+        );
+    }
+
+    #[rstest]
+    #[case::vm(VerifierSchema::Vm, &["vm_air_composition_input"])]
+    #[case::poseidon2(VerifierSchema::Poseidon2, &["vm_air_composition_input"])]
+    #[case::recursion(VerifierSchema::Recursion, &[])]
+    fn each_claimed_sum_keeps_its_air_evaluation(
+        #[case] schema: VerifierSchema,
+        #[case] expected: &[&str],
+    ) {
+        let kind = VerifierInputKind::AirClaimedSum;
+        assert_eq!(payload_declaration(schema, kind, 0, 0).consumers, expected);
     }
 
     #[test]
