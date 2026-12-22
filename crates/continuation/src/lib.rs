@@ -16,6 +16,7 @@ use stwo::core::vcs_lifted::merkle_hasher::MerkleHasherLifted;
 use stwo::prover::backend::simd::SimdBackend;
 use thiserror::Error;
 
+use prover::program_binding::{ProgramBindingError, VerifiedExecution, check_execution};
 use prover::{
     Preprocessing, PublicData, SegmentProof, prove_rv32im_with_channel, verify_rv32im_with_channel,
 };
@@ -56,6 +57,8 @@ pub enum ContinuationError {
     },
     #[error(transparent)]
     Proof(#[from] prover::VerificationError),
+    #[error(transparent)]
+    Program(#[from] ProgramBindingError),
 }
 
 /// Proves every segment independently with the Blake2s channel.
@@ -124,7 +127,37 @@ pub fn validate_segment_chain(public_data: &[PublicData]) -> Result<(), Continua
     Ok(())
 }
 
+/// Verifies that the proofs are one whole execution of `program`.
+///
+/// The caller refuses a panic from the returned halt state, and compares the
+/// input in the first proof's public data with the input it expects: any input
+/// of the right shape is accepted here.
+pub fn verify_execution(
+    proofs: Vec<SegmentProof<Blake2sMerkleHasher>>,
+    halt_flag: Option<&runner::WordOpening>,
+    program: &runner::ProgramCommitment,
+    config: PcsConfig,
+    preprocessing: &Preprocessing,
+) -> Result<VerifiedExecution, ContinuationError> {
+    let public_data = proofs
+        .iter()
+        .map(|proof| proof.vm.public_data.clone())
+        .collect::<Vec<_>>();
+    verify_segments(proofs, config, preprocessing)?;
+    let halt = check_execution(program, &public_data, halt_flag)?;
+    let last = public_data
+        .last()
+        .ok_or(ContinuationError::EmptyProofChain)?;
+    Ok(VerifiedExecution {
+        halt,
+        final_public_io_state: last.final_public_io_state,
+    })
+}
+
 /// Verifies a non-empty continuation with the Blake2s channel.
+///
+/// This binds neither a program nor the ends of the chain. Applications use
+/// [`verify_execution`].
 pub fn verify_segments(
     proofs: Vec<SegmentProof<Blake2sMerkleHasher>>,
     config: PcsConfig,

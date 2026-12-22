@@ -6,13 +6,26 @@
 use crate::DEFAULT_MAX_CYCLES;
 use crate::compiler::StarkVProgram;
 use anyhow::{anyhow, bail};
+use continuation::verify_execution;
 use ere_zkvm_interface::{
     CommonError, Input, ProgramExecutionReport, ProgramProvingReport, Proof as EreProof, ProofKind,
     PublicValues, zkVM,
 };
 use prover::PcsConfig;
+use prover::program_binding::HaltState;
+use runner::{ProgramCommitment, ProgramCommitmentError, RunResult, WordOpening};
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::time::Instant;
+use stwo::core::vcs_lifted::blake2_merkle::Blake2sMerkleHasher;
+
+/// Proof bytes exchanged through the zkVM interface.
+#[derive(Serialize, Deserialize)]
+struct ExecutionProof {
+    segment: prover::SegmentProof<Blake2sMerkleHasher>,
+    /// Halt-flag word opened in the segment's final memory root.
+    halt_flag: Option<WordOpening>,
+}
 
 /// stark-v zkVM instance.
 ///
@@ -20,6 +33,8 @@ use std::time::Instant;
 pub struct StarkV {
     /// Compiled ELF program.
     program: StarkVProgram,
+    /// State every proof of `program` must start from.
+    commitment: Result<ProgramCommitment, ProgramCommitmentError>,
     /// Maximum cycles before aborting.
     max_cycles: u64,
     /// PCS configuration.
@@ -32,6 +47,7 @@ impl StarkV {
     /// Create a new stark-v instance with a compiled program.
     pub fn new(program: StarkVProgram, config: PcsConfig) -> Self {
         Self {
+            commitment: ProgramCommitment::from_elf(&program.elf_bytes),
             program,
             max_cycles: DEFAULT_MAX_CYCLES,
             preprocessing: prover::preprocess(config),
@@ -58,6 +74,32 @@ impl StarkV {
     pub fn elf_bytes(&self) -> &[u8] {
         &self.program.elf_bytes
     }
+
+    fn commitment(&self) -> anyhow::Result<&ProgramCommitment> {
+        self.commitment
+            .as_ref()
+            .map_err(|err| anyhow!("The program cannot be committed: {err}"))
+    }
+
+    /// Runs the program, refusing an ending that verification would refuse.
+    fn run(&self, input: &Input) -> anyhow::Result<RunResult> {
+        let run = runner::run_with_input(&self.program.elf_bytes, input.stdin(), self.max_cycles)?;
+        ensure_success(HaltState {
+            flag_raised: run.halt_flag.as_ref().is_some_and(|flag| flag.value != 0),
+            self_loop: self
+                .commitment()?
+                .is_self_loop(run.final_pc, &run.final_regs),
+        })?;
+        Ok(run)
+    }
+}
+
+/// A guest panic loops with the halt flag down, so it is not a success.
+fn ensure_success(halt: HaltState) -> anyhow::Result<()> {
+    if !halt.is_success() {
+        bail!("the guest stopped without finishing its output routine: {halt:?}");
+    }
+    Ok(())
 }
 
 fn reject_unsupported_input(input: &Input) -> anyhow::Result<()> {
@@ -107,8 +149,7 @@ impl zkVM for StarkV {
         reject_unsupported_input(input)?;
 
         let start = Instant::now();
-        let run_result =
-            runner::run_with_input(&self.program.elf_bytes, input.stdin(), self.max_cycles)?;
+        let run_result = self.run(input)?;
 
         let output = run_result.output.clone().unwrap_or_default();
         let report = ProgramExecutionReport {
@@ -134,11 +175,12 @@ impl zkVM for StarkV {
         }
 
         let start = Instant::now();
-        let run_result =
-            runner::run_with_input(&self.program.elf_bytes, input.stdin(), self.max_cycles)?;
+        let run_result = self.run(input)?;
         let output = run_result.output.clone().unwrap_or_default();
 
-        let proof = prover::prove_rv32im(run_result, self.config, &self.preprocessing);
+        let halt_flag = run_result.halt_flag.clone();
+        let segment = prover::prove_rv32im(run_result, self.config, &self.preprocessing);
+        let proof = ExecutionProof { segment, halt_flag };
         let proof_bytes = postcard::to_allocvec(&proof)
             .map_err(|err| CommonError::serialize("proof", "postcard", err))?;
 
@@ -150,8 +192,6 @@ impl zkVM for StarkV {
     }
 
     fn verify(&self, proof: &EreProof) -> anyhow::Result<PublicValues> {
-        use stwo::core::vcs_lifted::blake2_merkle::Blake2sMerkleHasher;
-
         let EreProof::Compressed(proof_bytes) = proof else {
             bail!(CommonError::unsupported_proof_kind(
                 proof.kind(),
@@ -159,25 +199,27 @@ impl zkVM for StarkV {
             ));
         };
 
-        let proof: prover::SegmentProof<Blake2sMerkleHasher> = postcard::from_bytes(proof_bytes)
+        let ExecutionProof { segment, halt_flag } = postcard::from_bytes(proof_bytes)
             .map_err(|err| CommonError::deserialize("proof", "postcard", err))?;
+        let io = segment.vm.public_data.io_entries.clone();
 
-        let output_words = proof
-            .vm
-            .public_data
-            .io_entries
+        let execution = verify_execution(
+            vec![segment],
+            halt_flag.as_ref(),
+            self.commitment()?,
+            self.config,
+            &self.preprocessing,
+        )
+        .map_err(|err| anyhow!("Proof verification failed: {err}"))?;
+        ensure_success(execution.halt)?;
+
+        let output_words = io
             .output_words
             .iter()
             .map(|word| (word.addr, word.value))
             .collect::<Vec<_>>();
-        let output = extract_output_payload_bytes(
-            proof.vm.public_data.io_entries.output_data_addr,
-            proof.vm.public_data.io_entries.output_len,
-            &output_words,
-        )?;
-
-        prover::verify_rv32im(proof, self.config, &self.preprocessing)
-            .map_err(|err| anyhow!("Proof verification failed: {err}"))?;
+        let output =
+            extract_output_payload_bytes(io.output_data_addr, io.output_len, &output_words)?;
 
         Ok(output)
     }
@@ -237,6 +279,29 @@ mod tests {
         assert!(
             err.to_string()
                 .contains("missing output word at address 0x0000100c")
+        );
+    }
+
+    #[test]
+    fn a_proof_of_a_panic_is_rejected() {
+        prover::e2e::ensure_guest_built();
+        let elf = std::fs::read(prover::e2e::guest_bin_dir().join("lui_output"))
+            .expect("guest ELF is built");
+        let elf_bytes = prover::e2e::without_halt_flag_store(&elf);
+        let vm = StarkV::new(StarkVProgram { elf_bytes }, PcsConfig::default());
+        let run =
+            runner::run_with_input(&vm.program.elf_bytes, &[], vm.max_cycles).expect("guest halts");
+        let halt_flag = run.halt_flag.clone();
+        let segment = prover::prove_rv32im(run, vm.config, &vm.preprocessing);
+        let bytes = postcard::to_allocvec(&ExecutionProof { segment, halt_flag })
+            .expect("proof serializes");
+        let error = vm
+            .verify(&EreProof::Compressed(bytes))
+            .expect_err("a panic is not a success");
+        assert!(
+            error
+                .to_string()
+                .contains("without finishing its output routine")
         );
     }
 }

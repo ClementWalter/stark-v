@@ -19,6 +19,7 @@ prover.workspace = true
 rayon = { workspace = true, optional = true }
 runner.workspace = true
 tracing.workspace = true
+thiserror.workspace = true
 
 [dev-dependencies]
 rand.workspace = true

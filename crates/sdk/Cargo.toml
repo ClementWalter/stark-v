@@ -5,6 +5,7 @@ edition = "2021"
 description = "SDK for building and proving RISC-V programs with stark-v"
 
 [dependencies]
+continuation = { workspace = true }
 guest-lib = { workspace = true }
 prover = { workspace = true }
 runner = { workspace = true }

@@ -9,6 +9,7 @@ mod io;
 mod machine;
 mod memory;
 mod program;
+mod program_commitment;
 #[macro_use]
 mod trace;
 mod ops;
@@ -42,13 +43,14 @@ fn fetch(cache: &mut InstCache, mem: &Memory, pc: u32) -> Result<DecodedInst, Ru
 pub use air::MAX_TREE_HEIGHT;
 pub use air::instructions;
 pub use air::poseidon2;
-pub use commitment::{CommitmentError, CommitmentRoots, SegmentRole};
+pub use commitment::{CommitmentError, CommitmentRoots, SegmentRole, WordOpening};
 pub use cpu::Cpu;
 pub use elf::{ElfError, load_elf};
 pub use execute::execute;
 pub use instructions::{DecodedInst, InstCache, Opcode};
 pub use machine::MachineState;
 pub use memory::Memory;
+pub use program_commitment::{IoLayout, ProgramCommitment, ProgramCommitmentError};
 pub use trace::{Access, Tracer};
 
 /// Errors that can occur during program execution.
@@ -167,6 +169,8 @@ pub struct RunResult {
     pub output_words: Vec<IoWord>,
     /// Roots of the program and read-write memory commitment trees.
     pub roots: CommitmentRoots,
+    /// Halt-flag word in the final memory tree, if that tree opens it.
+    pub halt_flag: Option<WordOpening>,
     /// Execution trace for proving.
     pub tracer: Tracer,
 }
@@ -308,8 +312,13 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
                 is_first: segments.is_empty(),
                 is_last: false,
             };
-            let roots =
-                commitment::finalize_commitments_with_role(&mut tracer, &mem, &layout, role)?;
+            let (roots, halt_flag) = commitment::finalize_commitments_with_role(
+                &mut tracer,
+                &mem,
+                &layout,
+                role,
+                io_addrs.halt_flag,
+            )?;
             ensure_finalized_segment_capacity(&tracer, segments.len(), max_rows)?;
             let finished = std::mem::take(&mut tracer);
             completed_cycles += finished.clock as u64;
@@ -327,6 +336,7 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
                 io_addrs,
             );
             // Outputs are anchored in the last segment only.
+            result.halt_flag = halt_flag;
             result.output = None;
             result.output_len = 0;
             result.output_words = Vec::new();
@@ -381,9 +391,15 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
         is_first: segments.is_empty(),
         is_last: true,
     };
-    let roots = commitment::finalize_commitments_with_role(&mut tracer, &mem, &layout, role)?;
+    let (roots, halt_flag) = commitment::finalize_commitments_with_role(
+        &mut tracer,
+        &mem,
+        &layout,
+        role,
+        io_addrs.halt_flag,
+    )?;
     ensure_finalized_segment_capacity(&tracer, segments.len(), max_rows)?;
-    let result = make_run_result(
+    let mut result = make_run_result(
         tracer,
         roots,
         seg_initial_pc,
@@ -396,6 +412,7 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
         &mem,
         io_addrs,
     );
+    result.halt_flag = halt_flag;
     segments.push(result);
     Ok(segments)
 }
@@ -620,6 +637,7 @@ fn make_run_result(
         output_end_addr: io_addrs.output_end,
         output_words,
         roots,
+        halt_flag: None,
         tracer,
     }
 }

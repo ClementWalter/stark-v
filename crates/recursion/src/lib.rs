@@ -47,6 +47,7 @@ pub mod recursion_child;
 pub mod recursive_proof;
 pub mod relation_challenge_air;
 pub mod root;
+pub mod root_execution;
 pub mod roster;
 pub mod segment_leaf;
 pub mod statement;

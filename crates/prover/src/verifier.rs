@@ -64,6 +64,10 @@ fn replay_vm_main<MC: MerkleChannel>(
     Ok((channel, commitment_scheme))
 }
 
+/// Verify that some program ran between the proof's own public states.
+///
+/// Binding those states to an expected program is the job of
+/// [`crate::program_binding::check_execution`].
 pub fn verify_rv32im(
     proof: SegmentProof<Blake2sMerkleHasher>,
     config: PcsConfig,

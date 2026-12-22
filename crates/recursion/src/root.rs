@@ -190,6 +190,10 @@ pub fn recursive_root_conformance(
 }
 
 /// Verifies exactly one recursive root against an application-owned execution.
+///
+/// `expected` must come from the application, not from the proof. An
+/// application that holds the ELF uses
+/// [`crate::root_execution::verify_recursive_execution`].
 pub fn verify_recursive_root(
     profile: &FrozenProtocolProfile,
     preprocessing: &RecursionPreprocessing,

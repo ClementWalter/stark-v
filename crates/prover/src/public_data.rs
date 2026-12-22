@@ -336,6 +336,7 @@ mod tests {
                 },
             ],
             roots: Default::default(),
+            halt_flag: None,
             tracer,
         }
     }

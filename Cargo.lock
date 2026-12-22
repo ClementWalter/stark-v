@@ -511,6 +511,7 @@ dependencies = [
  "air",
  "prover",
  "rayon",
+ "rstest",
  "runner",
  "stwo",
  "test-log",
@@ -1500,6 +1501,7 @@ dependencies = [
  "stwo-constraint-framework",
  "stwo-macros",
  "syn 2.0.111",
+ "thiserror",
  "tracing",
 ]
 
@@ -1837,6 +1839,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "cargo_metadata",
+ "continuation",
  "ere-zkvm-interface",
  "guest-lib",
  "postcard",

@@ -429,7 +429,7 @@ fn prove_segment_task(
     Ok(prove_segment_leaf(profile, recursion_preprocessing, &leaf)?)
 }
 
-fn execution_job(
+pub(crate) fn execution_job(
     profile: &FrozenProtocolProfile,
     public_data: &[PublicData],
     total_cycles: u64,

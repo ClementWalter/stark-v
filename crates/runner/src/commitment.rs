@@ -1,13 +1,16 @@
 //! Program and memory commitment trace construction.
 
 use rustc_hash::FxHashMap;
+use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 use thiserror::Error;
 
 use crate::MAX_TREE_HEIGHT;
 use crate::Memory;
+use crate::ops::utils::M31_P;
 use crate::poseidon2::{
-    DIGEST_WORDS, Poseidon2Digest, poseidon2_default_hashes, poseidon2_traced_digest,
+    DIGEST_WORDS, Poseidon2Digest, poseidon2_default_hashes, poseidon2_hash_digest,
+    poseidon2_traced_digest,
 };
 use crate::program::{ProgramRow, decode_program};
 use crate::trace::{MemoryTable, MerkleTable, Poseidon2Table, ProgramTable, Tracer};
@@ -219,7 +222,7 @@ impl MemoryCommitmentEntry {
     }
 }
 
-fn insert_word_leaves(leaves: &mut FxHashMap<u32, MerkleValue>, addr: u32, word: u32) {
+pub(crate) fn insert_word_leaves(leaves: &mut FxHashMap<u32, MerkleValue>, addr: u32, word: u32) {
     let bytes = word.to_le_bytes();
     for limb in 0..4u32 {
         leaves.insert(
@@ -229,7 +232,7 @@ fn insert_word_leaves(leaves: &mut FxHashMap<u32, MerkleValue>, addr: u32, word:
     }
 }
 
-fn collect_program_leaves(program_rows: &[ProgramRow]) -> FxHashMap<u32, MerkleValue> {
+pub(crate) fn collect_program_leaves(program_rows: &[ProgramRow]) -> FxHashMap<u32, MerkleValue> {
     let mut leaves = FxHashMap::default();
     for row in program_rows {
         for limb in 0..4u32 {
@@ -320,6 +323,67 @@ pub fn build_partial_merkle_tree(
         .expect("a non-empty tree produces a root")
         .value;
     (nodes, root)
+}
+
+/// Merkle path of one aligned memory word.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WordOpening {
+    pub value: u32,
+    /// Siblings from the word's node up to the root's children.
+    siblings: Vec<Poseidon2Digest>,
+}
+
+/// Depth of the node whose four leaves are the bytes of one word.
+const WORD_DEPTH: u32 = MAX_TREE_HEIGHT - 3;
+
+impl WordOpening {
+    fn from_nodes(nodes: &[NodeData], addr: u32, value: u32) -> Option<Self> {
+        let by_position: FxHashMap<(u32, u32), &NodeData> = nodes
+            .iter()
+            .map(|node| ((node.depth, node.index), node))
+            .collect();
+        let mut index = addr >> 2;
+        let mut siblings = Vec::with_capacity(WORD_DEPTH as usize);
+        for depth in (1..=WORD_DEPTH).rev() {
+            let node = by_position.get(&(depth, index & !1))?;
+            siblings.push(if index & 1 == 0 {
+                node.right.value
+            } else {
+                node.left.value
+            });
+            index >>= 1;
+        }
+        Some(Self { value, siblings })
+    }
+
+    /// Whether the word at `addr` is `self.value` in the tree under `root`.
+    pub fn opens(&self, addr: u32, root: &Poseidon2Digest) -> bool {
+        let is_canonical = self.siblings.iter().flatten().all(|word| *word < M31_P);
+        if addr & 3 != 0
+            || addr >> (MAX_TREE_HEIGHT - 1) != 0
+            || self.siblings.len() != WORD_DEPTH as usize
+            || !is_canonical
+        {
+            return false;
+        }
+        let [a, b, c, d] = self
+            .value
+            .to_le_bytes()
+            .map(|byte| MerkleValue::leaf(u32::from(byte), 1).value);
+        let word = poseidon2_hash_digest(poseidon2_hash_digest(a, b), poseidon2_hash_digest(c, d));
+        let (_, opened) = self
+            .siblings
+            .iter()
+            .fold((addr >> 2, word), |(index, node), sibling| {
+                let parent = if index & 1 == 0 {
+                    poseidon2_hash_digest(node, *sibling)
+                } else {
+                    poseidon2_hash_digest(*sibling, node)
+                };
+                (index >> 1, parent)
+            });
+        opened == *root
+    }
 }
 
 fn collect_memory_commitment(
@@ -503,7 +567,8 @@ pub(crate) fn finalize_commitments_with_role(
     memory: &Memory,
     layout: &MemoryLayout,
     role: SegmentRole,
-) -> Result<CommitmentRoots, CommitmentError> {
+    halt_flag_addr: u32,
+) -> Result<(CommitmentRoots, Option<WordOpening>), CommitmentError> {
     // Create trace tables
     tracer.program = ProgramTable::new();
     tracer.memory = MemoryTable::new();
@@ -526,6 +591,11 @@ pub(crate) fn finalize_commitments_with_role(
         build_partial_merkle_tree(&rw_initial_leaves, &mut tracer.poseidon2);
     let (rw_final_nodes, rw_final_root) =
         build_partial_merkle_tree(&rw_final_leaves, &mut tracer.poseidon2);
+    let halt_flag = WordOpening::from_nodes(
+        &rw_final_nodes,
+        halt_flag_addr,
+        memory.read_u32(halt_flag_addr),
+    );
 
     // Create memory trace
     push_memory_rows(&mut tracer.memory, &mem_entries);
@@ -538,11 +608,12 @@ pub(crate) fn finalize_commitments_with_role(
     push_merkle_nodes(rw_final_nodes, FINAL_MEMORY_ROLE, &mut tracer.merkle);
     push_merkle_nodes(program_nodes, PROGRAM_ROLE, &mut tracer.merkle);
 
-    Ok(CommitmentRoots {
+    let roots = CommitmentRoots {
         program: program_root,
         initial_rw: rw_initial_root,
         final_rw: rw_final_root,
-    })
+    };
+    Ok((roots, halt_flag))
 }
 
 #[cfg(test)]
@@ -551,15 +622,62 @@ pub(crate) fn finalize_commitments(
     memory: &Memory,
     layout: &MemoryLayout,
 ) -> Result<CommitmentRoots, CommitmentError> {
-    finalize_commitments_with_role(tracer, memory, layout, SegmentRole::single())
+    finalize_commitments_with_role(tracer, memory, layout, SegmentRole::single(), 0)
+        .map(|(roots, _)| roots)
 }
 
 #[cfg(test)]
 mod tests {
+    use rstest::rstest;
+
     use super::*;
     use crate::Memory;
     use crate::poseidon2::{poseidon2_hash, poseidon2_hash_digest};
     use crate::{InstCache, RunError, RunResult, execute, instructions, io, load_elf};
+
+    const OPENED_ADDR: u32 = 0x0011_0004;
+
+    /// Tree of two adjacent words and the opening of the second.
+    fn opened_word(value: u32) -> (WordOpening, Poseidon2Digest) {
+        let mut leaves = FxHashMap::default();
+        insert_word_leaves(&mut leaves, OPENED_ADDR - 4, 7);
+        insert_word_leaves(&mut leaves, OPENED_ADDR, value);
+        let (nodes, root) = build_partial_merkle_tree(&leaves, &mut Poseidon2Table::new());
+        let opening =
+            WordOpening::from_nodes(&nodes, OPENED_ADDR, value).expect("the tree has the word");
+        (opening, root)
+    }
+
+    #[rstest]
+    #[case::zero(0)]
+    #[case::one(1)]
+    #[case::all_bytes(0x8765_4321)]
+    fn a_word_opens_at_its_address(#[case] value: u32) {
+        let (opening, root) = opened_word(value);
+        assert!(opening.opens(OPENED_ADDR, &root));
+    }
+
+    #[rstest]
+    #[case::adjacent(OPENED_ADDR - 4)]
+    #[case::next_word(OPENED_ADDR + 4)]
+    #[case::misaligned(OPENED_ADDR + 1)]
+    #[case::outside_the_tree(OPENED_ADDR | 1 << 30)]
+    fn a_word_does_not_open_elsewhere(#[case] addr: u32) {
+        let (opening, root) = opened_word(1);
+        assert!(!opening.opens(addr, &root));
+    }
+
+    #[rstest]
+    #[case::value(|opening: &mut WordOpening| opening.value = 2)]
+    #[case::wrong_sibling(|opening: &mut WordOpening| opening.siblings[27][7] ^= 1)]
+    #[case::short_path(|opening: &mut WordOpening| opening.siblings.truncate(27))]
+    #[case::long_path(|opening: &mut WordOpening| opening.siblings.push([0; DIGEST_WORDS]))]
+    #[case::non_canonical_sibling(|opening: &mut WordOpening| opening.siblings[0][0] += M31_P)]
+    fn a_changed_opening_is_rejected(#[case] change: fn(&mut WordOpening)) {
+        let (mut opening, root) = opened_word(1);
+        change(&mut opening);
+        assert!(!opening.opens(OPENED_ADDR, &root));
+    }
 
     fn run_with_tracer_for_test(
         elf_bytes: &[u8],
@@ -593,6 +711,7 @@ mod tests {
                 );
                 let roots = super::finalize_commitments(&mut tracer, &mem, &layout)?;
                 return Ok(RunResult {
+                    halt_flag: None,
                     cycles: tracer.clock as u64,
                     initial_pc,
                     final_pc: cpu.pc,
@@ -646,6 +765,7 @@ mod tests {
                 );
                 let roots = super::finalize_commitments(&mut tracer, &mem, &layout)?;
                 return Ok(RunResult {
+                    halt_flag: None,
                     cycles: tracer.clock as u64,
                     initial_pc,
                     final_pc: cpu.pc,
@@ -689,6 +809,7 @@ mod tests {
                 );
                 let roots = super::finalize_commitments(&mut tracer, &mem, &layout)?;
                 return Ok(RunResult {
+                    halt_flag: None,
                     cycles: tracer.clock as u64,
                     initial_pc,
                     final_pc: prev_pc,

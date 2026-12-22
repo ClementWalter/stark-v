@@ -14,6 +14,7 @@ thiserror.workspace = true
 
 [dev-dependencies]
 air.workspace = true
+rstest.workspace = true
 test-log.workspace = true
 
 [features]
