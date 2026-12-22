@@ -92,6 +92,37 @@ inversion and contributes zero, so the graph is independent of the claim.
 - Poseidon2 calls bind the full input and output atomically through
   `poseidon2_io`; input and output halves cannot be independently permuted.
 
+## Public values
+
+No constraint covers the public data of a segment. `check_public_data` in
+`crates/prover/src/public_checks.rs` therefore checks it before the transcript
+starts, and the recursive claim circuit enforces the same rules:
+
+- Every word that enters a tuple directly is below the field order. Register and
+  memory values enter as byte limbs and need no such check.
+- `x0` is zero at both ends, and no access is later than the last cycle.
+- The input, the output length word and the output data are word-aligned runs in
+  this order. An address thus has at most one public term, which keeps one chain
+  of accesses per address.
+- The final program counter is below 2^30. Together with the program rows, which
+  all lie below 2^22, this excludes jumps to a negative address.
+
+The circuit does not check the zero padding of the last input word. An
+application that verifies a recursive proof compares the input digest with one
+that it computes from the bytes it expects.
+
+## Limits of the address space
+
+- `jalr` requires a base register below 2^30, so base plus offset cannot pass
+  the field order. RV32 allows larger bases, and the runner refuses such a jump.
+- Loads and stores require a base register and an address below 2^22 (4 MiB). An
+  access whose base lies outside this range has no proof, even if its address is
+  valid.
+- Two guest faults are found by the runner only: a store into the program text,
+  and an access below the text origin. The constraints accept such an access and
+  treat its address as ordinary memory. This does not affect execution, because
+  instructions come from the separate program tree.
+
 ## Why access chains cannot close on themselves
 
 LogUp only checks that tuples balance. A set of accesses that consumes its own
@@ -148,10 +179,11 @@ declarations, and wrapper macros that conceal either pattern are not accepted.
 
 Every AIR currently reachable from the recursion roster is authored directly
 through one of the two accepted macros, including the inner VM components. The
-structural guard in `crates/recursion/tests/air_dsl_guard.rs` pins both
-component rosters to their owning sources and rejects violations. Future
-components must extend that inventory and satisfy the same rule before joining
-either roster.
+owners of the universal components come from `universal_roster!` in
+`crates/recursion/src/roster.rs`. The structural guard in
+`crates/recursion/tests/air_dsl_guard.rs` checks the VM list and the policy of
+every owner in both rosters, and rejects violations. A new component must join
+its list and satisfy the same rule.
 
 ## Verification expectations
 
