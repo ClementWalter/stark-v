@@ -5,20 +5,11 @@
 //! supplies tracked nodes, while verifier anchors fix constants and every zero
 //! output.
 
-use core::fmt;
-
-use air::digest::M31Word;
-use num_traits::Zero;
-use stwo::core::fields::FieldExpOps;
-use stwo::core::fields::m31::M31;
-use stwo::core::fields::qm31::SecureField;
-use stwo_constraint_framework::Relation;
-
-use super::pcs_deep_circuit::PcsDeepCircuit;
 use crate::circuit::CircuitTraces;
-use crate::circuit::{limbs, lower_arena_operations, use_counts_for_outputs};
-use crate::recorder::Op;
+use crate::pcs_deep_circuit::PcsDeepCircuit;
 use crate::relations::RecursionRelations;
+pub use crate::verifier_circuit::LoweringError as PcsDeepLoweringError;
+use stwo::core::fields::qm31::SecureField;
 
 /// Lowers one structurally checked DEEP circuit into shared arithmetic traces.
 pub fn lower_pcs_deep_circuit(
@@ -27,14 +18,13 @@ pub fn lower_pcs_deep_circuit(
     reference: &PcsDeepCircuit,
     witness: &PcsDeepCircuit,
 ) -> Result<(), PcsDeepLoweringError> {
-    validate_circuit_id(circuit_id)?;
-    validate_structure(reference, witness)?;
-    if witness.nonzero_output_count() != 0 {
-        return Err(PcsDeepLoweringError::NonzeroConstraintOutput);
-    }
-    let arena = witness.circuit().arena();
-    lower_arena_operations(traces, circuit_id, &arena, witness.circuit().outputs());
-    Ok(())
+    reference.lower(
+        traces,
+        circuit_id,
+        witness,
+        PcsDeepLoweringError::ProfileMismatch,
+        PcsDeepLoweringError::NonzeroConstraintOutput,
+    )
 }
 
 /// Verifier contribution for constants and zero outputs.
@@ -43,129 +33,20 @@ pub fn public_pcs_deep_terms(
     reference: &PcsDeepCircuit,
     relations: &RecursionRelations,
 ) -> Result<SecureField, PcsDeepLoweringError> {
-    validate_circuit_id(circuit_id)?;
-    if reference.nonzero_output_count() != 0 {
-        return Err(PcsDeepLoweringError::ReferenceOutputIsNonzero);
-    }
-    let arena = reference.circuit().arena();
-    let uses = use_counts_for_outputs(&arena, reference.circuit().outputs());
-    let mut total = SecureField::zero();
-    for (node_index, node) in arena.nodes.iter().enumerate() {
-        let node_id = checked_node_id(node_index)?;
-        match node.op {
-            Op::Input => {}
-            Op::Const => {
-                if uses[node_index] != 0 {
-                    total += wire_term(circuit_id, node_id, node.value, relations)
-                        * SecureField::from(M31::from(uses[node_index]));
-                }
-            }
-            Op::Add(_, _) | Op::Sub(_, _) | Op::Mul(_, _) | Op::Neg(_) | Op::Inverse(_) => {}
-        }
-    }
-    for output in reference.circuit().outputs() {
-        total -= wire_term(
-            circuit_id,
-            checked_node_id(*output)?,
-            SecureField::zero(),
-            relations,
-        );
-    }
-    Ok(total)
+    reference.public_terms(circuit_id, &relations.wire)
 }
-
-fn validate_circuit_id(circuit_id: u32) -> Result<(), PcsDeepLoweringError> {
-    M31Word::try_from(circuit_id)
-        .map(|_| ())
-        .map_err(|_| PcsDeepLoweringError::CircuitIdNotCanonical { circuit_id })
-}
-
-fn validate_structure(
-    reference: &PcsDeepCircuit,
-    witness: &PcsDeepCircuit,
-) -> Result<(), PcsDeepLoweringError> {
-    if reference.profile() != witness.profile() {
-        return Err(PcsDeepLoweringError::ProfileMismatch);
-    }
-    if reference.input_bindings() != witness.input_bindings() {
-        return Err(PcsDeepLoweringError::InputLayoutMismatch);
-    }
-    if reference.circuit().outputs() != witness.circuit().outputs() {
-        return Err(PcsDeepLoweringError::OutputLayoutMismatch);
-    }
-    let reference_arena = reference.circuit().arena();
-    let witness_arena = witness.circuit().arena();
-    if reference_arena.nodes.len() != witness_arena.nodes.len() {
-        return Err(PcsDeepLoweringError::NodeCountMismatch {
-            expected: reference_arena.nodes.len(),
-            actual: witness_arena.nodes.len(),
-        });
-    }
-    for (node_id, (expected, actual)) in reference_arena
-        .nodes
-        .iter()
-        .zip(&witness_arena.nodes)
-        .enumerate()
-    {
-        if expected.op != actual.op
-            || (matches!(expected.op, Op::Const) && expected.value != actual.value)
-        {
-            return Err(PcsDeepLoweringError::NodeStructureMismatch { node_id });
-        }
-    }
-    Ok(())
-}
-
-fn checked_node_id(node_id: usize) -> Result<u32, PcsDeepLoweringError> {
-    u32::try_from(node_id).map_err(|_| PcsDeepLoweringError::NodeIdOutOfRange { node_id })
-}
-
-fn wire_term(
-    circuit_id: u32,
-    node_id: u32,
-    value: SecureField,
-    relations: &RecursionRelations,
-) -> SecureField {
-    let value = limbs(value);
-    let denominator: SecureField = relations.wire.combine(&[
-        M31::from(circuit_id),
-        M31::from(node_id),
-        M31::from(value[0]),
-        M31::from(value[1]),
-        M31::from(value[2]),
-        M31::from(value[3]),
-    ]);
-    denominator.inverse()
-}
-
-/// Invalid circuit identity, structure, or quotient witness.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PcsDeepLoweringError {
-    CircuitIdNotCanonical { circuit_id: u32 },
-    ProfileMismatch,
-    InputLayoutMismatch,
-    OutputLayoutMismatch,
-    NodeCountMismatch { expected: usize, actual: usize },
-    NodeStructureMismatch { node_id: usize },
-    NodeIdOutOfRange { node_id: usize },
-    NonzeroConstraintOutput,
-    ReferenceOutputIsNonzero,
-}
-
-impl fmt::Display for PcsDeepLoweringError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{self:?}")
-    }
-}
-
-impl std::error::Error for PcsDeepLoweringError {}
 
 #[cfg(test)]
 mod tests {
+    use air::digest::M31Word;
     use num_traits::One;
+    use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use stwo::core::circle::CirclePointIndex;
+    use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::BaseField;
+    use stwo::core::fields::m31::M31;
+    use stwo_constraint_framework::Relation;
 
     use super::*;
     use crate::control_air::{

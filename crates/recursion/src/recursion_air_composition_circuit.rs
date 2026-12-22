@@ -19,12 +19,13 @@ use crate::air_relation_parameters::{
 };
 use crate::oods_circuit::{OodsCircuitError, oods_point_from_seed};
 use crate::protocol::CanonicalTag;
-use crate::recorder::{CircuitBuilder, ConstraintCircuit, Rec};
+use crate::recorder::Rec;
 use crate::recursion_air_program::RecursionAirProgram;
 use crate::roster::{UNIVERSAL_COMPONENT_COUNT, UniversalComponentLogSizes};
 use crate::statement::{SPAN_STATEMENT_CANONICAL_WORDS, canonical_layout};
 use crate::statement_input_air::PARENT_STATEMENT_SCOPE;
 use crate::universal_relations::{UNIVERSAL_RELATION_COUNT, universal_relation_descriptors};
+use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 use crate::wire::ProofKind;
 
 const SECURE_VALUE_WORD_COUNT: usize = SECURE_EXTENSION_DEGREE;
@@ -43,36 +44,10 @@ pub enum RecursionAirCompositionInputSource {
 }
 
 /// Circuit node and the verifier source that supplies it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct RecursionAirCompositionInputBinding {
-    pub node_id: u32,
-    pub source: RecursionAirCompositionInputSource,
-}
+pub type RecursionAirCompositionInputBinding = InputBinding<RecursionAirCompositionInputSource>;
 
 /// Fixed child-composition circuit and its verifier-owned inputs.
-#[derive(Debug)]
-pub struct RecursionAirCompositionCircuit {
-    circuit: ConstraintCircuit,
-    input_bindings: Vec<RecursionAirCompositionInputBinding>,
-}
-
-impl RecursionAirCompositionCircuit {
-    pub const fn circuit(&self) -> &ConstraintCircuit {
-        &self.circuit
-    }
-
-    pub fn input_bindings(&self) -> &[RecursionAirCompositionInputBinding] {
-        &self.input_bindings
-    }
-
-    pub fn nonzero_output_count(&self) -> usize {
-        self.circuit
-            .outputs()
-            .iter()
-            .filter(|output| !self.circuit.arena().nodes[**output].value.is_zero())
-            .count()
-    }
-}
+pub type RecursionAirCompositionCircuit = VerifierCircuit<RecursionAirCompositionInputSource>;
 
 /// Values for one recursion child AIR-composition check.
 pub struct RecursionAirCompositionWitness<'a> {
@@ -86,68 +61,7 @@ pub struct RecursionAirCompositionWitness<'a> {
     pub oods_point: [M31Word; SECURE_VALUE_WORD_COUNT],
 }
 
-struct TrackedBuilder {
-    circuit: CircuitBuilder,
-    bindings: Vec<RecursionAirCompositionInputBinding>,
-}
-
-impl TrackedBuilder {
-    fn new() -> Self {
-        Self {
-            circuit: CircuitBuilder::default(),
-            bindings: Vec::new(),
-        }
-    }
-
-    fn input(&mut self, source: RecursionAirCompositionInputSource, value: M31Word) -> Rec {
-        let (node_id, value) = self
-            .circuit
-            .input(SecureField::from(BaseField::from(value.as_u32())));
-        self.bindings.push(RecursionAirCompositionInputBinding {
-            node_id: u32::try_from(node_id).expect("recursion composition inputs fit u32"),
-            source,
-        });
-        value
-    }
-
-    fn secure_input(
-        &mut self,
-        value: SecureField,
-        source: impl Fn(u32) -> RecursionAirCompositionInputSource,
-    ) -> Rec {
-        let words = value.to_m31_array().map(M31Word::from);
-        compose_secure(core::array::from_fn(|index| {
-            self.input(
-                source(u32::try_from(index).expect("secure-field word index fits u32")),
-                words[index],
-            )
-        }))
-    }
-
-    fn secure_words(
-        &mut self,
-        words: [M31Word; SECURE_VALUE_WORD_COUNT],
-        source: impl Fn(u32) -> RecursionAirCompositionInputSource,
-    ) -> Rec {
-        compose_secure(core::array::from_fn(|index| {
-            self.input(
-                source(u32::try_from(index).expect("secure-field word index fits u32")),
-                words[index],
-            )
-        }))
-    }
-
-    fn constrain(&mut self, active: &Rec, value: Rec) {
-        self.circuit.constrain_zero(active.clone() * value);
-    }
-
-    fn finish(self) -> RecursionAirCompositionCircuit {
-        RecursionAirCompositionCircuit {
-            circuit: self.circuit.finish(),
-            input_bindings: self.bindings,
-        }
-    }
-}
+type TrackedBuilder = crate::verifier_circuit::TrackedBuilder<RecursionAirCompositionInputSource>;
 
 /// Builds the inactive fixed graph used to derive preprocessing and schedules.
 pub fn build_recursion_air_composition_reference(
@@ -243,7 +157,7 @@ fn build_with_programs(
         );
     }
 
-    let mut builder = TrackedBuilder::new();
+    let mut builder = TrackedBuilder::new(());
     let active = builder.input(
         RecursionAirCompositionInputSource::ParentBinarySelector,
         M31Word::from(u16::from(witness.parent_binary_selector)),
@@ -325,10 +239,10 @@ fn build_with_programs(
         &relation_parameters,
     );
     let composition_randomness = builder
-        .secure_words(witness.composition_randomness, |word_index| {
+        .composition_words(witness.composition_randomness, |word_index| {
             RecursionAirCompositionInputSource::CompositionRandomnessWord { word_index }
         });
-    let oods_seed = builder.secure_words(witness.oods_point, |word_index| {
+    let oods_seed = builder.composition_words(witness.oods_point, |word_index| {
         RecursionAirCompositionInputSource::OodsPointWord { word_index }
     });
     let oods_point = oods_point_from_seed(oods_seed)?;
@@ -346,11 +260,9 @@ fn build_with_programs(
             composition_randomness.clone(),
             &oods_point,
         )?;
-        builder
-            .circuit
-            .constrain_zero(active.clone() * selector * evaluation.equality);
+        builder.constrain_zero(active.clone() * selector * evaluation.equality);
     }
-    Ok(builder.finish())
+    Ok(builder.finish(()))
 }
 
 fn constrain_global_logup(
@@ -424,19 +336,6 @@ fn bind_child_kind(
 
 const fn witness_kind_for_program(kind: ProofKind) -> ProofKind {
     kind
-}
-
-fn compose_secure(values: [Rec; SECURE_VALUE_WORD_COUNT]) -> Rec {
-    values
-        .into_iter()
-        .enumerate()
-        .fold(Rec::zero(), |value, (index, word)| {
-            value
-                + word
-                    * SecureField::from_m31_array(core::array::from_fn(|limb| {
-                        BaseField::from(u32::from(limb == index))
-                    }))
-        })
 }
 
 /// Invalid child-composition profile, input assignment, or AIR evaluation.

@@ -16,10 +16,11 @@ use prover::public_boundary::{
 };
 use prover::relations::Relations;
 use stwo::core::fields::FieldExpOps;
-use stwo::core::fields::m31::{BaseField, M31, P as M31_MODULUS};
+use stwo::core::fields::m31::{M31, P as M31_MODULUS};
 use stwo::core::fields::qm31::SecureField;
 
-use crate::recorder::{CircuitBuilder, ConstraintCircuit, Rec};
+use crate::recorder::Rec;
+use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 
 use super::vm_public_claim::{
     VmPublicClaimShape, VmPublicClaimWordKind, canonical_layout as claim_layout,
@@ -104,54 +105,38 @@ pub enum VmPublicLogupInputSource {
 }
 
 /// Circuit input node and the AIR relation that owns its value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VmPublicLogupInputBinding {
-    pub node_id: u32,
-    pub source: VmPublicLogupInputSource,
-}
+pub type VmPublicLogupInputBinding = InputBinding<VmPublicLogupInputSource>;
 
 /// Fixed public-LogUp circuit and verifier-owned input metadata.
-#[derive(Debug)]
-pub struct VmPublicLogupCircuit {
+pub type VmPublicLogupCircuit = VerifierCircuit<VmPublicLogupInputSource, VmPublicLogupProfile>;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct VmPublicLogupProfile {
     shape: VmPublicClaimShape,
     claimed_sum_count: u32,
     public_term_count: u32,
-    circuit: ConstraintCircuit,
-    input_bindings: Vec<VmPublicLogupInputBinding>,
 }
 
 impl VmPublicLogupCircuit {
     pub const fn shape(&self) -> VmPublicClaimShape {
-        self.shape
+        self.metadata().shape
     }
 
     pub const fn claimed_sum_count(&self) -> u32 {
-        self.claimed_sum_count
+        self.metadata().claimed_sum_count
     }
 
     pub const fn public_term_count(&self) -> u32 {
-        self.public_term_count
-    }
-
-    pub const fn circuit(&self) -> &ConstraintCircuit {
-        &self.circuit
-    }
-
-    pub fn input_bindings(&self) -> &[VmPublicLogupInputBinding] {
-        &self.input_bindings
+        self.metadata().public_term_count
     }
 
     pub fn constrained_sum(&self) -> SecureField {
         let output = *self
-            .circuit
+            .circuit()
             .outputs()
             .first()
             .expect("public LogUp circuit has one global-sum output");
-        self.circuit.arena().nodes[output].value
-    }
-
-    pub fn nonzero_output_count(&self) -> usize {
-        usize::from(!self.constrained_sum().is_zero())
+        self.circuit().arena().nodes[output].value
     }
 }
 
@@ -164,45 +149,7 @@ pub struct VmPublicLogupWitness<'a> {
     pub shared_relation_sum: SecureField,
 }
 
-struct TrackedBuilder {
-    circuit: CircuitBuilder,
-    bindings: Vec<VmPublicLogupInputBinding>,
-}
-
-impl TrackedBuilder {
-    fn new() -> Self {
-        Self {
-            circuit: CircuitBuilder::default(),
-            bindings: Vec::new(),
-        }
-    }
-
-    fn input(&mut self, source: VmPublicLogupInputSource, value: u32) -> Rec {
-        let (node_id, value) = self
-            .circuit
-            .input(SecureField::from(BaseField::from(value)));
-        self.bindings.push(VmPublicLogupInputBinding {
-            node_id: u32::try_from(node_id).expect("public LogUp circuit input count fits u32"),
-            source,
-        });
-        value
-    }
-
-    fn finish(
-        self,
-        shape: VmPublicClaimShape,
-        claimed_sum_count: u32,
-        public_term_count: u32,
-    ) -> VmPublicLogupCircuit {
-        VmPublicLogupCircuit {
-            shape,
-            claimed_sum_count,
-            public_term_count,
-            circuit: self.circuit.finish(),
-            input_bindings: self.bindings,
-        }
-    }
-}
+type TrackedBuilder = crate::verifier_circuit::TrackedBuilder<VmPublicLogupInputSource>;
 
 struct BoundClaim {
     shape: VmPublicClaimShape,
@@ -464,7 +411,7 @@ pub fn build_vm_public_logup_circuit(
             actual: witness.claimed_sums.len(),
         });
     }
-    let mut builder = TrackedBuilder::new();
+    let mut builder = TrackedBuilder::new(());
     let segment = builder.input(
         VmPublicLogupInputSource::SegmentSelector,
         u32::from(witness.segment_selector),
@@ -529,10 +476,12 @@ pub fn build_vm_public_logup_circuit(
             witness.shared_relation_sum.to_m31_array()[limb_index].0,
         )
     }));
-    builder
-        .circuit
-        .constrain_zero(total - segment * shared_relation_sum);
-    Ok(builder.finish(shape, claimed_sum_count, public_term_count))
+    builder.constrain_zero(total - segment * shared_relation_sum);
+    Ok(builder.finish(VmPublicLogupProfile {
+        shape,
+        claimed_sum_count,
+        public_term_count,
+    }))
 }
 
 fn validate_input_address_offsets(

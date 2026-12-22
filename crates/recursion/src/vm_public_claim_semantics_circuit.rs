@@ -13,7 +13,8 @@ use num_traits::Zero;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::SecureField;
 
-use crate::recorder::{CircuitBuilder, ConstraintCircuit, Rec};
+use crate::recorder::Rec;
+use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 
 use super::protocol::CanonicalTag;
 use super::statement::{
@@ -39,46 +40,21 @@ pub enum VmClaimCircuitInputSource {
 }
 
 /// Circuit input node and its exact AIR source.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VmClaimCircuitInputBinding {
-    pub node_id: u32,
-    pub source: VmClaimCircuitInputSource,
-}
+pub type VmClaimCircuitInputBinding = InputBinding<VmClaimCircuitInputSource>;
 
 /// Fixed claim-to-statement circuit and all input ownership metadata.
-#[derive(Debug)]
-pub struct VmPublicClaimSemanticsCircuit {
-    shape: VmPublicClaimShape,
-    circuit: ConstraintCircuit,
-    input_bindings: Vec<VmClaimCircuitInputBinding>,
-}
+pub type VmPublicClaimSemanticsCircuit =
+    VerifierCircuit<VmClaimCircuitInputSource, VmPublicClaimShape>;
 
 impl VmPublicClaimSemanticsCircuit {
     pub const fn shape(&self) -> VmPublicClaimShape {
-        self.shape
-    }
-
-    pub const fn circuit(&self) -> &ConstraintCircuit {
-        &self.circuit
-    }
-
-    pub fn input_bindings(&self) -> &[VmClaimCircuitInputBinding] {
-        &self.input_bindings
-    }
-
-    pub fn nonzero_output_count(&self) -> usize {
-        let arena = self.circuit.arena();
-        self.circuit
-            .outputs()
-            .iter()
-            .filter(|output| !arena.nodes[**output].value.is_zero())
-            .count()
+        *self.metadata()
     }
 
     /// Returns the first violated zero-output constraint for diagnostics.
     pub fn first_nonzero_output(&self) -> Option<(usize, usize, SecureField)> {
-        let arena = self.circuit.arena();
-        self.circuit
+        let arena = self.circuit().arena();
+        self.circuit()
             .outputs()
             .iter()
             .copied()
@@ -99,49 +75,14 @@ pub struct VmPublicClaimSemanticsWitness<'a> {
     pub output_digest: &'a [M31Word; 8],
 }
 
-struct TrackedBuilder {
-    circuit: CircuitBuilder,
-    bindings: Vec<VmClaimCircuitInputBinding>,
-    segment_selected: bool,
-}
+type TrackedBuilder = crate::verifier_circuit::TrackedBuilder<VmClaimCircuitInputSource, bool>;
 
 impl TrackedBuilder {
-    fn new(segment_selected: bool) -> Self {
-        Self {
-            circuit: CircuitBuilder::default(),
-            bindings: Vec::new(),
-            segment_selected,
-        }
-    }
-
-    fn input(&mut self, source: VmClaimCircuitInputSource, value: u32) -> Rec {
-        let (node_id, value) = self
-            .circuit
-            .input(SecureField::from(BaseField::from(value)));
-        self.bindings.push(VmClaimCircuitInputBinding {
-            node_id: u32::try_from(node_id).expect("VM claim circuit input count fits u32"),
-            source,
-        });
-        value
-    }
-
     fn private(&mut self, value: u32) -> Rec {
         self.input(
             VmClaimCircuitInputSource::PrivateWitness,
-            if self.segment_selected { value } else { 0 },
+            if self.selection { value } else { 0 },
         )
-    }
-
-    fn constrain(&mut self, gate: &Rec, constraint: Rec) {
-        self.circuit.constrain_zero(gate.clone() * constraint);
-    }
-
-    fn finish(self, shape: VmPublicClaimShape) -> VmPublicClaimSemanticsCircuit {
-        VmPublicClaimSemanticsCircuit {
-            shape,
-            circuit: self.circuit.finish(),
-            input_bindings: self.bindings,
-        }
     }
 }
 

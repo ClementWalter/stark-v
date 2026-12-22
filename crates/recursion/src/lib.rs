@@ -66,6 +66,7 @@ pub mod transcript_word_air;
 pub mod tree;
 pub mod universal_relations;
 pub mod universal_witness;
+pub mod verifier_circuit;
 pub mod verifier_randomness_air;
 pub mod vm_air_composition_circuit;
 pub mod vm_air_composition_control_air;

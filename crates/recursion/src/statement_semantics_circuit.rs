@@ -9,11 +9,10 @@
 use core::fmt;
 
 use air::digest::M31Word;
-use num_traits::Zero;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::SecureField;
 
-use crate::recorder::{CircuitBuilder, ConstraintCircuit, Rec};
+use crate::recorder::Rec;
+use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 
 use super::protocol::{CanonicalTag, CanonicalWords};
 use super::statement::{SPAN_STATEMENT_CANONICAL_WORDS, SpanStatement, canonical_layout as layout};
@@ -91,37 +90,10 @@ pub enum StatementCircuitInputSource {
 }
 
 /// Node binding needed to connect circuit inputs to AIR relations.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct StatementCircuitInputBinding {
-    pub node_id: u32,
-    pub source: StatementCircuitInputSource,
-}
+pub type StatementCircuitInputBinding = InputBinding<StatementCircuitInputSource>;
 
 /// Fixed statement circuit plus the ownership of every input node.
-#[derive(Debug)]
-pub struct StatementSemanticsCircuit {
-    circuit: ConstraintCircuit,
-    input_bindings: Vec<StatementCircuitInputBinding>,
-}
-
-impl StatementSemanticsCircuit {
-    pub const fn circuit(&self) -> &ConstraintCircuit {
-        &self.circuit
-    }
-
-    pub fn input_bindings(&self) -> &[StatementCircuitInputBinding] {
-        &self.input_bindings
-    }
-
-    pub fn nonzero_output_count(&self) -> usize {
-        let arena = self.circuit.arena();
-        self.circuit
-            .outputs()
-            .iter()
-            .filter(|output| !arena.nodes[**output].value.is_zero())
-            .count()
-    }
-}
+pub type StatementSemanticsCircuit = VerifierCircuit<StatementCircuitInputSource>;
 
 /// Values for one universal statement-semantics circuit instance.
 #[derive(Clone, Copy)]
@@ -135,35 +107,13 @@ pub struct StatementSemanticsCircuitWitness<'a> {
     pub parent: &'a StatementWords,
 }
 
-struct TrackedBuilder {
-    circuit: CircuitBuilder,
-    bindings: Vec<StatementCircuitInputBinding>,
-    selected_kind: Option<ProofKind>,
-}
+type TrackedBuilder =
+    crate::verifier_circuit::TrackedBuilder<StatementCircuitInputSource, Option<ProofKind>>;
 
 impl TrackedBuilder {
-    fn new(selected_kind: Option<ProofKind>) -> Self {
-        Self {
-            circuit: CircuitBuilder::default(),
-            bindings: Vec::new(),
-            selected_kind,
-        }
-    }
-
-    fn input(&mut self, source: StatementCircuitInputSource, value: u32) -> Rec {
-        let (node_id, value) = self
-            .circuit
-            .input(SecureField::from(BaseField::from(value)));
-        self.bindings.push(StatementCircuitInputBinding {
-            node_id: u32::try_from(node_id).expect("circuit input node count fits u32"),
-            source,
-        });
-        value
-    }
-
     fn private(&mut self, active_kinds: ProofKindSet, value: u32) -> Rec {
         let value = if self
-            .selected_kind
+            .selection
             .is_some_and(|kind| active_kinds.contains(kind))
         {
             value
@@ -174,17 +124,6 @@ impl TrackedBuilder {
             StatementCircuitInputSource::PrivateWitness { active_kinds },
             value,
         )
-    }
-
-    fn constrain(&mut self, gate: &Rec, constraint: Rec) {
-        self.circuit.constrain_zero(gate.clone() * constraint);
-    }
-
-    fn finish(self) -> StatementSemanticsCircuit {
-        StatementSemanticsCircuit {
-            circuit: self.circuit.finish(),
-            input_bindings: self.bindings,
-        }
     }
 }
 
@@ -306,7 +245,7 @@ pub fn build_statement_semantics_circuit(
         &segment,
         &parent,
     );
-    builder.finish()
+    builder.finish(())
 }
 
 fn constrain_common_job(

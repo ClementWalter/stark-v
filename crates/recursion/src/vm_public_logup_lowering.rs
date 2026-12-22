@@ -5,21 +5,11 @@
 //! constants and the zero global-sum output, while the dedicated input AIR owns
 //! every input node.
 
-use core::fmt;
-
-use air::digest::M31Word;
-use num_traits::Zero;
-use stwo::core::fields::FieldExpOps;
-use stwo::core::fields::m31::M31;
-use stwo::core::fields::qm31::SecureField;
-use stwo_constraint_framework::Relation;
-
 use crate::circuit::CircuitTraces;
-use crate::circuit::{limbs, lower_arena_operations, use_counts_for_outputs};
-use crate::recorder::Op;
 use crate::relations::RecursionRelations;
-
-use super::vm_public_logup_circuit::VmPublicLogupCircuit;
+pub use crate::verifier_circuit::LoweringError as VmPublicLogupLoweringError;
+use crate::vm_public_logup_circuit::VmPublicLogupCircuit;
+use stwo::core::fields::qm31::SecureField;
 
 /// Lowers one structurally validated zero-sum circuit into shared traces.
 pub fn lower_vm_public_logup_circuit(
@@ -28,14 +18,17 @@ pub fn lower_vm_public_logup_circuit(
     reference: &VmPublicLogupCircuit,
     witness: &VmPublicLogupCircuit,
 ) -> Result<(), VmPublicLogupLoweringError> {
-    validate_circuit_id(circuit_id)?;
-    validate_structure(reference, witness)?;
-    if witness.nonzero_output_count() != 0 {
-        return Err(VmPublicLogupLoweringError::NonzeroGlobalSum);
-    }
-    let arena = witness.circuit().arena();
-    lower_arena_operations(traces, circuit_id, &arena, witness.circuit().outputs());
-    Ok(())
+    reference.lower(
+        traces,
+        circuit_id,
+        witness,
+        if reference.shape() != witness.shape() {
+            VmPublicLogupLoweringError::ShapeMismatch
+        } else {
+            VmPublicLogupLoweringError::CountMismatch
+        },
+        VmPublicLogupLoweringError::NonzeroGlobalSum,
+    )
 }
 
 /// Verifier contribution for constants and the zero output.
@@ -44,134 +37,18 @@ pub fn public_vm_public_logup_terms(
     reference: &VmPublicLogupCircuit,
     relations: &RecursionRelations,
 ) -> Result<SecureField, VmPublicLogupLoweringError> {
-    validate_circuit_id(circuit_id)?;
-    if reference.nonzero_output_count() != 0 {
-        return Err(VmPublicLogupLoweringError::ReferenceOutputIsNonzero);
-    }
-    let arena = reference.circuit().arena();
-    let uses = use_counts_for_outputs(&arena, reference.circuit().outputs());
-    let mut total = SecureField::zero();
-    for (node_id, node) in arena.nodes.iter().enumerate() {
-        let node_id = checked_node_id(node_id)?;
-        match node.op {
-            Op::Input => {}
-            Op::Const => {
-                if uses[node_id as usize] != 0 {
-                    total += wire_term(circuit_id, node_id, node.value, relations)
-                        * SecureField::from(M31::from(uses[node_id as usize]));
-                }
-            }
-            Op::Add(_, _) | Op::Sub(_, _) | Op::Mul(_, _) | Op::Neg(_) | Op::Inverse(_) => {}
-        }
-    }
-    for output in reference.circuit().outputs() {
-        total -= wire_term(
-            circuit_id,
-            checked_node_id(*output)?,
-            SecureField::zero(),
-            relations,
-        );
-    }
-    Ok(total)
+    reference.public_terms(circuit_id, &relations.wire)
 }
-
-fn validate_circuit_id(circuit_id: u32) -> Result<(), VmPublicLogupLoweringError> {
-    M31Word::try_from(circuit_id)
-        .map(|_| ())
-        .map_err(|_| VmPublicLogupLoweringError::CircuitIdNotCanonical { circuit_id })
-}
-
-fn validate_structure(
-    reference: &VmPublicLogupCircuit,
-    witness: &VmPublicLogupCircuit,
-) -> Result<(), VmPublicLogupLoweringError> {
-    if reference.shape() != witness.shape() {
-        return Err(VmPublicLogupLoweringError::ShapeMismatch);
-    }
-    if reference.claimed_sum_count() != witness.claimed_sum_count()
-        || reference.public_term_count() != witness.public_term_count()
-    {
-        return Err(VmPublicLogupLoweringError::CountMismatch);
-    }
-    if reference.input_bindings() != witness.input_bindings() {
-        return Err(VmPublicLogupLoweringError::InputLayoutMismatch);
-    }
-    if reference.circuit().outputs() != witness.circuit().outputs() {
-        return Err(VmPublicLogupLoweringError::OutputLayoutMismatch);
-    }
-    let reference_arena = reference.circuit().arena();
-    let witness_arena = witness.circuit().arena();
-    if reference_arena.nodes.len() != witness_arena.nodes.len() {
-        return Err(VmPublicLogupLoweringError::NodeCountMismatch {
-            expected: reference_arena.nodes.len(),
-            actual: witness_arena.nodes.len(),
-        });
-    }
-    for (node_id, (expected, actual)) in reference_arena
-        .nodes
-        .iter()
-        .zip(&witness_arena.nodes)
-        .enumerate()
-    {
-        if expected.op != actual.op
-            || (matches!(expected.op, Op::Const) && expected.value != actual.value)
-        {
-            return Err(VmPublicLogupLoweringError::NodeStructureMismatch { node_id });
-        }
-    }
-    Ok(())
-}
-
-fn checked_node_id(node_id: usize) -> Result<u32, VmPublicLogupLoweringError> {
-    u32::try_from(node_id).map_err(|_| VmPublicLogupLoweringError::NodeIdOutOfRange { node_id })
-}
-
-fn wire_term(
-    circuit_id: u32,
-    node_id: u32,
-    value: SecureField,
-    relations: &RecursionRelations,
-) -> SecureField {
-    let value = limbs(value);
-    let denominator: SecureField = relations.wire.combine(&[
-        M31::from(circuit_id),
-        M31::from(node_id),
-        M31::from(value[0]),
-        M31::from(value[1]),
-        M31::from(value[2]),
-        M31::from(value[3]),
-    ]);
-    denominator.inverse()
-}
-
-/// Invalid circuit identity, structure, or global-sum witness.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum VmPublicLogupLoweringError {
-    CircuitIdNotCanonical { circuit_id: u32 },
-    ShapeMismatch,
-    CountMismatch,
-    InputLayoutMismatch,
-    OutputLayoutMismatch,
-    NodeCountMismatch { expected: usize, actual: usize },
-    NodeStructureMismatch { node_id: usize },
-    NodeIdOutOfRange { node_id: usize },
-    NonzeroGlobalSum,
-    ReferenceOutputIsNonzero,
-}
-
-impl fmt::Display for VmPublicLogupLoweringError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{self:?}")
-    }
-}
-
-impl std::error::Error for VmPublicLogupLoweringError {}
 
 #[cfg(test)]
 mod tests {
+    use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use prover::relations::Relations;
     use rstest::rstest;
+    use stwo::core::fields::FieldExpOps;
+    use stwo::core::fields::m31::M31;
+    use stwo_constraint_framework::Relation;
 
     use super::*;
     use crate::control_air::SEGMENT_VERIFIER_ID;

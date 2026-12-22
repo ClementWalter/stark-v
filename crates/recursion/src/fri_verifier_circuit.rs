@@ -18,7 +18,8 @@ use stwo::core::fields::qm31::{SECURE_EXTENSION_DEGREE, SecureField};
 use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 
 use super::protocol::{FixedProofShape, ProofShapeError, ValidatedPcsParameters};
-use crate::recorder::{CircuitBuilder, ConstraintCircuit, Rec};
+use crate::recorder::Rec;
+use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 
 const M31_BITS: usize = M31_CIRCLE_LOG_ORDER as usize;
 
@@ -62,11 +63,7 @@ pub enum FriVerifierInputSource {
 }
 
 /// Circuit node and the exact verifier relation that supplies it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct FriVerifierInputBinding {
-    pub node_id: u32,
-    pub source: FriVerifierInputSource,
-}
+pub type FriVerifierInputBinding = InputBinding<FriVerifierInputSource>;
 
 /// Trusted FRI domain, layer, coefficient, and query geometry for one lane.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -246,33 +243,11 @@ pub struct FriVerifierWitness<'a> {
 }
 
 /// One fixed zero-output FRI verifier arithmetic graph.
-#[derive(Debug)]
-pub struct FriVerifierCircuit {
-    profile: FriVerifierProfile,
-    circuit: ConstraintCircuit,
-    input_bindings: Vec<FriVerifierInputBinding>,
-}
+pub type FriVerifierCircuit = VerifierCircuit<FriVerifierInputSource, FriVerifierProfile>;
 
 impl FriVerifierCircuit {
-    pub const fn circuit(&self) -> &ConstraintCircuit {
-        &self.circuit
-    }
-
     pub const fn profile(&self) -> &FriVerifierProfile {
-        &self.profile
-    }
-
-    pub fn input_bindings(&self) -> &[FriVerifierInputBinding] {
-        &self.input_bindings
-    }
-
-    pub fn nonzero_output_count(&self) -> usize {
-        let arena = self.circuit.arena();
-        self.circuit
-            .outputs()
-            .iter()
-            .filter(|&&output| !arena.nodes[output].value.is_zero())
-            .count()
+        self.metadata()
     }
 }
 
@@ -282,51 +257,16 @@ struct CircuitPoint {
     y: Rec,
 }
 
-struct TrackedBuilder {
-    circuit: CircuitBuilder,
-    bindings: Vec<FriVerifierInputBinding>,
-}
+type TrackedBuilder = crate::verifier_circuit::TrackedBuilder<FriVerifierInputSource>;
 
 impl TrackedBuilder {
-    fn new() -> Self {
-        Self {
-            circuit: CircuitBuilder::default(),
-            bindings: Vec::new(),
-        }
-    }
-
-    fn input(&mut self, source: FriVerifierInputSource, value: M31Word) -> Rec {
-        let (node_id, value) = self
-            .circuit
-            .input(SecureField::from(BaseField::from(value.as_u32())));
-        self.bindings.push(FriVerifierInputBinding {
-            node_id: u32::try_from(node_id).expect("validated FRI input count fits u32"),
-            source,
-        });
-        value
-    }
-
     fn secure_value(
         &mut self,
         value: SecureField,
         source: impl Fn(u32) -> FriVerifierInputSource,
     ) -> Rec {
         let limbs = value.to_m31_array().map(M31Word::from);
-        let words = core::array::from_fn(|index| {
-            self.input(
-                source(u32::try_from(index).expect("secure-field word index fits u32")),
-                limbs[index],
-            )
-        });
-        secure_from_words(words)
-    }
-
-    fn finish(self, profile: FriVerifierProfile) -> FriVerifierCircuit {
-        FriVerifierCircuit {
-            profile,
-            circuit: self.circuit.finish(),
-            input_bindings: self.bindings,
-        }
+        secure_from_words(self.input_limbs(limbs, source))
     }
 }
 
@@ -372,14 +312,12 @@ pub fn build_fri_verifier_circuit(
     witness: FriVerifierWitness<'_>,
 ) -> Result<FriVerifierCircuit, FriVerifierCircuitError> {
     validate_witness(profile, &witness)?;
-    let mut builder = TrackedBuilder::new();
+    let mut builder = TrackedBuilder::new(());
     let active = builder.input(
         FriVerifierInputSource::ActiveSelector,
         M31Word::from(u16::from(witness.active)),
     );
-    builder
-        .circuit
-        .constrain_zero(active.clone() * (Rec::one() - active.clone()));
+    builder.constrain_zero(active.clone() * (Rec::one() - active.clone()));
 
     let deep_answers = witness
         .deep_answers
@@ -453,9 +391,7 @@ pub fn build_fri_verifier_circuit(
                 },
                 value,
             );
-            builder
-                .circuit
-                .constrain_zero(tracked.clone() * (Rec::one() - tracked.clone()));
+            builder.constrain_zero(tracked.clone() * (Rec::one() - tracked.clone()));
             bits.push(tracked);
         }
         query_bits.push(bits);
@@ -541,18 +477,12 @@ pub fn build_fri_verifier_circuit(
                     .expect("validated bit range fits usize")];
             let position = reconstruct_bits(current_bits);
             let offset = reconstruct_bits(&current_bits[..fold_step as usize]);
-            builder
-                .circuit
-                .constrain_zero(fri_positions[layer][query].clone() - position);
-            builder
-                .circuit
-                .constrain_zero(fri_offsets[layer][query].clone() - offset);
+            builder.constrain_zero(fri_positions[layer][query].clone() - position);
+            builder.constrain_zero(fri_offsets[layer][query].clone() - offset);
 
             let values = &authenticated_values[layer][query * width..(query + 1) * width];
             let selected = select_offset(values, &current_bits[..fold_step as usize]);
-            builder
-                .circuit
-                .constrain_zero(active.clone() * (selected - previous));
+            builder.constrain_zero(active.clone() * (selected - previous));
 
             let mut subset_bits = current_bits.to_vec();
             for bit in subset_bits.iter_mut().take(fold_step as usize) {
@@ -575,14 +505,10 @@ pub fn build_fri_verifier_circuit(
         let last_bits = &bits[folded_bits as usize
             ..usize::try_from(folded_bits + profile.last_layer_domain_log_size)
                 .expect("validated last-layer bit range fits usize")];
-        builder
-            .circuit
-            .constrain_zero(last_layer_positions[query].clone() - reconstruct_bits(last_bits));
+        builder.constrain_zero(last_layer_positions[query].clone() - reconstruct_bits(last_bits));
         let point = line_domain_point(last_bits, profile.last_layer_domain_log_size);
         let expected = evaluate_last_layer(&last_layer_coefficients, point.x);
-        builder
-            .circuit
-            .constrain_zero(active.clone() * (previous - expected));
+        builder.constrain_zero(active.clone() * (previous - expected));
     }
 
     Ok(builder.finish(profile.clone()))

@@ -77,7 +77,7 @@ fn insert_parameter(
     Ok(())
 }
 
-fn compose_secure(words: &[Rec]) -> Rec {
+pub(crate) fn compose_secure(words: &[Rec]) -> Rec {
     debug_assert_eq!(words.len(), SECURE_EXTENSION_DEGREE);
     words
         .iter()

@@ -168,6 +168,20 @@ global LogUp sum across the complete roster. The outer proof carries the same
 component claims and public terms, and verification recomputes the public
 relation sum before accepting the STWO proof.
 
+### Verifier circuit lowering
+
+`TrackedBuilder` records each input node with its typed source as it builds the
+graph. The input AIR reads those bindings in graph order.
+`VerifierCircuit<S, Profile>` compares the profile, bindings, outputs,
+operations and constants with the trusted reference and checks every output is
+zero before emitting arithmetic rows.
+
+The family entry points keep the typed public API and select the diagnostic for
+a profile mismatch or nonzero output. Standalone checks use the common wire sum
+for constants and zero outputs. The universal verifier binds those wires for
+every circuit through the composition input AIR, so including them in the public
+sum would count them twice.
+
 ### Transcript schedule
 
 The transcript order of a recursion-targeted proof has one typed source, the

@@ -11,7 +11,6 @@ use core::fmt;
 use air::digest::M31Word;
 use num_traits::Zero;
 use prover::relations::Relations;
-use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::{SECURE_EXTENSION_DEGREE, SecureField};
 
 use super::air_relation_parameters::{
@@ -21,7 +20,7 @@ use super::air_relation_parameters::{
 use super::oods_circuit::{OodsCircuitError, oods_point_from_seed};
 use super::vm_air_program::{Poseidon2AirProgram, VM_AIR_COMPONENT_COUNT, VmAirProgram};
 use crate::air_program::AirProgramError;
-use crate::recorder::{CircuitBuilder, ConstraintCircuit, Rec};
+use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 
 /// Base-field words in one secure-field verifier value.
 pub const SECURE_VALUE_WORD_COUNT: usize = SECURE_EXTENSION_DEGREE;
@@ -38,11 +37,7 @@ pub enum VmAirCompositionInputSource {
 }
 
 /// Circuit node and the exact verifier relation that supplies its value.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct VmAirCompositionInputBinding {
-    pub node_id: u32,
-    pub source: VmAirCompositionInputSource,
-}
+pub type VmAirCompositionInputBinding = InputBinding<VmAirCompositionInputSource>;
 
 /// AIR program identity whose dimensions are frozen in preprocessing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -93,37 +88,21 @@ impl VmAirCompositionProfile {
 }
 
 /// Fixed composition circuit and all verifier-owned input coordinates.
-#[derive(Debug)]
-pub struct VmAirCompositionCircuit {
-    profile: VmAirCompositionProfile,
-    circuit: ConstraintCircuit,
-    input_bindings: Vec<VmAirCompositionInputBinding>,
-}
+pub type VmAirCompositionCircuit =
+    VerifierCircuit<VmAirCompositionInputSource, VmAirCompositionProfile>;
 
 impl VmAirCompositionCircuit {
     pub const fn profile(&self) -> VmAirCompositionProfile {
-        self.profile
-    }
-
-    pub const fn circuit(&self) -> &ConstraintCircuit {
-        &self.circuit
-    }
-
-    pub fn input_bindings(&self) -> &[VmAirCompositionInputBinding] {
-        &self.input_bindings
+        *self.metadata()
     }
 
     pub fn constrained_equality(&self) -> SecureField {
         let output = *self
-            .circuit
+            .circuit()
             .outputs()
             .first()
             .expect("VM AIR composition circuit has one output");
-        self.circuit.arena().nodes[output].value
-    }
-
-    pub fn nonzero_output_count(&self) -> usize {
-        usize::from(!self.constrained_equality().is_zero())
+        self.circuit().arena().nodes[output].value
     }
 }
 
@@ -137,63 +116,7 @@ pub struct VmAirCompositionWitness<'a> {
     pub oods_point: [M31Word; SECURE_VALUE_WORD_COUNT],
 }
 
-struct TrackedBuilder {
-    circuit: CircuitBuilder,
-    bindings: Vec<VmAirCompositionInputBinding>,
-}
-
-impl TrackedBuilder {
-    fn new() -> Self {
-        Self {
-            circuit: CircuitBuilder::default(),
-            bindings: Vec::new(),
-        }
-    }
-
-    fn input(&mut self, source: VmAirCompositionInputSource, value: M31Word) -> Rec {
-        let (node_id, value) = self
-            .circuit
-            .input(SecureField::from(BaseField::from(value.as_u32())));
-        self.bindings.push(VmAirCompositionInputBinding {
-            node_id: u32::try_from(node_id).expect("VM composition input count fits u32"),
-            source,
-        });
-        value
-    }
-
-    fn secure_input(
-        &mut self,
-        value: SecureField,
-        source: impl Fn(u32) -> VmAirCompositionInputSource,
-    ) -> Rec {
-        let words = value.to_m31_array().map(M31Word::from);
-        let values = core::array::from_fn(|index| {
-            let word_index = u32::try_from(index).expect("secure-field word index fits u32");
-            self.input(source(word_index), words[index])
-        });
-        compose_secure(values)
-    }
-
-    fn secure_words(
-        &mut self,
-        words: [M31Word; SECURE_VALUE_WORD_COUNT],
-        source: impl Fn(u32) -> VmAirCompositionInputSource,
-    ) -> Rec {
-        let values = core::array::from_fn(|index| {
-            let word_index = u32::try_from(index).expect("secure-field word index fits u32");
-            self.input(source(word_index), words[index])
-        });
-        compose_secure(values)
-    }
-
-    fn finish(self, profile: VmAirCompositionProfile) -> VmAirCompositionCircuit {
-        VmAirCompositionCircuit {
-            profile,
-            circuit: self.circuit.finish(),
-            input_bindings: self.bindings,
-        }
-    }
-}
+type TrackedBuilder = crate::verifier_circuit::TrackedBuilder<VmAirCompositionInputSource>;
 
 /// Builds the zero-input inactive circuit that fixes preprocessing structure.
 pub fn build_vm_air_composition_reference(
@@ -295,7 +218,7 @@ fn build_with_program(
         air_instruction_count: checked_count("AIR instructions", program.air_instruction_count())?,
     };
 
-    let mut builder = TrackedBuilder::new();
+    let mut builder = TrackedBuilder::new(());
     let segment = builder.input(
         VmAirCompositionInputSource::SegmentSelector,
         M31Word::from(u16::from(witness.segment_selector)),
@@ -354,10 +277,10 @@ fn build_with_program(
     let relation_parameters =
         bind_relation_parameters(&Relations::DESCRIPTORS, &relation_challenges)?;
     let composition_randomness = builder
-        .secure_words(witness.composition_randomness, |word_index| {
+        .composition_words(witness.composition_randomness, |word_index| {
             VmAirCompositionInputSource::CompositionRandomnessWord { word_index }
         });
-    let oods_seed = builder.secure_words(witness.oods_point, |word_index| {
+    let oods_seed = builder.composition_words(witness.oods_point, |word_index| {
         VmAirCompositionInputSource::OodsPointWord { word_index }
     });
     let oods_point = oods_point_from_seed(oods_seed)?;
@@ -368,9 +291,7 @@ fn build_with_program(
         composition_randomness,
         &oods_point,
     )?;
-    builder
-        .circuit
-        .constrain_zero(segment * evaluation.equality);
+    builder.constrain_zero(segment * evaluation.equality);
     Ok(builder.finish(profile))
 }
 
@@ -443,7 +364,7 @@ fn build_poseidon2_with_program(
         air_instruction_count: checked_count("AIR instructions", program.air_instruction_count())?,
     };
 
-    let mut builder = TrackedBuilder::new();
+    let mut builder = TrackedBuilder::new(());
     let segment = builder.input(
         VmAirCompositionInputSource::SegmentSelector,
         M31Word::from(u16::from(witness.segment_selector)),
@@ -492,10 +413,10 @@ fn build_poseidon2_with_program(
     let relation_parameters =
         bind_relation_parameters(&Relations::DESCRIPTORS, &relation_challenges)?;
     let composition_randomness = builder
-        .secure_words(witness.composition_randomness, |word_index| {
+        .composition_words(witness.composition_randomness, |word_index| {
             VmAirCompositionInputSource::CompositionRandomnessWord { word_index }
         });
-    let oods_seed = builder.secure_words(witness.oods_point, |word_index| {
+    let oods_seed = builder.composition_words(witness.oods_point, |word_index| {
         VmAirCompositionInputSource::OodsPointWord { word_index }
     });
     let oods_point = oods_point_from_seed(oods_seed)?;
@@ -506,9 +427,7 @@ fn build_poseidon2_with_program(
         composition_randomness,
         &oods_point,
     )?;
-    builder
-        .circuit
-        .constrain_zero(segment * evaluation.equality);
+    builder.constrain_zero(segment * evaluation.equality);
     Ok(builder.finish(profile))
 }
 
@@ -518,21 +437,6 @@ fn checked_count(field: &'static str, value: usize) -> Result<u32, VmAirComposit
     M31Word::try_from(value_u32)
         .map(M31Word::as_u32)
         .map_err(|_| VmAirCompositionCircuitError::CountOutOfRange { field, value })
-}
-
-fn compose_secure(values: [Rec; SECURE_VALUE_WORD_COUNT]) -> Rec {
-    values
-        .into_iter()
-        .enumerate()
-        .fold(Rec::zero(), |value, (index, word)| {
-            value + word * secure_basis(index)
-        })
-}
-
-fn secure_basis(index: usize) -> SecureField {
-    SecureField::from_m31_array(core::array::from_fn(|limb| {
-        BaseField::from(u32::from(limb == index))
-    }))
 }
 
 /// Invalid VM AIR profile, circuit input assignment, or OODS evaluation.
@@ -576,8 +480,9 @@ impl std::error::Error for VmAirCompositionCircuitError {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::recorder::Rec;
     use prover::components::COMPONENT_NAMES;
-    use stwo::core::fields::m31::M31;
+    use stwo::core::fields::m31::{BaseField, M31};
 
     fn component_log_sizes() -> [u32; VM_AIR_COMPONENT_COUNT] {
         core::array::from_fn(|index| match COMPONENT_NAMES[index] {

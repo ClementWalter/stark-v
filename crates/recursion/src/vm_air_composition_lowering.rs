@@ -5,14 +5,9 @@
 //! constants and the zero composition-equality output, while the dedicated
 //! input AIR owns every input node.
 
-use core::fmt;
-
 use crate::circuit::CircuitTraces;
-use crate::circuit::lower_arena_operations;
-use crate::recorder::Op;
-use air::digest::M31Word;
-
-use super::vm_air_composition_circuit::VmAirCompositionCircuit;
+pub use crate::verifier_circuit::LoweringError as VmAirCompositionLoweringError;
+use crate::vm_air_composition_circuit::VmAirCompositionCircuit;
 
 /// Lowers one structurally validated zero-equality circuit into shared traces.
 pub fn lower_vm_air_composition_circuit(
@@ -21,77 +16,14 @@ pub fn lower_vm_air_composition_circuit(
     reference: &VmAirCompositionCircuit,
     witness: &VmAirCompositionCircuit,
 ) -> Result<(), VmAirCompositionLoweringError> {
-    validate_circuit_id(circuit_id)?;
-    validate_structure(reference, witness)?;
-    if witness.nonzero_output_count() != 0 {
-        return Err(VmAirCompositionLoweringError::NonzeroCompositionEquality);
-    }
-    let arena = witness.circuit().arena();
-    lower_arena_operations(traces, circuit_id, &arena, witness.circuit().outputs());
-    Ok(())
+    reference.lower(
+        traces,
+        circuit_id,
+        witness,
+        VmAirCompositionLoweringError::ProfileMismatch,
+        VmAirCompositionLoweringError::NonzeroCompositionEquality,
+    )
 }
-
-fn validate_circuit_id(circuit_id: u32) -> Result<(), VmAirCompositionLoweringError> {
-    M31Word::try_from(circuit_id)
-        .map(|_| ())
-        .map_err(|_| VmAirCompositionLoweringError::CircuitIdNotCanonical { circuit_id })
-}
-
-fn validate_structure(
-    reference: &VmAirCompositionCircuit,
-    witness: &VmAirCompositionCircuit,
-) -> Result<(), VmAirCompositionLoweringError> {
-    if reference.profile() != witness.profile() {
-        return Err(VmAirCompositionLoweringError::ProfileMismatch);
-    }
-    if reference.input_bindings() != witness.input_bindings() {
-        return Err(VmAirCompositionLoweringError::InputLayoutMismatch);
-    }
-    if reference.circuit().outputs() != witness.circuit().outputs() {
-        return Err(VmAirCompositionLoweringError::OutputLayoutMismatch);
-    }
-    let reference_arena = reference.circuit().arena();
-    let witness_arena = witness.circuit().arena();
-    if reference_arena.nodes.len() != witness_arena.nodes.len() {
-        return Err(VmAirCompositionLoweringError::NodeCountMismatch {
-            expected: reference_arena.nodes.len(),
-            actual: witness_arena.nodes.len(),
-        });
-    }
-    for (node_id, (expected, actual)) in reference_arena
-        .nodes
-        .iter()
-        .zip(&witness_arena.nodes)
-        .enumerate()
-    {
-        if expected.op != actual.op
-            || (matches!(expected.op, Op::Const) && expected.value != actual.value)
-        {
-            return Err(VmAirCompositionLoweringError::NodeStructureMismatch { node_id });
-        }
-    }
-    Ok(())
-}
-
-/// Invalid circuit identity, structure, or composition-equality witness.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum VmAirCompositionLoweringError {
-    CircuitIdNotCanonical { circuit_id: u32 },
-    ProfileMismatch,
-    InputLayoutMismatch,
-    OutputLayoutMismatch,
-    NodeCountMismatch { expected: usize, actual: usize },
-    NodeStructureMismatch { node_id: usize },
-    NonzeroCompositionEquality,
-}
-
-impl fmt::Display for VmAirCompositionLoweringError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{self:?}")
-    }
-}
-
-impl std::error::Error for VmAirCompositionLoweringError {}
 
 #[cfg(test)]
 mod tests {

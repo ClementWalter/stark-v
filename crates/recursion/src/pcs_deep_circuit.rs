@@ -22,7 +22,8 @@ use super::oods_circuit::{OodsCircuitError, OodsPointCircuit, oods_point_from_se
 use super::protocol::{FixedProofShape, ProofShapeError, ValidatedPcsParameters};
 use super::vm_air_program::{Poseidon2AirProgram, VmAirProgram};
 use super::vm_pcs_layout::VmPcsLayout;
-use crate::recorder::{CircuitBuilder, ConstraintCircuit, Rec};
+use crate::recorder::Rec;
+use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 
 const M31_BITS: usize = M31_CIRCLE_LOG_ORDER as usize;
 // Inactive lanes still instantiate every inverse. This fixed off-domain seed
@@ -43,11 +44,7 @@ pub enum PcsDeepInputSource {
 }
 
 /// Circuit node and the exact verifier relation that supplies it.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PcsDeepInputBinding {
-    pub node_id: u32,
-    pub source: PcsDeepInputSource,
-}
+pub type PcsDeepInputBinding = InputBinding<PcsDeepInputSource>;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct SampleTerm {
@@ -386,33 +383,11 @@ pub struct PcsDeepWitness<'a> {
 }
 
 /// Fixed DEEP circuit and its verifier-owned input coordinates.
-#[derive(Debug)]
-pub struct PcsDeepCircuit {
-    profile: PcsDeepProfile,
-    circuit: ConstraintCircuit,
-    input_bindings: Vec<PcsDeepInputBinding>,
-}
+pub type PcsDeepCircuit = VerifierCircuit<PcsDeepInputSource, PcsDeepProfile>;
 
 impl PcsDeepCircuit {
-    pub const fn circuit(&self) -> &ConstraintCircuit {
-        &self.circuit
-    }
-
     pub const fn profile(&self) -> &PcsDeepProfile {
-        &self.profile
-    }
-
-    pub fn input_bindings(&self) -> &[PcsDeepInputBinding] {
-        &self.input_bindings
-    }
-
-    pub fn nonzero_output_count(&self) -> usize {
-        let arena = self.circuit.arena();
-        self.circuit
-            .outputs()
-            .iter()
-            .filter(|&&output| !arena.nodes[output].value.is_zero())
-            .count()
+        self.metadata()
     }
 }
 
@@ -442,42 +417,15 @@ struct CircuitBatch {
     lines: Vec<CircuitLine>,
 }
 
-struct TrackedBuilder {
-    circuit: CircuitBuilder,
-    bindings: Vec<PcsDeepInputBinding>,
-}
+type TrackedBuilder = crate::verifier_circuit::TrackedBuilder<PcsDeepInputSource>;
 
 impl TrackedBuilder {
-    fn new() -> Self {
-        Self {
-            circuit: CircuitBuilder::default(),
-            bindings: Vec::new(),
-        }
-    }
-
-    fn input(&mut self, source: PcsDeepInputSource, value: M31Word) -> Rec {
-        let (node_id, value) = self
-            .circuit
-            .input(SecureField::from(BaseField::from(value.as_u32())));
-        self.bindings.push(PcsDeepInputBinding {
-            node_id: u32::try_from(node_id).expect("validated DEEP input count fits u32"),
-            source,
-        });
-        value
-    }
-
     fn secure_words(
         &mut self,
         words: [M31Word; SECURE_EXTENSION_DEGREE],
         source: impl Fn(u32) -> PcsDeepInputSource,
     ) -> SecureCircuitValue {
-        let limbs = core::array::from_fn(|index| {
-            self.input(
-                source(u32::try_from(index).expect("secure-field word index fits u32")),
-                words[index],
-            )
-        });
-        secure_from_limbs(limbs)
+        secure_from_limbs(self.input_limbs(words, source))
     }
 
     fn secure_value(
@@ -486,14 +434,6 @@ impl TrackedBuilder {
         source: impl Fn(u32) -> PcsDeepInputSource,
     ) -> SecureCircuitValue {
         self.secure_words(value.to_m31_array().map(M31Word::from), source)
-    }
-
-    fn finish(self, profile: PcsDeepProfile) -> PcsDeepCircuit {
-        PcsDeepCircuit {
-            profile,
-            circuit: self.circuit.finish(),
-            input_bindings: self.bindings,
-        }
     }
 }
 
@@ -525,14 +465,12 @@ pub fn build_pcs_deep_circuit(
     witness: PcsDeepWitness<'_>,
 ) -> Result<PcsDeepCircuit, PcsDeepCircuitError> {
     validate_witness(profile, &witness)?;
-    let mut builder = TrackedBuilder::new();
+    let mut builder = TrackedBuilder::new(());
     let active = builder.input(
         PcsDeepInputSource::ActiveSelector,
         M31Word::from(u16::from(witness.active)),
     );
-    builder
-        .circuit
-        .constrain_zero(active.clone() * (Rec::one() - active.clone()));
+    builder.constrain_zero(active.clone() * (Rec::one() - active.clone()));
 
     let sampled_values = witness
         .sampled_values
@@ -602,9 +540,7 @@ pub fn build_pcs_deep_circuit(
                 },
                 value,
             );
-            builder
-                .circuit
-                .constrain_zero(bit_value.clone() * (Rec::one() - bit_value.clone()));
+            builder.constrain_zero(bit_value.clone() * (Rec::one() - bit_value.clone()));
             bits.push(bit_value);
         }
         let mask = (1_u32 << profile.lifting_log_size) - 1;
@@ -622,9 +558,7 @@ pub fn build_pcs_deep_circuit(
             .fold(Rec::zero(), |sum, (bit, value)| {
                 sum + value.clone() * BaseField::from(1_u32 << bit)
             });
-        builder
-            .circuit
-            .constrain_zero(position_input - reconstructed);
+        builder.constrain_zero(position_input - reconstructed);
         let effective_bits = bits
             .into_iter()
             .map(|bit| active.clone() * bit)
@@ -650,9 +584,7 @@ pub fn build_pcs_deep_circuit(
     let batches = circuit_batches(profile, &oods_point, &sampled_values, &powers);
     for (query, point) in query_points.iter().enumerate() {
         let answer = evaluate_query(query, point, &batches, &queried_values, profile.query_count)?;
-        builder
-            .circuit
-            .constrain_zero(active.clone() * (answer - answers[query].value.clone()));
+        builder.constrain_zero(active.clone() * (answer - answers[query].value.clone()));
     }
     Ok(builder.finish(profile.clone()))
 }

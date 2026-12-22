@@ -5,21 +5,11 @@
 //! nodes are supplied by `statement_semantics_input_air`; verifier anchors emit
 //! constants and consume every designated output at zero.
 
-use core::fmt;
-
-use air::digest::M31Word;
-use num_traits::Zero;
-use stwo::core::fields::FieldExpOps;
-use stwo::core::fields::m31::M31;
-use stwo::core::fields::qm31::SecureField;
-use stwo_constraint_framework::Relation;
-
 use crate::circuit::CircuitTraces;
-use crate::circuit::{limbs, lower_arena_operations, use_counts_for_outputs};
-use crate::recorder::Op;
 use crate::relations::RecursionRelations;
-
-use super::statement_semantics_circuit::StatementSemanticsCircuit;
+use crate::statement_semantics_circuit::StatementSemanticsCircuit;
+pub use crate::verifier_circuit::LoweringError as StatementSemanticsLoweringError;
+use stwo::core::fields::qm31::SecureField;
 
 /// Lowers one validated statement circuit into the shared arithmetic traces.
 pub fn lower_statement_semantics_circuit(
@@ -28,15 +18,13 @@ pub fn lower_statement_semantics_circuit(
     reference: &StatementSemanticsCircuit,
     witness: &StatementSemanticsCircuit,
 ) -> Result<(), StatementSemanticsLoweringError> {
-    M31Word::try_from(circuit_id)
-        .map_err(|_| StatementSemanticsLoweringError::CircuitIdNotCanonical { circuit_id })?;
-    validate_structure(reference, witness)?;
-    if witness.nonzero_output_count() != 0 {
-        return Err(StatementSemanticsLoweringError::NonzeroConstraintOutput);
-    }
-    let arena = witness.circuit().arena();
-    lower_arena_operations(traces, circuit_id, &arena, witness.circuit().outputs());
-    Ok(())
+    reference.lower(
+        traces,
+        circuit_id,
+        witness,
+        StatementSemanticsLoweringError::ProfileMismatch,
+        StatementSemanticsLoweringError::NonzeroConstraintOutput,
+    )
 }
 
 /// Verifier contribution for circuit constants and zero outputs.
@@ -45,150 +33,18 @@ pub fn public_statement_semantics_terms(
     reference: &StatementSemanticsCircuit,
     relations: &RecursionRelations,
 ) -> Result<SecureField, StatementSemanticsLoweringError> {
-    M31Word::try_from(circuit_id)
-        .map_err(|_| StatementSemanticsLoweringError::CircuitIdNotCanonical { circuit_id })?;
-    if reference.nonzero_output_count() != 0 {
-        return Err(StatementSemanticsLoweringError::ReferenceOutputIsNonzero);
-    }
-    let arena = reference.circuit().arena();
-    let uses = use_counts_for_outputs(&arena, reference.circuit().outputs());
-    let mut total = SecureField::zero();
-    for (node_id, node) in arena.nodes.iter().enumerate() {
-        let node_id_u32 = u32::try_from(node_id)
-            .map_err(|_| StatementSemanticsLoweringError::NodeIdOutOfRange { node_id })?;
-        match node.op {
-            Op::Input => {}
-            Op::Const => {
-                if uses[node_id] != 0 {
-                    total += wire_term(circuit_id, node_id_u32, node.value, relations)
-                        * SecureField::from(M31::from(uses[node_id]));
-                }
-            }
-            Op::Add(_, _) | Op::Sub(_, _) | Op::Mul(_, _) | Op::Neg(_) | Op::Inverse(_) => {}
-        }
-    }
-    for output in reference.circuit().outputs() {
-        let output = u32::try_from(*output)
-            .map_err(|_| StatementSemanticsLoweringError::NodeIdOutOfRange { node_id: *output })?;
-        total -= wire_term(circuit_id, output, SecureField::zero(), relations);
-    }
-    Ok(total)
+    reference.public_terms(circuit_id, &relations.wire)
 }
-
-fn validate_structure(
-    reference: &StatementSemanticsCircuit,
-    witness: &StatementSemanticsCircuit,
-) -> Result<(), StatementSemanticsLoweringError> {
-    if reference.input_bindings() != witness.input_bindings() {
-        return Err(StatementSemanticsLoweringError::InputLayoutMismatch);
-    }
-    if reference.circuit().outputs() != witness.circuit().outputs() {
-        return Err(StatementSemanticsLoweringError::OutputLayoutMismatch);
-    }
-    let reference_arena = reference.circuit().arena();
-    let witness_arena = witness.circuit().arena();
-    if reference_arena.nodes.len() != witness_arena.nodes.len() {
-        return Err(StatementSemanticsLoweringError::NodeCountMismatch {
-            expected: reference_arena.nodes.len(),
-            actual: witness_arena.nodes.len(),
-        });
-    }
-    for (node_id, (expected, actual)) in reference_arena
-        .nodes
-        .iter()
-        .zip(&witness_arena.nodes)
-        .enumerate()
-    {
-        if expected.op != actual.op
-            || (matches!(expected.op, Op::Const) && expected.value != actual.value)
-        {
-            return Err(StatementSemanticsLoweringError::NodeStructureMismatch { node_id });
-        }
-    }
-    Ok(())
-}
-
-fn wire_term(
-    circuit_id: u32,
-    node_id: u32,
-    value: SecureField,
-    relations: &RecursionRelations,
-) -> SecureField {
-    let value = limbs(value);
-    let denominator: SecureField = relations.wire.combine(&[
-        M31::from(circuit_id),
-        M31::from(node_id),
-        M31::from(value[0]),
-        M31::from(value[1]),
-        M31::from(value[2]),
-        M31::from(value[3]),
-    ]);
-    denominator.inverse()
-}
-
-/// Invalid statement circuit structure, witness, or public anchor.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum StatementSemanticsLoweringError {
-    CircuitIdNotCanonical { circuit_id: u32 },
-    NonzeroConstraintOutput,
-    ReferenceOutputIsNonzero,
-    InputLayoutMismatch,
-    OutputLayoutMismatch,
-    NodeCountMismatch { expected: usize, actual: usize },
-    NodeStructureMismatch { node_id: usize },
-    NodeIdOutOfRange { node_id: usize },
-}
-
-impl fmt::Display for StatementSemanticsLoweringError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::CircuitIdNotCanonical { circuit_id } => {
-                write!(
-                    formatter,
-                    "statement semantics circuit id {circuit_id} is not canonical M31"
-                )
-            }
-            Self::NonzeroConstraintOutput => {
-                write!(
-                    formatter,
-                    "statement semantics circuit has a nonzero constraint output"
-                )
-            }
-            Self::ReferenceOutputIsNonzero => {
-                write!(formatter, "reference statement semantics output is nonzero")
-            }
-            Self::InputLayoutMismatch => {
-                write!(formatter, "statement circuit input layout changed")
-            }
-            Self::OutputLayoutMismatch => {
-                write!(formatter, "statement circuit output layout changed")
-            }
-            Self::NodeCountMismatch { expected, actual } => write!(
-                formatter,
-                "statement circuit has {actual} nodes, expected {expected}"
-            ),
-            Self::NodeStructureMismatch { node_id } => {
-                write!(
-                    formatter,
-                    "statement circuit node {node_id} changed structure"
-                )
-            }
-            Self::NodeIdOutOfRange { node_id } => {
-                write!(
-                    formatter,
-                    "statement circuit node id {node_id} does not fit u32"
-                )
-            }
-        }
-    }
-}
-
-impl std::error::Error for StatementSemanticsLoweringError {}
 
 #[cfg(test)]
 mod tests {
+    use air::digest::M31Word;
+    use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
+    use stwo::core::fields::FieldExpOps;
+    use stwo::core::fields::m31::M31;
+    use stwo_constraint_framework::Relation;
 
     use super::*;
     use crate::linear_ops;
