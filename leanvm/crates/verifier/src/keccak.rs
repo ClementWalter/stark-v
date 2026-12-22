@@ -72,6 +72,13 @@ const _: () = {
     let mut w = 0;
     while w < WORDS.len() {
         assert!(WORDS[w].column == KECCAK_OUT + w);
+        // `verify_keccak_batch` weighs the lanes by the first words' weights.
+        if w < STATE_LANES {
+            assert!(matches!(
+                WORDS[w].windows,
+                [machine::Window { source: Source::Output(lane), from: 0, len: 64, to: 0 }] if *lane == w
+            ));
+        }
         w += 1;
     }
 };

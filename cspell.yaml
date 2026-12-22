@@ -19,6 +19,7 @@ words:
   - booleanity
   - Bunz
   - bursty
+  - bytecodes
   - bytemuck
   - callees
   - carryless
@@ -88,6 +89,7 @@ words:
   - kitem
   - Krow
   - lateout
+  - leanisa
   - leanvm
   - littleriscv
   - loadb
@@ -224,6 +226,7 @@ words:
   - xlen
   - xmss
   - xori
+  - xorshift
   - Xrow
   - zkdsl
   - zkvm

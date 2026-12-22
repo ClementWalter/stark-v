@@ -490,6 +490,15 @@ fn extent_source(extent: Extent, log_bytecode: usize) -> (usize, usize) {
     }
 }
 
+// A block whose source is a table's height is that table's (`cpu::block_owners`), so no boundary has one.
+const _: () = {
+    let mut boundary = 0;
+    while boundary < machine::BOUNDARIES.len() {
+        assert!(!matches!(machine::BOUNDARIES[boundary].extent, Extent::Keccak));
+        boundary += 1;
+    }
+};
+
 /// The values the kappa sources read: the constant 0, `log_memory`, then each table's log height.
 fn source_values(log_memory: usize, table_log_heights: &[usize]) -> Vec<usize> {
     [&[0, log_memory], table_log_heights].concat()

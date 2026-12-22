@@ -23,6 +23,10 @@ const OWNERS: &[(&str, &str)] = &[
     (MACHINE, "Forward one machine declaration to both backends"),
     ("verifier/src/layout.rs", "Declare tables and derive protocol layout"),
     ("verifier/src/bus.rs", "Evaluate declared boundary tuples"),
+    (
+        "verifier/src/bytecode.rs",
+        "Derive instruction slots from the declared bytecode fetches",
+    ),
     ("verifier/src/keccak.rs", "Derive virtual words from the declaration"),
     ("lean_vm_core/src/tables.rs", "Fill the declared columns"),
     (
@@ -233,6 +237,16 @@ impl<'ast> Visit<'ast> for Inspection {
         visit::visit_expr_struct(self, item);
     }
 
+    fn visit_expr_call(&mut self, item: &'ast syn::ExprCall) {
+        if let Expr::Path(function) = &*item.func
+            && (function.path.is_ident("slot") || function.path.is_ident("zero_from"))
+            && matches!(item.args.first(), Some(Expr::Lit(_)))
+        {
+            self.violations.push("handwritten bytecode position".into());
+        }
+        visit::visit_expr_call(self, item);
+    }
+
     fn visit_expr_method_call(&mut self, item: &'ast syn::ExprMethodCall) {
         if matches!(
             item.method.to_string().as_str(),
@@ -255,6 +269,7 @@ impl<'ast> Visit<'ast> for Inspection {
         }
         let geometry = self.tables && name != "RUN"
             || matches!(name.as_str(), "TABLE_WIDTHS" | "GLOBAL_COLUMN_BASES" | "N_COLUMNS")
+            || name.ends_with("_SLOT")
             || name.ends_with("_COL")
             || name.ends_with("_WIDTH");
         if geometry && matches!(&*item.expr, Expr::Lit(_) | Expr::Array(_)) {
@@ -388,6 +403,8 @@ fn one_declaration_owns_the_air() {
 #[case::per_instruction("fn flushes_other() {}")]
 #[case::column("mod arith { pub const RA: usize = 11; }")]
 #[case::width("mod keccakt { const N: usize = 42; }")]
+#[case::slot("fn code() { slot(3); }")]
+#[case::suffix("fn code() { zero_from(7); }")]
 #[case::window("static INPUT_WINDOWS: [usize; 1] = [4];")]
 #[case::names("const SET_COLUMNS: &[&str] = &[\"o\"];")]
 #[case::product("const TOWER_LANES: [usize; 2] = [0, 1];")]
@@ -539,6 +556,7 @@ fn rejects_reference_dependencies(#[case] source: &str) {
 }
 
 #[rstest]
+#[case::bytecode("crates/verifier/src/bytecode.rs")]
 #[case::layout("crates/verifier/src/layout.rs")]
 #[case::tables("crates/prover/lean_vm_core/src/tables.rs")]
 #[case::native("crates/verifier/src/bus.rs")]
