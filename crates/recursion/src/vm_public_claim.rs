@@ -801,7 +801,7 @@ pub(crate) mod tests {
             initial_rw_root: Some([11, 12, 13, 14, 15, 16, 17, 18]),
             final_rw_root: Some([21, 22, 23, 24, 25, 26, 27, 28]),
             io_entries: IoEntries {
-                input_len_addr: 0x20_0000,
+                input_len_addr: 0x0f_0000,
                 input_len: 5,
                 input_words: vec![5, 0x4433_2211, 0x55],
                 output_len: 4,

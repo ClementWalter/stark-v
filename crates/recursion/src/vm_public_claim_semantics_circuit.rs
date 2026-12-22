@@ -513,26 +513,16 @@ fn constrain_output_header_and_addresses(
         2,
     );
 
-    let data_address_bits = u32_bits(
-        builder,
-        gate,
-        claim,
-        claim_layout::OUTPUT_DATA_ADDRESS_START,
-    );
-    let offset = data_address_bits[0].clone() + constant(2) * data_address_bits[1].clone();
     let output_count = compose_u32(claim, claim_layout::output_word_count_start(shape));
     let data_count = output_count - constant(1);
     let output_length = compose_u32(claim, claim_layout::OUTPUT_LENGTH_START);
     let has_data = flags.get(1).cloned().unwrap_or_else(|| constant(0));
     let raw_count = raw_u32(claim, claim_layout::output_word_count_start(shape));
     let raw_length = raw_u32(claim, claim_layout::OUTPUT_LENGTH_START);
-    let raw_offset = raw_u32(claim, claim_layout::OUTPUT_DATA_ADDRESS_START) & 3;
     let raw_padding = if raw_count <= 1 {
         0
     } else {
-        (raw_count - 1)
-            .wrapping_mul(4)
-            .wrapping_sub(raw_length.wrapping_add(raw_offset))
+        (raw_count - 1).wrapping_mul(4).wrapping_sub(raw_length)
     };
     let padding_low = builder.private(raw_padding & 1);
     let padding_high = builder.private((raw_padding >> 1) & 1);
@@ -550,20 +540,18 @@ fn constrain_output_header_and_addresses(
     let padding = padding_low + constant(2) * padding_high;
     builder.constrain(
         gate,
-        has_data.clone() * (output_length + offset - constant(4) * data_count + padding),
+        has_data.clone() * (output_length - constant(4) * data_count + padding),
     );
 
-    let aligned_low = claim.value(claim_layout::OUTPUT_DATA_ADDRESS_START)
-        - data_address_bits[0].clone()
-        - constant(2) * data_address_bits[1].clone();
-    let aligned_high = claim.value(claim_layout::OUTPUT_DATA_ADDRESS_START + 1);
-    let raw_aligned = raw_u32(claim, claim_layout::OUTPUT_DATA_ADDRESS_START) & !3;
+    let data_address =
+        [0, 1].map(|limb| claim.value(claim_layout::OUTPUT_DATA_ADDRESS_START + limb));
+    let raw_data_address = raw_u32(claim, claim_layout::OUTPUT_DATA_ADDRESS_START);
     for (index, flag) in flags.iter().enumerate().skip(1) {
         constrain_add_constant_u32(
             builder,
             &(gate.clone() * flag.clone()),
-            [aligned_low.clone(), aligned_high.clone()],
-            raw_aligned,
+            data_address.clone(),
+            raw_data_address,
             u32::try_from((index - 1) * 4).expect("output shape offset fits u32"),
             [
                 claim.value(claim_layout::output_slot_address_start(shape, index)),
@@ -572,6 +560,43 @@ fn constrain_output_header_and_addresses(
         );
     }
 }
+
+/// The input, the output length word and the output data are three runs of
+/// words in this order, so no address has two public terms.
+fn constrain_io_layout(builder: &mut TrackedBuilder, gate: &Rec, claim: &BoundWords) {
+    let starts = [
+        claim_layout::INPUT_LENGTH_ADDRESS_START,
+        claim_layout::OUTPUT_LENGTH_ADDRESS_START,
+    ];
+    for start in starts {
+        let bits = constrain_canonical_m31_u32(builder, gate, claim, start);
+        for bit in [0, 1, 30] {
+            constrain_zero(builder, gate, bits[bit].clone());
+        }
+    }
+    let [input, output] = starts.map(|start| compose_u32(claim, start));
+    constrain_equal(
+        builder,
+        gate,
+        compose_u32(claim, claim_layout::OUTPUT_DATA_ADDRESS_START),
+        output.clone() + constant(4),
+    );
+
+    let input_bytes = constant(4) * compose_u32(claim, claim_layout::INPUT_WORD_COUNT_START);
+    let raw_input_end = raw_u32(claim, starts[0])
+        .wrapping_add(raw_u32(claim, claim_layout::INPUT_WORD_COUNT_START).wrapping_mul(4));
+    let raw_gap = raw_u32(claim, starts[1]).wrapping_sub(raw_input_end);
+    let gap = (0..IO_GAP_BITS).fold(constant(0), |sum, bit| {
+        let value = builder.private((raw_gap >> bit) & 1);
+        constrain_boolean(builder, gate, &value);
+        sum + value * constant(1 << bit)
+    });
+    constrain_equal(builder, gate, input + input_bytes + gap, output);
+}
+
+/// Width of the distance from the input to the output. An address below 2^30,
+/// the input and this distance add up to less than the field order.
+const IO_GAP_BITS: u32 = 29;
 
 fn constrain_relation_field_bounds(
     builder: &mut TrackedBuilder,
@@ -584,24 +609,27 @@ fn constrain_relation_field_bounds(
         claim_layout::CLOCK_START,
         claim_layout::JOURNAL_COUNT_START,
         claim_layout::JOURNAL_LAST_CLOCK_START,
-        claim_layout::INPUT_LENGTH_ADDRESS_START,
         claim_layout::INPUT_WORD_COUNT_START,
-        claim_layout::OUTPUT_LENGTH_ADDRESS_START,
         claim_layout::OUTPUT_DATA_ADDRESS_START,
+        claim_layout::OUTPUT_LENGTH_START,
         claim_layout::HEADER_OUTPUT_WORD_COUNT_START,
         claim_layout::output_word_count_start(shape),
     ] {
         constrain_canonical_m31_u32(builder, gate, claim, start);
     }
     constrain_canonical_m31_u32(builder, gate, claim, claim_layout::INPUT_LENGTH_START);
-    // Below 2^30 the length equation of the output holds over the integers, and
-    // the final program counter is not a negative jump target.
-    for start in [
-        claim_layout::OUTPUT_LENGTH_START,
-        claim_layout::FINAL_PC_START,
+    // At 2^30 or above, the final program counter is a negative jump target.
+    let final_pc_bits =
+        constrain_canonical_m31_u32(builder, gate, claim, claim_layout::FINAL_PC_START);
+    constrain_zero(builder, gate, final_pc_bits[30].clone());
+    constrain_io_layout(builder, gate, claim);
+    for registers in [
+        claim_layout::INITIAL_REGISTERS_START,
+        claim_layout::FINAL_REGISTERS_START,
     ] {
-        let bits = constrain_canonical_m31_u32(builder, gate, claim, start);
-        constrain_zero(builder, gate, bits[30].clone());
+        // x0, the first register, is always zero.
+        constrain_zero(builder, gate, claim.value(registers));
+        constrain_zero(builder, gate, claim.value(registers + 1));
     }
     let mut clock_bits = u32_bits(builder, gate, claim, claim_layout::CLOCK_START);
     // MAX_SEGMENT_CLOCK is all ones below this bit.
@@ -1048,6 +1076,63 @@ pub(crate) mod tests {
             + statement_layout::MACHINE_STATE_PC_START_OFFSET
             + 1] = high;
         assert_ne!(circuit(&claim, &statement).nonzero_output_count(), 0);
+    }
+
+    #[rstest]
+    #[case::initial(
+        claim_layout::INITIAL_REGISTERS_START,
+        statement_layout::ENTRY_STATE_START
+    )]
+    #[case::at_exit(
+        claim_layout::FINAL_REGISTERS_START,
+        statement_layout::EXIT_STATE_START
+    )]
+    fn a_nonzero_x0_fails(
+        #[case] claim_registers: usize,
+        #[case] statement_state: usize,
+        #[values(0, 1)] limb: usize,
+    ) {
+        let (mut claim, mut statement) = valid_words();
+        claim[claim_registers + limb] = M31Word::from(1);
+        statement
+            [statement_state + statement_layout::MACHINE_STATE_REGISTERS_START_OFFSET + limb] =
+            M31Word::from(1);
+        assert_ne!(circuit(&claim, &statement).nonzero_output_count(), 0);
+    }
+
+    /// The fixture claims three input words and two output words.
+    fn with_io_layout(input: u32, output_length: u32, output_data: u32) -> Vec<M31Word> {
+        let mut data = public_data();
+        let io = &mut data.io_entries;
+        io.input_len_addr = input;
+        io.output_len_addr = output_length;
+        io.output_data_addr = output_data;
+        io.output_words[0].addr = output_length;
+        io.output_words[1].addr = output_data;
+        canonical_vm_public_claim_words(&data, shape()).expect("fixture claim is canonical")
+    }
+
+    #[rstest]
+    #[case::output_right_after_the_input(0x1000, 0x100c, 0x1010, true)]
+    #[case::output_length_inside_the_input(0x1000, 0x1008, 0x100c, false)]
+    #[case::input_after_the_output(0x2000, 0x1000, 0x1004, false)]
+    #[case::misaligned_input(0x1002, 0x2000, 0x2004, false)]
+    #[case::misaligned_output(0x1000, 0x2002, 0x2006, false)]
+    #[case::gap_before_the_output_data(0x1000, 0x2000, 0x2008, false)]
+    #[case::input_past_the_address_limit(1 << 30, (1 << 30) + 12, (1 << 30) + 16, false)]
+    #[case::output_past_the_address_limit((1 << 30) - 12, 1 << 30, (1 << 30) + 4, false)]
+    fn input_and_output_are_disjoint_runs_of_words(
+        #[case] input: u32,
+        #[case] output_length: u32,
+        #[case] output_data: u32,
+        #[case] accepted: bool,
+    ) {
+        let (_, statement) = valid_words();
+        let claim = with_io_layout(input, output_length, output_data);
+        assert_eq!(
+            circuit(&claim, &statement).nonzero_output_count() == 0,
+            accepted
+        );
     }
 
     #[rstest]

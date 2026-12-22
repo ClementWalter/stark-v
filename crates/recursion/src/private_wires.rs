@@ -196,7 +196,6 @@ fn a_vm_claim_frees_only_the_wires_of_absent_slots(
 fn an_output_length_does_not_wrap_around_the_field() {
     let mut data = public_data();
     let io = &mut data.io_entries;
-    io.output_data_addr += 2;
     io.output_len = stwo::core::fields::m31::P - 1;
     io.output_words[0].value = io.output_len;
     let circuit = claim_circuit(&data);

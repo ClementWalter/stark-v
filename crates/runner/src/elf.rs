@@ -18,6 +18,10 @@ pub enum ElfError {
         "__input_start (0x{input_start:08x}) must follow the word-aligned __input_len (0x{input_len:08x}) by 4 bytes"
     )]
     MisplacedInput { input_len: u32, input_start: u32 },
+    #[error(
+        "__output_data (0x{output_data:08x}) must follow the word-aligned __output_len (0x{output_len:08x}) by 4 bytes, after __input_end"
+    )]
+    MisplacedOutput { output_len: u32, output_data: u32 },
 }
 
 /// Loaded ELF with entry point and memory initialization.
@@ -109,6 +113,7 @@ pub fn load_elf(bytes: &[u8]) -> Result<LoadedElf, ElfError> {
     let input_end_addr = find_symbol("__input_end").unwrap_or(input_start_addr);
     let input_len_addr = find_symbol("__input_len").ok_or(ElfError::MissingInputLength)?;
     check_input_layout(input_len_addr, input_start_addr)?;
+    check_output_layout(input_end_addr, output_len_addr, output_data_addr)?;
     debug!(
         halt_flag = format_args!("0x{:08x}", halt_flag_addr),
         output_len = format_args!("0x{:08x}", output_len_addr),
@@ -189,9 +194,43 @@ fn check_input_layout(input_len: u32, input_start: u32) -> Result<(), ElfError> 
     Ok(())
 }
 
+/// The output follows the input, so no word is both public input and output.
+fn check_output_layout(input_end: u32, output_len: u32, output_data: u32) -> Result<(), ElfError> {
+    if !output_len.is_multiple_of(4)
+        || output_len.checked_add(4) != Some(output_data)
+        || input_end > output_len
+    {
+        return Err(ElfError::MisplacedOutput {
+            output_len,
+            output_data,
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn output_data_after_its_length_word_is_accepted() {
+        assert!(check_output_layout(0x1000, 0x1000, 0x1004).is_ok());
+    }
+
+    #[rstest::rstest]
+    #[case::gap_after_the_length_word(0x1000, 0x1000, 0x1008)]
+    #[case::misaligned_length_word(0x1000, 0x1002, 0x1006)]
+    #[case::inside_the_input(0x1004, 0x1000, 0x1004)]
+    fn another_output_layout_is_rejected(
+        #[case] input_end: u32,
+        #[case] output_len: u32,
+        #[case] output_data: u32,
+    ) {
+        assert!(matches!(
+            check_output_layout(input_end, output_len, output_data),
+            Err(ElfError::MisplacedOutput { .. })
+        ));
+    }
 
     #[test]
     fn input_data_after_its_length_word_is_accepted() {

@@ -1,6 +1,5 @@
 //! Verifier for RV32IM proofs.
 
-use air::JUMP_ADDRESS_LIMIT;
 use air::trace::MAX_SEGMENT_CLOCK;
 use num_traits::Zero;
 use stwo::core::channel::{Channel, MerkleChannel};
@@ -17,6 +16,7 @@ use crate::components::Components;
 use crate::errors::VerificationError;
 use crate::poseidon2_precompile::replay_poseidon2_precompile;
 use crate::precompile::{bind_joint_interaction, verify_joint_interaction_in_channel};
+use crate::public_checks::check_public_data;
 use crate::relations::Relations;
 
 /// Replays the VM transcript through its main commitment.
@@ -98,17 +98,6 @@ pub fn check_clock_range(clock: u32, component_log_sizes: &[u32]) -> Result<(), 
     }
 }
 
-/// Rejects a run that ends on a jump to a negative address.
-///
-/// The field places such a target at this bound or above. No program row is
-/// there either, so it cannot be an intermediate address.
-pub fn check_final_pc(pc: u32) -> Result<(), VerificationError> {
-    if pc >= JUMP_ADDRESS_LIMIT {
-        return Err(VerificationError::FinalPcOutOfRange { pc });
-    }
-    Ok(())
-}
-
 /// Verify an RV32IM proof with any Merkle channel.
 pub fn verify_rv32im_with_channel<MC: MerkleChannel>(
     proof: SegmentProof<MC::H>,
@@ -121,10 +110,7 @@ pub fn verify_rv32im_with_channel<MC: MerkleChannel>(
         joint_interaction,
     } = proof;
     check_clock_range(vm.public_data.clock, &vm.claim.component_log_sizes())?;
-    check_final_pc(vm.public_data.final_pc)?;
-    if !vm.public_data.io_entries.input_is_canonical() {
-        return Err(VerificationError::NonCanonicalInput);
-    }
+    check_public_data(&vm.public_data)?;
     let (mut vm_channel, mut vm_commitment_scheme) =
         replay_vm_main::<MC>(&vm, config, preprocessing)?;
     let vm_seed = vm_channel.draw_secure_felt();
@@ -200,17 +186,5 @@ mod tests {
     #[case::log_size_overflows(1, &[64])]
     fn clock_range_rejects(#[case] clock: u32, #[case] log_sizes: &[u32]) {
         assert!(check_clock_range(clock, log_sizes).is_err());
-    }
-
-    #[test]
-    fn final_pc_below_the_limit_is_accepted() {
-        assert!(check_final_pc(JUMP_ADDRESS_LIMIT - 1).is_ok());
-    }
-
-    #[rstest]
-    #[case::first_address_past_the_limit(JUMP_ADDRESS_LIMIT)]
-    #[case::negative_target_in_the_field(M31_MODULUS - 4)]
-    fn final_pc_past_the_limit_is_rejected(#[case] pc: u32) {
-        assert!(check_final_pc(pc).is_err());
     }
 }
