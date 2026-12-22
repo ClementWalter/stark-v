@@ -1780,7 +1780,7 @@ pub(crate) mod tests {
         let first_shape = (
             witness.proof_kind(),
             witness.traces().len(),
-            witness.claimed_sums().len(),
+            witness.claimed_sums().iter().len(),
             witness.preprocessing_ids().len(),
             accepted_components,
             terminal_control_phase_is_internal,
@@ -1798,9 +1798,9 @@ pub(crate) mod tests {
                 (
                     crate::wire::ProofKind::SegmentLeaf,
                     3,
-                    crate::recursion_air_program::UNIVERSAL_COMPONENT_COUNT,
+                    crate::roster::UNIVERSAL_COMPONENT_COUNT,
                     crate::profile::RECURSION_PREPROCESSED_COLUMN_COUNT,
-                    crate::recursion_air_program::UNIVERSAL_COMPONENT_COUNT,
+                    crate::roster::UNIVERSAL_COMPONENT_COUNT,
                     true,
                 ),
                 universal_witness_fingerprint(&second),
@@ -2076,11 +2076,11 @@ pub(crate) mod tests {
     fn universal_witness_fingerprint(witness: &crate::universal_witness::UniversalWitness) -> u64 {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         witness.proof_kind().hash(&mut hasher);
-        witness.component_log_sizes().hash(&mut hasher);
+        witness.component_log_sizes().into_array().hash(&mut hasher);
         for id in witness.preprocessing_ids() {
             id.id.hash(&mut hasher);
         }
-        for sum in witness.claimed_sums() {
+        for sum in witness.claimed_sums().iter() {
             sum.to_m31_array().map(|word| word.0).hash(&mut hasher);
         }
         witness

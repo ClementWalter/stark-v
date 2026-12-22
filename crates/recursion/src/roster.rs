@@ -1,0 +1,139 @@
+//! The one ordered list of universal AIR components.
+//!
+//! List order is the commitment, interaction, claimed-sum, and composition
+//! order of every recursion proof, so moving an entry changes the protocol.
+//! Code addresses components by field name and never by position.
+
+macro_rules! universal_roster {
+    ($($name:ident => $($module:ident)::+),+ $(,)?) => {
+        /// Canonical component order: commitment, interaction, and composition order.
+        pub const UNIVERSAL_COMPONENT_NAMES: [&str; UNIVERSAL_COMPONENT_COUNT] =
+            [$(stringify!($name)),+];
+
+        /// Number of universal components and interaction claimed sums.
+        pub const UNIVERSAL_COMPONENT_COUNT: usize = [$(stringify!($name)),+].len();
+
+        /// Path segments of the module that authors each component's AIR.
+        pub const UNIVERSAL_COMPONENT_MODULES: [&[&str]; UNIVERSAL_COMPONENT_COUNT] =
+            [$(&[$(stringify!($module)),+]),+];
+
+        /// One value per universal component, in canonical order.
+        #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+        pub struct PerComponent<T> {
+            $(pub $name: T),+
+        }
+
+        impl<T> PerComponent<T> {
+            pub fn from_array(values: [T; UNIVERSAL_COMPONENT_COUNT]) -> Self {
+                let [$($name),+] = values;
+                Self { $($name),+ }
+            }
+
+            pub fn into_array(self) -> [T; UNIVERSAL_COMPONENT_COUNT] {
+                [$(self.$name),+]
+            }
+
+            pub const fn as_ref(&self) -> PerComponent<&T> {
+                PerComponent { $($name: &self.$name),+ }
+            }
+
+            pub fn as_mut(&mut self) -> PerComponent<&mut T> {
+                PerComponent { $($name: &mut self.$name),+ }
+            }
+        }
+    };
+}
+
+universal_roster! {
+    control => crate::control_air,
+    transcript_air => crate::transcript_air,
+    transcript_binding => crate::transcript_binding_air,
+    transcript_state => crate::transcript_state_air,
+    transcript_word => crate::transcript_word_air,
+    transcript_payload => crate::transcript_payload_air,
+    pow_check => crate::pow,
+    pow_frame => crate::pow,
+    relation_challenge => crate::relation_challenge_air,
+    verifier_randomness => crate::verifier_randomness_air,
+    statement_input => crate::statement_input_air,
+    statement_semantics_input => crate::statement_semantics_input_air,
+    vm_public_claim_input => crate::vm_public_claim_input_air,
+    vm_public_claim_hash => crate::vm_public_claim_hash_air,
+    vm_public_io_hash => crate::vm_public_io_hash_air,
+    vm_public_claim_semantics_input => crate::vm_public_claim_semantics_input_air,
+    vm_public_logup_input => crate::vm_public_logup_input_air,
+    vm_public_logup_control => crate::vm_public_logup_control_air,
+    vm_air_composition_input => crate::vm_air_composition_input_air,
+    vm_air_composition_control => crate::vm_air_composition_control_air,
+    query_bits => crate::query_position_air,
+    query_mapping => crate::query_position_air,
+    merkle_root => crate::merkle_root_air,
+    trace_merkle => crate::trace_merkle_air,
+    pcs_deep_input => crate::pcs_deep_input_air,
+    fri_merkle_leaf => crate::fri_merkle_air,
+    fri_merkle_node => crate::fri_merkle_air,
+    fri_merkle_anchor => crate::fri_merkle_air,
+    fri_verifier_control => crate::fri_verifier_control_air,
+    fri_verifier_input => crate::fri_verifier_input_air,
+    qm31_mul => crate::qm31_mul,
+    qm31_inv => crate::qm31_inv,
+    linear_ops => crate::linear_ops,
+    merkle_path => crate::merkle_path,
+    poseidon2 => air::poseidon2,
+    range_check_8_8 => air::schema,
+}
+
+/// Per-component table log sizes.
+pub type UniversalComponentLogSizes = PerComponent<u32>;
+
+impl<T> PerComponent<T> {
+    pub fn from_fn(value: impl FnMut(usize) -> T) -> Self {
+        Self::from_array(core::array::from_fn(value))
+    }
+
+    pub fn iter(&self) -> core::array::IntoIter<&T, UNIVERSAL_COMPONENT_COUNT> {
+        self.as_ref().into_array().into_iter()
+    }
+
+    pub fn iter_mut(&mut self) -> core::array::IntoIter<&mut T, UNIVERSAL_COMPONENT_COUNT> {
+        self.as_mut().into_array().into_iter()
+    }
+}
+
+impl<T> IntoIterator for PerComponent<T> {
+    type Item = T;
+    type IntoIter = core::array::IntoIter<T, UNIVERSAL_COMPONENT_COUNT>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.into_array().into_iter()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_fields_follow_the_canonical_order() {
+        let positions = PerComponent::from_fn(|index| index);
+        assert_eq!(
+            [
+                positions.control,
+                positions.pow_frame,
+                positions.range_check_8_8
+            ],
+            ["control", "pow_frame", "range_check_8_8"].map(|name| {
+                UNIVERSAL_COMPONENT_NAMES
+                    .iter()
+                    .position(|candidate| *candidate == name)
+                    .expect("fixture names are in the roster")
+            })
+        );
+    }
+
+    #[test]
+    fn iteration_follows_the_canonical_order() {
+        let positions = PerComponent::from_fn(|index| index);
+        assert!(positions.iter().copied().eq(0..UNIVERSAL_COMPONENT_COUNT));
+    }
+}

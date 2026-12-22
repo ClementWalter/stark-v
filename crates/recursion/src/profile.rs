@@ -23,10 +23,8 @@ use crate::protocol::{
     FixedProofShape, OptionalM31Word, PcsParameters, ProtocolManifest, ProtocolVersion,
     ValidatedProtocolManifest,
 };
-use crate::recursion_air_program::{
-    RecursionAirProgram, UNIVERSAL_COMPONENT_COUNT, UniversalComponentLogSizes,
-    universal_preprocessed_column_ids,
-};
+use crate::recursion_air_program::{RecursionAirProgram, universal_preprocessed_column_ids};
+use crate::roster::{PerComponent, UNIVERSAL_COMPONENT_COUNT, UniversalComponentLogSizes};
 use crate::universal_relations::UNIVERSAL_RELATION_COUNT;
 use crate::vm_air_program::{Poseidon2AirProgram, VM_AIR_COMPONENT_COUNT, VmAirProgram};
 use crate::vm_pcs_layout::VmPcsLayout;
@@ -494,12 +492,46 @@ pub fn vm_component_log_sizes() -> [u32; COMPONENT_COUNT] {
     })
 }
 
-/// Returns the fixed universal component capacities in canonical roster order.
+/// Returns the fixed universal component capacities.
 pub fn recursion_component_log_sizes() -> UniversalComponentLogSizes {
-    [
-        15, 13, 13, 10, 16, 15, 4, 4, 7, 8, 11, 11, 14, 11, 11, 17, 15, 12, 18, 12, 10, 14, 6, 18,
-        21, 16, 14, 13, 13, 18, 22, 16, 22, 16, 19, 16,
-    ]
+    PerComponent {
+        control: 15,
+        transcript_air: 13,
+        transcript_binding: 13,
+        transcript_state: 10,
+        transcript_word: 16,
+        transcript_payload: 15,
+        pow_check: 4,
+        pow_frame: 4,
+        relation_challenge: 7,
+        verifier_randomness: 8,
+        statement_input: 11,
+        statement_semantics_input: 11,
+        vm_public_claim_input: 14,
+        vm_public_claim_hash: 11,
+        vm_public_io_hash: 11,
+        vm_public_claim_semantics_input: 17,
+        vm_public_logup_input: 15,
+        vm_public_logup_control: 12,
+        vm_air_composition_input: 18,
+        vm_air_composition_control: 12,
+        query_bits: 10,
+        query_mapping: 14,
+        merkle_root: 6,
+        trace_merkle: 18,
+        pcs_deep_input: 21,
+        fri_merkle_leaf: 16,
+        fri_merkle_node: 14,
+        fri_merkle_anchor: 13,
+        fri_verifier_control: 13,
+        fri_verifier_input: 18,
+        qm31_mul: 22,
+        qm31_inv: 16,
+        linear_ops: 22,
+        merkle_path: 16,
+        poseidon2: 19,
+        range_check_8_8: 16,
+    }
 }
 
 /// Returns every VM preprocessing identifier in commitment-column order.

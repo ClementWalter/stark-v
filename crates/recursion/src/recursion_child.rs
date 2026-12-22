@@ -77,7 +77,11 @@ fn adapt_recursion_stark_proof(
         .collect::<Result<Vec<_>, _>>()?
         .try_into()
         .map_err(|values: Vec<Digest8>| count_mismatch("trace commitments", 4, values.len()))?;
-    let claimed_sums = proof.interaction_claim.claimed_sums.map(Qm31Wire::from);
+    let claimed_sums = proof
+        .interaction_claim
+        .claimed_sums
+        .into_array()
+        .map(Qm31Wire::from);
     let sampled_values = stark
         .sampled_values
         .iter()

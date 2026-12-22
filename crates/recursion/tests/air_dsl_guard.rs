@@ -1,15 +1,15 @@
 //! Structural enforcement for every AIR source reachable from recursion.
 //!
-//! The universal proof roster and the inner VM proof roster are fixed here
-//! together with their source owners. Parsing those owners as Rust syntax keeps
-//! handwritten evaluators, standalone table macros, and wrapper macros from
-//! re-entering either recursive branch.
+//! The universal owners come from the roster itself; the inner VM roster is
+//! fixed here together with its source owners. Parsing those owners as Rust
+//! syntax keeps handwritten evaluators, standalone table macros, and wrapper
+//! macros from re-entering either recursive branch.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use recursion::recursion_air_program::UNIVERSAL_COMPONENT_NAMES;
+use recursion::roster::UNIVERSAL_COMPONENT_MODULES;
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::{Item, ItemMacro, Path as SynPath, Token, braced};
@@ -34,153 +34,6 @@ struct SourceInspection {
     wrapper_macro_count: usize,
     unexpected_item_macros: Vec<String>,
 }
-
-const UNIVERSAL_INVENTORY: [ComponentOwner; 36] = [
-    ComponentOwner {
-        name: "control",
-        source: "crates/recursion/src/control_air.rs",
-    },
-    ComponentOwner {
-        name: "transcript_air",
-        source: "crates/recursion/src/transcript_air.rs",
-    },
-    ComponentOwner {
-        name: "transcript_binding",
-        source: "crates/recursion/src/transcript_binding_air.rs",
-    },
-    ComponentOwner {
-        name: "transcript_state",
-        source: "crates/recursion/src/transcript_state_air.rs",
-    },
-    ComponentOwner {
-        name: "transcript_word",
-        source: "crates/recursion/src/transcript_word_air.rs",
-    },
-    ComponentOwner {
-        name: "transcript_payload",
-        source: "crates/recursion/src/transcript_payload_air.rs",
-    },
-    ComponentOwner {
-        name: "pow_check",
-        source: "crates/recursion/src/pow.rs",
-    },
-    ComponentOwner {
-        name: "pow_frame",
-        source: "crates/recursion/src/pow.rs",
-    },
-    ComponentOwner {
-        name: "relation_challenge",
-        source: "crates/recursion/src/relation_challenge_air.rs",
-    },
-    ComponentOwner {
-        name: "verifier_randomness",
-        source: "crates/recursion/src/verifier_randomness_air.rs",
-    },
-    ComponentOwner {
-        name: "statement_input",
-        source: "crates/recursion/src/statement_input_air.rs",
-    },
-    ComponentOwner {
-        name: "statement_semantics_input",
-        source: "crates/recursion/src/statement_semantics_input_air.rs",
-    },
-    ComponentOwner {
-        name: "vm_public_claim_input",
-        source: "crates/recursion/src/vm_public_claim_input_air.rs",
-    },
-    ComponentOwner {
-        name: "vm_public_claim_hash",
-        source: "crates/recursion/src/vm_public_claim_hash_air.rs",
-    },
-    ComponentOwner {
-        name: "vm_public_io_hash",
-        source: "crates/recursion/src/vm_public_io_hash_air.rs",
-    },
-    ComponentOwner {
-        name: "vm_public_claim_semantics_input",
-        source: "crates/recursion/src/vm_public_claim_semantics_input_air.rs",
-    },
-    ComponentOwner {
-        name: "vm_public_logup_input",
-        source: "crates/recursion/src/vm_public_logup_input_air.rs",
-    },
-    ComponentOwner {
-        name: "vm_public_logup_control",
-        source: "crates/recursion/src/vm_public_logup_control_air.rs",
-    },
-    ComponentOwner {
-        name: "vm_air_composition_input",
-        source: "crates/recursion/src/vm_air_composition_input_air.rs",
-    },
-    ComponentOwner {
-        name: "vm_air_composition_control",
-        source: "crates/recursion/src/vm_air_composition_control_air.rs",
-    },
-    ComponentOwner {
-        name: "query_bits",
-        source: "crates/recursion/src/query_position_air.rs",
-    },
-    ComponentOwner {
-        name: "query_mapping",
-        source: "crates/recursion/src/query_position_air.rs",
-    },
-    ComponentOwner {
-        name: "merkle_root",
-        source: "crates/recursion/src/merkle_root_air.rs",
-    },
-    ComponentOwner {
-        name: "trace_merkle",
-        source: "crates/recursion/src/trace_merkle_air.rs",
-    },
-    ComponentOwner {
-        name: "pcs_deep_input",
-        source: "crates/recursion/src/pcs_deep_input_air.rs",
-    },
-    ComponentOwner {
-        name: "fri_merkle_leaf",
-        source: "crates/recursion/src/fri_merkle_air.rs",
-    },
-    ComponentOwner {
-        name: "fri_merkle_node",
-        source: "crates/recursion/src/fri_merkle_air.rs",
-    },
-    ComponentOwner {
-        name: "fri_merkle_anchor",
-        source: "crates/recursion/src/fri_merkle_air.rs",
-    },
-    ComponentOwner {
-        name: "fri_verifier_control",
-        source: "crates/recursion/src/fri_verifier_control_air.rs",
-    },
-    ComponentOwner {
-        name: "fri_verifier_input",
-        source: "crates/recursion/src/fri_verifier_input_air.rs",
-    },
-    ComponentOwner {
-        name: "qm31_mul",
-        source: "crates/recursion/src/qm31_mul.rs",
-    },
-    ComponentOwner {
-        name: "qm31_inv",
-        source: "crates/recursion/src/qm31_inv.rs",
-    },
-    ComponentOwner {
-        name: "linear_ops",
-        source: "crates/recursion/src/linear_ops.rs",
-    },
-    ComponentOwner {
-        name: "merkle_path",
-        source: "crates/recursion/src/merkle_path.rs",
-    },
-    ComponentOwner {
-        name: "poseidon2",
-        source: "crates/air/src/poseidon2.rs",
-    },
-    ComponentOwner {
-        name: "range_check_8_8",
-        source: "crates/air/src/schema.rs",
-    },
-];
 
 const VM_INVENTORY: [ComponentOwner; 27] = [
     ComponentOwner {
@@ -489,14 +342,6 @@ const OWNER_POLICIES: [OwnerPolicy; 48] = [
 ];
 
 #[test]
-fn universal_roster_matches_the_checked_in_air_inventory() {
-    assert_eq!(
-        UNIVERSAL_COMPONENT_NAMES,
-        UNIVERSAL_INVENTORY.map(|component| component.name)
-    );
-}
-
-#[test]
 fn vm_roster_matches_the_checked_in_air_inventory() {
     assert_eq!(
         prover::components::COMPONENT_NAMES,
@@ -506,14 +351,14 @@ fn vm_roster_matches_the_checked_in_air_inventory() {
 
 #[test]
 fn every_inventory_owner_has_a_structural_policy() {
-    let inventoried = UNIVERSAL_INVENTORY
-        .iter()
-        .chain(&VM_INVENTORY)
-        .map(|component| component.source)
+    let inventoried = UNIVERSAL_COMPONENT_MODULES
+        .into_iter()
+        .map(module_source)
+        .chain(VM_INVENTORY.map(|component| component.source.to_owned()))
         .collect::<BTreeSet<_>>();
     let guarded = OWNER_POLICIES
         .iter()
-        .map(|policy| policy.source)
+        .map(|policy| policy.source.to_owned())
         .collect::<BTreeSet<_>>();
     assert_eq!(guarded, inventoried);
 }
@@ -620,6 +465,21 @@ fn workspace_root() -> PathBuf {
     // Cargo exposes the crate location on every machine, so no checkout path
     // enters the guard or its diagnostics.
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Resolves a roster module path to the file that contains it.
+fn module_source(module: &[&str]) -> String {
+    let (package, segments) = module.split_first().expect("module paths name a crate");
+    let package = if *package == "crate" {
+        "recursion"
+    } else {
+        package
+    };
+    (1..=segments.len())
+        .rev()
+        .map(|depth| format!("crates/{package}/src/{}.rs", segments[..depth].join("/")))
+        .find(|source| workspace_root().join(source).is_file())
+        .unwrap_or_else(|| panic!("no source file owns module {}", module.join("::")))
 }
 
 fn inspect_source(relative_path: &str) -> SourceInspection {

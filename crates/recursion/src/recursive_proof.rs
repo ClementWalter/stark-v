@@ -25,9 +25,8 @@ use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::profile::{FrozenProtocolProfile, RootProofWire, recursion_preprocessed_column_ids};
 use crate::profiled_channel::{ProfiledPoseidon2M31Channel, ProfiledPoseidon2M31MerkleChannel};
-use crate::recursion_air_program::{
-    UNIVERSAL_COMPONENT_COUNT, UniversalComponentLogSizes, universal_components,
-};
+use crate::recursion_air_program::universal_components;
+use crate::roster::{PerComponent, UniversalComponentLogSizes};
 use crate::segment_leaf::VmSegmentLeafWire;
 use crate::statement::SpanStatement;
 use crate::universal_relations::UniversalRelations;
@@ -106,7 +105,7 @@ pub struct RecursionComponentClaim {
 /// Public LogUp claims and interaction-tree geometry.
 #[derive(Clone, Debug)]
 pub struct RecursionInteractionClaim {
-    pub claimed_sums: [SecureField; UNIVERSAL_COMPONENT_COUNT],
+    pub claimed_sums: PerComponent<SecureField>,
     pub public_relation_sum: SecureField,
     pub log_sizes: Vec<u32>,
 }
@@ -260,7 +259,7 @@ fn prove_prepared(
         .collect::<Vec<_>>();
 
     channel
-        .absorb_claimed_sums(&claimed_sums)
+        .absorb_claimed_sums(&claimed_sums.into_array())
         .map_err(|error| RecursionProofError::Transcript(error.to_string()))?;
     commit_trace(&mut commitment_scheme, interaction_trace, &mut channel);
 
@@ -393,7 +392,7 @@ pub fn verify_recursion_proof(
         return Err(RecursionProofError::GlobalRelationSum);
     }
     channel
-        .absorb_claimed_sums(&proof.interaction_claim.claimed_sums)
+        .absorb_claimed_sums(&proof.interaction_claim.claimed_sums.into_array())
         .map_err(|error| RecursionProofError::Transcript(error.to_string()))?;
     commitment_scheme.commit(
         proof.stark_proof.commitments[2],
@@ -1018,7 +1017,7 @@ mod tests {
         )
         .is_err();
         let mut component_geometry = proof.clone();
-        component_geometry.component_claim.log_sizes[0] += 1;
+        component_geometry.component_claim.log_sizes.control += 1;
         let component_geometry_rejected = verify_recursion_proof(
             &profile,
             &preprocessing,
@@ -1039,7 +1038,7 @@ mod tests {
         .is_err();
 
         let mut claimed_sum = proof.clone();
-        claimed_sum.interaction_claim.claimed_sums[0] += SecureField::one();
+        claimed_sum.interaction_claim.claimed_sums.control += SecureField::one();
         let claimed_sum_rejected =
             verify_recursion_proof(&profile, &preprocessing, protocol, &statement, claimed_sum)
                 .is_err();

@@ -19,10 +19,8 @@ use crate::air_relation_parameters::{
 use crate::oods_circuit::{OodsCircuitError, oods_point_from_seed};
 use crate::protocol::CanonicalTag;
 use crate::recorder::{CircuitBuilder, ConstraintCircuit, Rec};
-use crate::recursion_air_program::{
-    RecursionAirProgram, RecursionAirProgramError, UNIVERSAL_COMPONENT_COUNT,
-    UniversalComponentLogSizes,
-};
+use crate::recursion_air_program::{RecursionAirProgram, RecursionAirProgramError};
+use crate::roster::{UNIVERSAL_COMPONENT_COUNT, UniversalComponentLogSizes};
 use crate::statement::{SPAN_STATEMENT_CANONICAL_WORDS, canonical_layout};
 use crate::statement_input_air::PARENT_STATEMENT_SCOPE;
 use crate::universal_relations::{UNIVERSAL_RELATION_COUNT, universal_relation_descriptors};

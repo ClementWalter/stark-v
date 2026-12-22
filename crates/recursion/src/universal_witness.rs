@@ -63,10 +63,9 @@ use crate::recursion_air_composition_circuit::{
     RecursionAirCompositionCircuit, RecursionAirCompositionWitness,
     build_recursion_air_composition_circuit, build_recursion_air_composition_reference,
 };
-use crate::recursion_air_program::{
-    UNIVERSAL_COMPONENT_COUNT, UniversalComponentLogSizes, universal_preprocessed_column_ids,
-};
+use crate::recursion_air_program::universal_preprocessed_column_ids;
 use crate::relation_challenge_air::RelationChallengePreprocessed;
+use crate::roster::{PerComponent, UNIVERSAL_COMPONENT_NAMES, UniversalComponentLogSizes};
 use crate::segment_leaf::VmSegmentLeafWire;
 use crate::statement::{SPAN_STATEMENT_CANONICAL_WORDS, SpanStatement};
 use crate::statement_input_air::{
@@ -131,7 +130,7 @@ pub type UniversalTrace = ColumnVec<CircleEvaluation<SimdBackend, BaseField, Bit
 pub struct UniversalWitness {
     proof_kind: ProofKind,
     traces: TreeVec<UniversalTrace>,
-    claimed_sums: [SecureField; UNIVERSAL_COMPONENT_COUNT],
+    claimed_sums: PerComponent<SecureField>,
     public_relation_sum: SecureField,
     component_log_sizes: UniversalComponentLogSizes,
     preprocessing_ids: Vec<PreProcessedColumnId>,
@@ -141,8 +140,8 @@ pub struct UniversalWitness {
 pub(crate) struct UniversalMainWitness {
     proof_kind: ProofKind,
     statement: SpanStatement,
-    preprocessed_components: [UniversalTrace; UNIVERSAL_COMPONENT_COUNT],
-    original_components: [UniversalTrace; UNIVERSAL_COMPONENT_COUNT],
+    preprocessed_components: PerComponent<UniversalTrace>,
+    original_components: PerComponent<UniversalTrace>,
     component_log_sizes: UniversalComponentLogSizes,
     expected_column_log_sizes: TreeVec<Vec<u32>>,
 }
@@ -163,7 +162,7 @@ impl UniversalWitness {
         &self.traces
     }
 
-    pub const fn claimed_sums(&self) -> &[SecureField; UNIVERSAL_COMPONENT_COUNT] {
+    pub const fn claimed_sums(&self) -> &PerComponent<SecureField> {
         &self.claimed_sums
     }
 
@@ -1666,198 +1665,237 @@ pub(crate) fn universal_public_relation_sum(
 fn generate_universal_interactions(
     main: &UniversalMainWitness,
     relations: &UniversalRelations,
-) -> (
-    [UniversalTrace; UNIVERSAL_COMPONENT_COUNT],
-    [SecureField; UNIVERSAL_COMPONENT_COUNT],
-) {
+) -> (PerComponent<UniversalTrace>, PerComponent<SecureField>) {
     let proof_kind = main.proof_kind;
     let preprocessed_components = &main.preprocessed_components;
     let original_components = &main.original_components;
-    let mut interaction_components: [UniversalTrace; UNIVERSAL_COMPONENT_COUNT] =
-        core::array::from_fn(|_| Vec::new());
-    let mut claimed_sums = [SecureField::zero(); UNIVERSAL_COMPONENT_COUNT];
+    let mut interaction_components = PerComponent::<UniversalTrace>::default();
+    let mut claimed_sums = PerComponent::<SecureField>::default();
 
-    (interaction_components[0], claimed_sums[0]) = crate::control_air::gen_interaction_trace(
-        &preprocessed_components[0],
-        proof_kind,
-        &relations.control,
-    );
-    (interaction_components[1], claimed_sums[1]) = crate::transcript_air::gen_interaction_trace(
-        &original_components[1],
+    (interaction_components.control, claimed_sums.control) =
+        crate::control_air::gen_interaction_trace(
+            &preprocessed_components.control,
+            proof_kind,
+            &relations.control,
+        );
+    (
+        interaction_components.transcript_air,
+        claimed_sums.transcript_air,
+    ) = crate::transcript_air::gen_interaction_trace(
+        &original_components.transcript_air,
         &relations.vm,
         &relations.transcript,
     );
-    (interaction_components[2], claimed_sums[2]) =
-        crate::transcript_binding_air::gen_interaction_trace(
-            &original_components[2],
-            &preprocessed_components[2],
-            proof_kind,
-            &relations.control,
-            &relations.transcript,
-            &relations.transcript_binding,
-        );
-    (interaction_components[3], claimed_sums[3]) =
-        crate::transcript_state_air::gen_interaction_trace(
-            &original_components[3],
-            &preprocessed_components[3],
-            proof_kind,
-            &relations.transcript_binding,
-            &relations.transcript_state,
-        );
-    (interaction_components[4], claimed_sums[4]) =
-        crate::transcript_word_air::gen_interaction_trace(
-            &original_components[4],
-            &preprocessed_components[4],
-            proof_kind,
-            &relations.transcript_binding,
-            &relations.transcript_word,
-        );
-    (interaction_components[5], claimed_sums[5]) =
-        crate::transcript_payload_air::gen_interaction_trace(
-            &original_components[5],
-            &preprocessed_components[5],
-            proof_kind,
-            &relations.transcript_word,
-            &relations.verifier_input,
-        );
-    (interaction_components[6], claimed_sums[6]) =
-        crate::pow::gen_interaction_trace(&original_components[6], &relations.pow);
-    (interaction_components[7], claimed_sums[7]) = crate::pow::gen_frame_interaction_trace(
-        &original_components[7],
-        &relations.pow,
+    (
+        interaction_components.transcript_binding,
+        claimed_sums.transcript_binding,
+    ) = crate::transcript_binding_air::gen_interaction_trace(
+        &original_components.transcript_binding,
+        &preprocessed_components.transcript_binding,
+        proof_kind,
+        &relations.control,
+        &relations.transcript,
         &relations.transcript_binding,
     );
-    (interaction_components[8], claimed_sums[8]) =
-        crate::relation_challenge_air::gen_interaction_trace(
-            &original_components[8],
-            &preprocessed_components[8],
-            proof_kind,
-            &relations.transcript_state,
-            &relations.relation_challenge,
-        );
-    (interaction_components[9], claimed_sums[9]) =
-        crate::verifier_randomness_air::gen_interaction_trace(
-            &original_components[9],
-            &preprocessed_components[9],
-            proof_kind,
-            &relations.transcript_state,
-            &relations.verifier_randomness,
-        );
-    (interaction_components[10], claimed_sums[10]) =
-        crate::statement_input_air::gen_interaction_trace(
-            &original_components[10],
-            &preprocessed_components[10],
-            proof_kind,
-            &relations.verifier_input,
-            &relations.statement_input,
-        );
-    (interaction_components[11], claimed_sums[11]) =
-        crate::statement_semantics_input_air::gen_interaction_trace(
-            &original_components[11],
-            &preprocessed_components[11],
-            proof_kind,
-            &relations.statement_input,
-            &relations.recursion,
-            &relations.vm,
-        );
-    (interaction_components[12], claimed_sums[12]) =
-        crate::vm_public_claim_input_air::gen_interaction_trace(
-            &original_components[12],
-            &preprocessed_components[12],
-            proof_kind,
-            &relations.vm_public_claim_input,
-            &relations.vm,
-        );
-    (interaction_components[13], claimed_sums[13]) =
-        crate::vm_public_claim_hash_air::gen_interaction_trace(
-            &original_components[13],
-            &preprocessed_components[13],
-            proof_kind,
-            &relations.vm,
-            &relations.vm_public_claim_input,
-            &relations.vm_public_claim_hash,
-            &relations.verifier_input,
-        );
-    (interaction_components[14], claimed_sums[14]) =
-        crate::vm_public_io_hash_air::gen_interaction_trace(
-            &original_components[14],
-            &preprocessed_components[14],
-            proof_kind,
-            &relations.vm,
-            &relations.vm_public_claim_input,
-            &relations.vm_public_io_hash,
-        );
-    (interaction_components[15], claimed_sums[15]) =
-        crate::vm_public_claim_semantics_input_air::gen_interaction_trace(
-            &original_components[15],
-            &preprocessed_components[15],
-            proof_kind,
-            &relations.vm_public_claim_input,
-            &relations.statement_input,
-            &relations.recursion,
-            &relations.vm_public_io_hash,
-        );
-    (interaction_components[16], claimed_sums[16]) =
-        crate::vm_public_logup_input_air::gen_interaction_trace(
-            &original_components[16],
-            &preprocessed_components[16],
-            proof_kind,
-            &relations.vm_public_claim_input,
-            &relations.relation_challenge,
-            &relations.verifier_input,
-            &relations.recursion,
-        );
-    (interaction_components[17], claimed_sums[17]) =
-        crate::vm_public_logup_control_air::gen_interaction_trace(
-            &original_components[17],
-            &preprocessed_components[17],
-            proof_kind,
-            &relations.control,
-            &relations.verifier_input,
-            &relations.verifier_randomness,
-        );
-    (interaction_components[18], claimed_sums[18]) =
-        crate::vm_air_composition_input_air::gen_interaction_trace(
-            &original_components[18],
-            &preprocessed_components[18],
-            proof_kind,
-            &relations.relation_challenge,
-            &relations.verifier_input,
-            &relations.verifier_randomness,
-            &relations.statement_input,
-            &relations.recursion,
-        );
-    (interaction_components[19], claimed_sums[19]) =
-        crate::vm_air_composition_control_air::gen_interaction_trace(
-            &preprocessed_components[19],
-            proof_kind,
-            &relations.control,
-        );
-    (interaction_components[20], claimed_sums[20]) =
-        crate::query_position_air::gen_bits_interaction_trace(
-            &original_components[20],
-            &preprocessed_components[20],
-            proof_kind,
-            &relations.verifier_randomness,
-            &relations.query_position,
-        );
-    (interaction_components[21], claimed_sums[21]) =
-        crate::query_position_air::gen_mapping_interaction_trace(
-            &original_components[21],
-            &preprocessed_components[21],
-            proof_kind,
-            &relations.query_position,
-        );
-    (interaction_components[22], claimed_sums[22]) = crate::merkle_root_air::gen_interaction_trace(
-        &original_components[22],
-        &preprocessed_components[22],
+    (
+        interaction_components.transcript_state,
+        claimed_sums.transcript_state,
+    ) = crate::transcript_state_air::gen_interaction_trace(
+        &original_components.transcript_state,
+        &preprocessed_components.transcript_state,
         proof_kind,
+        &relations.transcript_binding,
+        &relations.transcript_state,
+    );
+    (
+        interaction_components.transcript_word,
+        claimed_sums.transcript_word,
+    ) = crate::transcript_word_air::gen_interaction_trace(
+        &original_components.transcript_word,
+        &preprocessed_components.transcript_word,
+        proof_kind,
+        &relations.transcript_binding,
+        &relations.transcript_word,
+    );
+    (
+        interaction_components.transcript_payload,
+        claimed_sums.transcript_payload,
+    ) = crate::transcript_payload_air::gen_interaction_trace(
+        &original_components.transcript_payload,
+        &preprocessed_components.transcript_payload,
+        proof_kind,
+        &relations.transcript_word,
+        &relations.verifier_input,
+    );
+    (interaction_components.pow_check, claimed_sums.pow_check) =
+        crate::pow::gen_interaction_trace(&original_components.pow_check, &relations.pow);
+    (interaction_components.pow_frame, claimed_sums.pow_frame) =
+        crate::pow::gen_frame_interaction_trace(
+            &original_components.pow_frame,
+            &relations.pow,
+            &relations.transcript_binding,
+        );
+    (
+        interaction_components.relation_challenge,
+        claimed_sums.relation_challenge,
+    ) = crate::relation_challenge_air::gen_interaction_trace(
+        &original_components.relation_challenge,
+        &preprocessed_components.relation_challenge,
+        proof_kind,
+        &relations.transcript_state,
+        &relations.relation_challenge,
+    );
+    (
+        interaction_components.verifier_randomness,
+        claimed_sums.verifier_randomness,
+    ) = crate::verifier_randomness_air::gen_interaction_trace(
+        &original_components.verifier_randomness,
+        &preprocessed_components.verifier_randomness,
+        proof_kind,
+        &relations.transcript_state,
+        &relations.verifier_randomness,
+    );
+    (
+        interaction_components.statement_input,
+        claimed_sums.statement_input,
+    ) = crate::statement_input_air::gen_interaction_trace(
+        &original_components.statement_input,
+        &preprocessed_components.statement_input,
+        proof_kind,
+        &relations.verifier_input,
+        &relations.statement_input,
+    );
+    (
+        interaction_components.statement_semantics_input,
+        claimed_sums.statement_semantics_input,
+    ) = crate::statement_semantics_input_air::gen_interaction_trace(
+        &original_components.statement_semantics_input,
+        &preprocessed_components.statement_semantics_input,
+        proof_kind,
+        &relations.statement_input,
+        &relations.recursion,
+        &relations.vm,
+    );
+    (
+        interaction_components.vm_public_claim_input,
+        claimed_sums.vm_public_claim_input,
+    ) = crate::vm_public_claim_input_air::gen_interaction_trace(
+        &original_components.vm_public_claim_input,
+        &preprocessed_components.vm_public_claim_input,
+        proof_kind,
+        &relations.vm_public_claim_input,
+        &relations.vm,
+    );
+    (
+        interaction_components.vm_public_claim_hash,
+        claimed_sums.vm_public_claim_hash,
+    ) = crate::vm_public_claim_hash_air::gen_interaction_trace(
+        &original_components.vm_public_claim_hash,
+        &preprocessed_components.vm_public_claim_hash,
+        proof_kind,
+        &relations.vm,
+        &relations.vm_public_claim_input,
+        &relations.vm_public_claim_hash,
+        &relations.verifier_input,
+    );
+    (
+        interaction_components.vm_public_io_hash,
+        claimed_sums.vm_public_io_hash,
+    ) = crate::vm_public_io_hash_air::gen_interaction_trace(
+        &original_components.vm_public_io_hash,
+        &preprocessed_components.vm_public_io_hash,
+        proof_kind,
+        &relations.vm,
+        &relations.vm_public_claim_input,
+        &relations.vm_public_io_hash,
+    );
+    (
+        interaction_components.vm_public_claim_semantics_input,
+        claimed_sums.vm_public_claim_semantics_input,
+    ) = crate::vm_public_claim_semantics_input_air::gen_interaction_trace(
+        &original_components.vm_public_claim_semantics_input,
+        &preprocessed_components.vm_public_claim_semantics_input,
+        proof_kind,
+        &relations.vm_public_claim_input,
+        &relations.statement_input,
+        &relations.recursion,
+        &relations.vm_public_io_hash,
+    );
+    (
+        interaction_components.vm_public_logup_input,
+        claimed_sums.vm_public_logup_input,
+    ) = crate::vm_public_logup_input_air::gen_interaction_trace(
+        &original_components.vm_public_logup_input,
+        &preprocessed_components.vm_public_logup_input,
+        proof_kind,
+        &relations.vm_public_claim_input,
+        &relations.relation_challenge,
         &relations.verifier_input,
         &relations.recursion,
     );
-    (interaction_components[23], claimed_sums[23]) = crate::trace_merkle_air::gen_interaction_trace(
-        &original_components[23],
-        &preprocessed_components[23],
+    (
+        interaction_components.vm_public_logup_control,
+        claimed_sums.vm_public_logup_control,
+    ) = crate::vm_public_logup_control_air::gen_interaction_trace(
+        &original_components.vm_public_logup_control,
+        &preprocessed_components.vm_public_logup_control,
+        proof_kind,
+        &relations.control,
+        &relations.verifier_input,
+        &relations.verifier_randomness,
+    );
+    (
+        interaction_components.vm_air_composition_input,
+        claimed_sums.vm_air_composition_input,
+    ) = crate::vm_air_composition_input_air::gen_interaction_trace(
+        &original_components.vm_air_composition_input,
+        &preprocessed_components.vm_air_composition_input,
+        proof_kind,
+        &relations.relation_challenge,
+        &relations.verifier_input,
+        &relations.verifier_randomness,
+        &relations.statement_input,
+        &relations.recursion,
+    );
+    (
+        interaction_components.vm_air_composition_control,
+        claimed_sums.vm_air_composition_control,
+    ) = crate::vm_air_composition_control_air::gen_interaction_trace(
+        &preprocessed_components.vm_air_composition_control,
+        proof_kind,
+        &relations.control,
+    );
+    (interaction_components.query_bits, claimed_sums.query_bits) =
+        crate::query_position_air::gen_bits_interaction_trace(
+            &original_components.query_bits,
+            &preprocessed_components.query_bits,
+            proof_kind,
+            &relations.verifier_randomness,
+            &relations.query_position,
+        );
+    (
+        interaction_components.query_mapping,
+        claimed_sums.query_mapping,
+    ) = crate::query_position_air::gen_mapping_interaction_trace(
+        &original_components.query_mapping,
+        &preprocessed_components.query_mapping,
+        proof_kind,
+        &relations.query_position,
+    );
+    (interaction_components.merkle_root, claimed_sums.merkle_root) =
+        crate::merkle_root_air::gen_interaction_trace(
+            &original_components.merkle_root,
+            &preprocessed_components.merkle_root,
+            proof_kind,
+            &relations.verifier_input,
+            &relations.recursion,
+        );
+    (
+        interaction_components.trace_merkle,
+        claimed_sums.trace_merkle,
+    ) = crate::trace_merkle_air::gen_interaction_trace(
+        &original_components.trace_merkle,
+        &preprocessed_components.trace_merkle,
         proof_kind,
         &relations.vm,
         &relations.control,
@@ -1865,101 +1903,117 @@ fn generate_universal_interactions(
         &relations.trace_merkle,
         &relations.recursion,
     );
-    (interaction_components[24], claimed_sums[24]) =
-        crate::pcs_deep_input_air::gen_interaction_trace(
-            &original_components[24],
-            &preprocessed_components[24],
-            proof_kind,
-            &relations.verifier_input,
-            &relations.trace_merkle,
-            &relations.verifier_randomness,
-            &relations.query_position,
-            &relations.pcs_deep,
-            &relations.recursion,
-        );
-    (interaction_components[25], claimed_sums[25]) =
-        crate::fri_merkle_air::gen_leaf_interaction_trace(
-            &original_components[25],
-            &preprocessed_components[25],
-            proof_kind,
-            &relations.vm,
-            &relations.fri_merkle,
-            &relations.recursion,
-        );
-    (interaction_components[26], claimed_sums[26]) =
-        crate::fri_merkle_air::gen_node_interaction_trace(
-            &original_components[26],
-            &preprocessed_components[26],
-            proof_kind,
-            &relations.vm,
-            &relations.fri_merkle,
-            &relations.recursion,
-        );
-    (interaction_components[27], claimed_sums[27]) =
-        crate::fri_merkle_air::gen_anchor_interaction_trace(
-            &original_components[27],
-            &preprocessed_components[27],
-            proof_kind,
-            &relations.control,
-            &relations.query_position,
-            &relations.fri_merkle,
-            &relations.recursion,
-        );
-    (interaction_components[28], claimed_sums[28]) =
-        crate::fri_verifier_control_air::gen_interaction_trace(
-            &original_components[28],
-            &preprocessed_components[28],
-            proof_kind,
-            &relations.control,
-            &relations.query_position,
-            &relations.fri_verifier_route,
-        );
-    (interaction_components[29], claimed_sums[29]) =
-        crate::fri_verifier_input_air::gen_interaction_trace(
-            &original_components[29],
-            &preprocessed_components[29],
-            proof_kind,
-            &relations.verifier_input,
-            &relations.verifier_randomness,
-            &relations.query_position,
-            &relations.pcs_deep,
-            &relations.fri_merkle,
-            &relations.fri_verifier_route,
-            &relations.recursion,
-        );
-    (interaction_components[30], claimed_sums[30]) = qm31_mul::gen_interaction_trace(
-        &original_components[30],
-        &preprocessed_components[30],
+    (
+        interaction_components.pcs_deep_input,
+        claimed_sums.pcs_deep_input,
+    ) = crate::pcs_deep_input_air::gen_interaction_trace(
+        &original_components.pcs_deep_input,
+        &preprocessed_components.pcs_deep_input,
         proof_kind,
+        &relations.verifier_input,
+        &relations.trace_merkle,
+        &relations.verifier_randomness,
+        &relations.query_position,
+        &relations.pcs_deep,
         &relations.recursion,
     );
-    (interaction_components[31], claimed_sums[31]) = qm31_inv::gen_interaction_trace(
-        &original_components[31],
-        &preprocessed_components[31],
+    (
+        interaction_components.fri_merkle_leaf,
+        claimed_sums.fri_merkle_leaf,
+    ) = crate::fri_merkle_air::gen_leaf_interaction_trace(
+        &original_components.fri_merkle_leaf,
+        &preprocessed_components.fri_merkle_leaf,
         proof_kind,
-        &relations.recursion,
-    );
-    (interaction_components[32], claimed_sums[32]) = linear_ops::gen_interaction_trace(
-        &original_components[32],
-        &preprocessed_components[32],
-        proof_kind,
-        &relations.recursion,
-    );
-    (interaction_components[33], claimed_sums[33]) = merkle_path::gen_interaction_trace(
-        &original_components[33],
         &relations.vm,
+        &relations.fri_merkle,
         &relations.recursion,
     );
-    (interaction_components[34], claimed_sums[34]) =
+    (
+        interaction_components.fri_merkle_node,
+        claimed_sums.fri_merkle_node,
+    ) = crate::fri_merkle_air::gen_node_interaction_trace(
+        &original_components.fri_merkle_node,
+        &preprocessed_components.fri_merkle_node,
+        proof_kind,
+        &relations.vm,
+        &relations.fri_merkle,
+        &relations.recursion,
+    );
+    (
+        interaction_components.fri_merkle_anchor,
+        claimed_sums.fri_merkle_anchor,
+    ) = crate::fri_merkle_air::gen_anchor_interaction_trace(
+        &original_components.fri_merkle_anchor,
+        &preprocessed_components.fri_merkle_anchor,
+        proof_kind,
+        &relations.control,
+        &relations.query_position,
+        &relations.fri_merkle,
+        &relations.recursion,
+    );
+    (
+        interaction_components.fri_verifier_control,
+        claimed_sums.fri_verifier_control,
+    ) = crate::fri_verifier_control_air::gen_interaction_trace(
+        &original_components.fri_verifier_control,
+        &preprocessed_components.fri_verifier_control,
+        proof_kind,
+        &relations.control,
+        &relations.query_position,
+        &relations.fri_verifier_route,
+    );
+    (
+        interaction_components.fri_verifier_input,
+        claimed_sums.fri_verifier_input,
+    ) = crate::fri_verifier_input_air::gen_interaction_trace(
+        &original_components.fri_verifier_input,
+        &preprocessed_components.fri_verifier_input,
+        proof_kind,
+        &relations.verifier_input,
+        &relations.verifier_randomness,
+        &relations.query_position,
+        &relations.pcs_deep,
+        &relations.fri_merkle,
+        &relations.fri_verifier_route,
+        &relations.recursion,
+    );
+    (interaction_components.qm31_mul, claimed_sums.qm31_mul) = qm31_mul::gen_interaction_trace(
+        &original_components.qm31_mul,
+        &preprocessed_components.qm31_mul,
+        proof_kind,
+        &relations.recursion,
+    );
+    (interaction_components.qm31_inv, claimed_sums.qm31_inv) = qm31_inv::gen_interaction_trace(
+        &original_components.qm31_inv,
+        &preprocessed_components.qm31_inv,
+        proof_kind,
+        &relations.recursion,
+    );
+    (interaction_components.linear_ops, claimed_sums.linear_ops) =
+        linear_ops::gen_interaction_trace(
+            &original_components.linear_ops,
+            &preprocessed_components.linear_ops,
+            proof_kind,
+            &relations.recursion,
+        );
+    (interaction_components.merkle_path, claimed_sums.merkle_path) =
+        merkle_path::gen_interaction_trace(
+            &original_components.merkle_path,
+            &relations.vm,
+            &relations.recursion,
+        );
+    (interaction_components.poseidon2, claimed_sums.poseidon2) =
         air::poseidon2::component::witness::gen_interaction_trace(
-            &original_components[34],
+            &original_components.poseidon2,
             &relations.vm,
         );
-    (interaction_components[35], claimed_sums[35]) =
-        prover::components::lookups::range_check_8_8::witness::gen_interaction_trace(
-            &original_components[35],
-            &relations.vm,
-        );
+    (
+        interaction_components.range_check_8_8,
+        claimed_sums.range_check_8_8,
+    ) = prover::components::lookups::range_check_8_8::witness::gen_interaction_trace(
+        &original_components.range_check_8_8,
+        &relations.vm,
+    );
 
     (interaction_components, claimed_sums)
 }
@@ -1989,12 +2043,12 @@ fn finalize_universal_witness(
         expected_column_log_sizes,
     } = main;
 
-    for (component, trace) in interaction_components.iter().enumerate() {
-        ensure_trace_log_size(
-            trace,
-            component_log_sizes[component],
-            "universal interaction trace",
-        )?;
+    for ((name, trace), expected) in UNIVERSAL_COMPONENT_NAMES
+        .into_iter()
+        .zip(interaction_components.iter())
+        .zip(component_log_sizes)
+    {
+        ensure_trace_log_size(trace, expected, name)?;
     }
 
     let preprocessing_ids = universal_preprocessed_column_ids(&component_log_sizes);
@@ -2097,8 +2151,7 @@ fn assemble_universal_components(
         UniversalAssemblyBranch::Empty { .. } => Vec::new(),
     };
     let mut poseidon2 = Poseidon2Table::new();
-    let mut original_components: [UniversalTrace; UNIVERSAL_COMPONENT_COUNT] =
-        core::array::from_fn(|_| Vec::new());
+    let mut original_components = PerComponent::<UniversalTrace>::default();
 
     let mut transcript_table = crate::transcript_air::TranscriptHashCallTable::new();
     for (verifier_id, _, transcript_trace) in &transcript_lanes {
@@ -2830,142 +2883,145 @@ fn assemble_universal_components(
         .map_err(|error| stage("FRI verifier circuit lowering", error))?;
     }
 
-    original_components[1] = table_trace(
-        transcript_table.into_witness_with_log_size(component_log_sizes[1]),
+    original_components.transcript_air = table_trace(
+        transcript_table.into_witness_with_log_size(component_log_sizes.transcript_air),
         "transcript trace capacity",
     )?;
-    original_components[2] = table_trace(
-        binding_table.into_witness_with_log_size(component_log_sizes[2]),
+    original_components.transcript_binding = table_trace(
+        binding_table.into_witness_with_log_size(component_log_sizes.transcript_binding),
         "transcript-binding capacity",
     )?;
-    original_components[3] = table_trace(
-        state_table.into_witness_with_log_size(component_log_sizes[3]),
+    original_components.transcript_state = table_trace(
+        state_table.into_witness_with_log_size(component_log_sizes.transcript_state),
         "transcript-state capacity",
     )?;
-    original_components[4] = table_trace(
-        word_table.into_witness_with_log_size(component_log_sizes[4]),
+    original_components.transcript_word = table_trace(
+        word_table.into_witness_with_log_size(component_log_sizes.transcript_word),
         "transcript-word capacity",
     )?;
-    original_components[5] = table_trace(
-        payload_table.into_witness_with_log_size(component_log_sizes[5]),
+    original_components.transcript_payload = table_trace(
+        payload_table.into_witness_with_log_size(component_log_sizes.transcript_payload),
         "transcript-payload capacity",
     )?;
-    original_components[6] = table_trace(
-        pow_table.into_witness_with_log_size(component_log_sizes[6]),
+    original_components.pow_check = table_trace(
+        pow_table.into_witness_with_log_size(component_log_sizes.pow_check),
         "PoW capacity",
     )?;
-    original_components[7] = table_trace(
-        pow_frame_table.into_witness_with_log_size(component_log_sizes[7]),
+    original_components.pow_frame = table_trace(
+        pow_frame_table.into_witness_with_log_size(component_log_sizes.pow_frame),
         "PoW-frame capacity",
     )?;
-    original_components[8] = table_trace(
-        challenge_table.into_witness_with_log_size(component_log_sizes[8]),
+    original_components.relation_challenge = table_trace(
+        challenge_table.into_witness_with_log_size(component_log_sizes.relation_challenge),
         "relation-challenge capacity",
     )?;
-    original_components[9] = table_trace(
-        randomness_table.into_witness_with_log_size(component_log_sizes[9]),
+    original_components.verifier_randomness = table_trace(
+        randomness_table.into_witness_with_log_size(component_log_sizes.verifier_randomness),
         "verifier-randomness capacity",
     )?;
-    original_components[10] = table_trace(
-        statement_table.into_witness_with_log_size(component_log_sizes[10]),
+    original_components.statement_input = table_trace(
+        statement_table.into_witness_with_log_size(component_log_sizes.statement_input),
         "statement-input capacity",
     )?;
-    original_components[11] = table_trace(
-        statement_semantics_table.into_witness_with_log_size(component_log_sizes[11]),
+    original_components.statement_semantics_input = table_trace(
+        statement_semantics_table
+            .into_witness_with_log_size(component_log_sizes.statement_semantics_input),
         "statement-semantic capacity",
     )?;
-    original_components[12] = table_trace(
-        claim_table.into_witness_with_log_size(component_log_sizes[12]),
+    original_components.vm_public_claim_input = table_trace(
+        claim_table.into_witness_with_log_size(component_log_sizes.vm_public_claim_input),
         "VM public-claim capacity",
     )?;
-    original_components[13] = table_trace(
-        claim_hash_table.into_witness_with_log_size(component_log_sizes[13]),
+    original_components.vm_public_claim_hash = table_trace(
+        claim_hash_table.into_witness_with_log_size(component_log_sizes.vm_public_claim_hash),
         "VM public-claim hash capacity",
     )?;
-    original_components[14] = table_trace(
-        io_hash_table.into_witness_with_log_size(component_log_sizes[14]),
+    original_components.vm_public_io_hash = table_trace(
+        io_hash_table.into_witness_with_log_size(component_log_sizes.vm_public_io_hash),
         "VM public-IO hash capacity",
     )?;
-    original_components[15] = table_trace(
-        claim_semantics_table.into_witness_with_log_size(component_log_sizes[15]),
+    original_components.vm_public_claim_semantics_input = table_trace(
+        claim_semantics_table
+            .into_witness_with_log_size(component_log_sizes.vm_public_claim_semantics_input),
         "VM claim-semantic capacity",
     )?;
-    original_components[16] = table_trace(
-        public_logup_table.into_witness_with_log_size(component_log_sizes[16]),
+    original_components.vm_public_logup_input = table_trace(
+        public_logup_table.into_witness_with_log_size(component_log_sizes.vm_public_logup_input),
         "VM public-LogUp capacity",
     )?;
-    original_components[17] = table_trace(
-        public_logup_control_table.into_witness_with_log_size(component_log_sizes[17]),
+    original_components.vm_public_logup_control = table_trace(
+        public_logup_control_table
+            .into_witness_with_log_size(component_log_sizes.vm_public_logup_control),
         "public-LogUp control capacity",
     )?;
-    original_components[18] = table_trace(
-        composition_table.into_witness_with_log_size(component_log_sizes[18]),
+    original_components.vm_air_composition_input = table_trace(
+        composition_table.into_witness_with_log_size(component_log_sizes.vm_air_composition_input),
         "VM AIR-composition capacity",
     )?;
-    original_components[20] = table_trace(
-        query_bits_table.into_witness_with_log_size(component_log_sizes[20]),
+    original_components.query_bits = table_trace(
+        query_bits_table.into_witness_with_log_size(component_log_sizes.query_bits),
         "query-bit capacity",
     )?;
-    original_components[21] = table_trace(
-        query_mapping_table.into_witness_with_log_size(component_log_sizes[21]),
+    original_components.query_mapping = table_trace(
+        query_mapping_table.into_witness_with_log_size(component_log_sizes.query_mapping),
         "query-mapping capacity",
     )?;
-    original_components[22] = table_trace(
-        merkle_root_table.into_witness_with_log_size(component_log_sizes[22]),
+    original_components.merkle_root = table_trace(
+        merkle_root_table.into_witness_with_log_size(component_log_sizes.merkle_root),
         "Merkle-root capacity",
     )?;
-    original_components[23] = table_trace(
-        trace_merkle_table.into_witness_with_log_size(component_log_sizes[23]),
+    original_components.trace_merkle = table_trace(
+        trace_merkle_table.into_witness_with_log_size(component_log_sizes.trace_merkle),
         "trace-Merkle capacity",
     )?;
-    original_components[24] = table_trace(
-        pcs_input_table.into_witness_with_log_size(component_log_sizes[24]),
+    original_components.pcs_deep_input = table_trace(
+        pcs_input_table.into_witness_with_log_size(component_log_sizes.pcs_deep_input),
         "PCS DEEP-input capacity",
     )?;
-    original_components[25] = table_trace(
-        fri_leaf_table.into_witness_with_log_size(component_log_sizes[25]),
+    original_components.fri_merkle_leaf = table_trace(
+        fri_leaf_table.into_witness_with_log_size(component_log_sizes.fri_merkle_leaf),
         "FRI leaf capacity",
     )?;
-    original_components[26] = table_trace(
-        fri_node_table.into_witness_with_log_size(component_log_sizes[26]),
+    original_components.fri_merkle_node = table_trace(
+        fri_node_table.into_witness_with_log_size(component_log_sizes.fri_merkle_node),
         "FRI node capacity",
     )?;
-    original_components[27] = table_trace(
-        fri_anchor_table.into_witness_with_log_size(component_log_sizes[27]),
+    original_components.fri_merkle_anchor = table_trace(
+        fri_anchor_table.into_witness_with_log_size(component_log_sizes.fri_merkle_anchor),
         "FRI anchor capacity",
     )?;
-    original_components[28] = table_trace(
-        fri_control_table.into_witness_with_log_size(component_log_sizes[28]),
+    original_components.fri_verifier_control = table_trace(
+        fri_control_table.into_witness_with_log_size(component_log_sizes.fri_verifier_control),
         "FRI control capacity",
     )?;
-    original_components[29] = table_trace(
-        fri_input_table.into_witness_with_log_size(component_log_sizes[29]),
+    original_components.fri_verifier_input = table_trace(
+        fri_input_table.into_witness_with_log_size(component_log_sizes.fri_verifier_input),
         "FRI input capacity",
     )?;
-    original_components[30] = table_trace(
+    original_components.qm31_mul = table_trace(
         circuit_traces
             .qm31_mul
-            .into_witness_with_log_size(component_log_sizes[30]),
+            .into_witness_with_log_size(component_log_sizes.qm31_mul),
         "QM31 multiplication capacity",
     )?;
-    original_components[31] = table_trace(
+    original_components.qm31_inv = table_trace(
         circuit_traces
             .qm31_inv
-            .into_witness_with_log_size(component_log_sizes[31]),
+            .into_witness_with_log_size(component_log_sizes.qm31_inv),
         "QM31 inversion capacity",
     )?;
-    original_components[32] = table_trace(
+    original_components.linear_ops = table_trace(
         circuit_traces
             .linear_ops
-            .into_witness_with_log_size(component_log_sizes[32]),
+            .into_witness_with_log_size(component_log_sizes.linear_ops),
         "linear-operation capacity",
     )?;
-    original_components[33] = table_trace(
-        merkle_path_table.into_witness_with_log_size(component_log_sizes[33]),
+    original_components.merkle_path = table_trace(
+        merkle_path_table.into_witness_with_log_size(component_log_sizes.merkle_path),
         "Merkle-path capacity",
     )?;
-    original_components[34] = table_trace(
-        poseidon2.into_witness_with_log_size(component_log_sizes[34]),
+    original_components.poseidon2 = table_trace(
+        poseidon2.into_witness_with_log_size(component_log_sizes.poseidon2),
         "Poseidon2 capacity",
     )?;
 
@@ -2973,21 +3029,21 @@ fn assemble_universal_components(
         .preprocessed_components(&profile.recursion_program().column_log_sizes()[0])?;
     let mut counters = Counters::new();
     crate::statement_semantics_input_air::register_range_check_multiplicities(
-        &original_components[11],
-        &preprocessed_components[11],
+        &original_components.statement_semantics_input,
+        &preprocessed_components.statement_semantics_input,
         proof_kind,
         &mut counters,
     );
     crate::vm_public_claim_input_air::register_range_check_multiplicities(
-        &original_components[12],
-        &preprocessed_components[12],
+        &original_components.vm_public_claim_input,
+        &preprocessed_components.vm_public_claim_input,
         proof_kind,
         &mut counters,
     );
-    original_components[35] = counters.range_check_8_8.into_trace();
+    original_components.range_check_8_8 = counters.range_check_8_8.into_trace();
     ensure_trace_log_size(
-        &original_components[35],
-        component_log_sizes[35],
+        &original_components.range_check_8_8,
+        component_log_sizes.range_check_8_8,
         "range-check trace",
     )?;
 
@@ -3497,7 +3553,7 @@ impl UniversalPreprocessing {
         }
         let capacities = recursion_component_log_sizes();
         let qm31_mul_schedule = crate::qm31_mul::Qm31MulPreprocessed::new_for_modes(
-            capacities[30],
+            capacities.qm31_mul,
             [
                 segment_operations.qm31_mul_schedule,
                 binary_operations.qm31_mul_schedule,
@@ -3506,7 +3562,7 @@ impl UniversalPreprocessing {
         )
         .map_err(|error| stage("multiplication schedule preprocessing", error))?;
         let qm31_inv_schedule = crate::qm31_inv::Qm31InvPreprocessed::new_for_modes(
-            capacities[31],
+            capacities.qm31_inv,
             [
                 segment_operations.qm31_inv_schedule,
                 binary_operations.qm31_inv_schedule,
@@ -3515,7 +3571,7 @@ impl UniversalPreprocessing {
         )
         .map_err(|error| stage("inversion schedule preprocessing", error))?;
         let linear_ops_schedule = crate::linear_ops::LinearOpsPreprocessed::new_for_modes(
-            capacities[32],
+            capacities.linear_ops,
             [
                 segment_operations.linear_ops_schedule,
                 binary_operations.linear_ops_schedule,
@@ -3566,55 +3622,55 @@ impl UniversalPreprocessing {
     }
 
     fn structural_log_sizes(&self) -> UniversalComponentLogSizes {
-        [
-            self.control.log_size(),
-            self.transcript_calls.log_size(),
-            self.transcript_calls.log_size(),
-            self.transcript_state.log_size(),
-            self.transcript_word.log_size(),
-            self.transcript_payload.log_size(),
-            4,
-            4,
-            self.relation_challenge.log_size(),
-            self.verifier_randomness.log_size(),
-            self.statement_input.log_size(),
-            self.statement_semantics.log_size(),
-            self.vm_claim_input.log_size(),
-            self.vm_claim_hash.log_size(),
-            self.vm_io_hash.log_size(),
-            self.vm_claim_semantics.log_size(),
-            self.vm_public_logup_input.log_size(),
-            self.vm_public_logup_control.log_size(),
-            self.vm_composition_input.log_size(),
-            self.vm_composition_control.log_size(),
-            self.query_position.raw_log_size(),
-            self.query_position.mapping_log_size(),
-            self.merkle_root.log_size(),
-            self.trace_merkle.log_size(),
-            self.pcs_input.log_size(),
-            self.fri_merkle.leaf_log_size(),
-            self.fri_merkle.node_log_size(),
-            self.fri_merkle.anchor_log_size(),
-            self.fri_control.log_size(),
-            self.fri_input.log_size(),
-            recursion_component_log_sizes()[30],
-            recursion_component_log_sizes()[31],
-            recursion_component_log_sizes()[32],
-            4,
-            4,
-            16,
-        ]
+        let capacities = recursion_component_log_sizes();
+        PerComponent {
+            control: self.control.log_size(),
+            transcript_air: self.transcript_calls.log_size(),
+            transcript_binding: self.transcript_calls.log_size(),
+            transcript_state: self.transcript_state.log_size(),
+            transcript_word: self.transcript_word.log_size(),
+            transcript_payload: self.transcript_payload.log_size(),
+            pow_check: 4,
+            pow_frame: 4,
+            relation_challenge: self.relation_challenge.log_size(),
+            verifier_randomness: self.verifier_randomness.log_size(),
+            statement_input: self.statement_input.log_size(),
+            statement_semantics_input: self.statement_semantics.log_size(),
+            vm_public_claim_input: self.vm_claim_input.log_size(),
+            vm_public_claim_hash: self.vm_claim_hash.log_size(),
+            vm_public_io_hash: self.vm_io_hash.log_size(),
+            vm_public_claim_semantics_input: self.vm_claim_semantics.log_size(),
+            vm_public_logup_input: self.vm_public_logup_input.log_size(),
+            vm_public_logup_control: self.vm_public_logup_control.log_size(),
+            vm_air_composition_input: self.vm_composition_input.log_size(),
+            vm_air_composition_control: self.vm_composition_control.log_size(),
+            query_bits: self.query_position.raw_log_size(),
+            query_mapping: self.query_position.mapping_log_size(),
+            merkle_root: self.merkle_root.log_size(),
+            trace_merkle: self.trace_merkle.log_size(),
+            pcs_deep_input: self.pcs_input.log_size(),
+            fri_merkle_leaf: self.fri_merkle.leaf_log_size(),
+            fri_merkle_node: self.fri_merkle.node_log_size(),
+            fri_merkle_anchor: self.fri_merkle.anchor_log_size(),
+            fri_verifier_control: self.fri_control.log_size(),
+            fri_verifier_input: self.fri_input.log_size(),
+            qm31_mul: capacities.qm31_mul,
+            qm31_inv: capacities.qm31_inv,
+            linear_ops: capacities.linear_ops,
+            merkle_path: 4,
+            poseidon2: 4,
+            range_check_8_8: 16,
+        }
     }
 
     fn validate_capacities(
         &self,
         capacities: &UniversalComponentLogSizes,
     ) -> Result<(), UniversalWitnessError> {
-        for (component, (required, capacity)) in self
-            .structural_log_sizes()
+        for ((component, required), capacity) in UNIVERSAL_COMPONENT_NAMES
             .into_iter()
-            .zip(capacities.iter().copied())
-            .enumerate()
+            .zip(self.structural_log_sizes())
+            .zip(*capacities)
         {
             if required > capacity {
                 return Err(stage(
@@ -3631,39 +3687,45 @@ impl UniversalPreprocessing {
     pub(crate) fn preprocessed_components(
         &self,
         expected_log_sizes: &[u32],
-    ) -> Result<[UniversalTrace; UNIVERSAL_COMPONENT_COUNT], UniversalWitnessError> {
-        let mut components = core::array::from_fn(|_| Vec::new());
-        components[0] = self.control.gen_columns();
-        components[2] = self.transcript_calls.gen_columns();
-        components[3] = self.transcript_state.gen_columns();
-        components[4] = self.transcript_word.gen_columns();
-        components[5] = self.transcript_payload.gen_columns();
-        components[8] = self.relation_challenge.gen_columns();
-        components[9] = self.verifier_randomness.gen_columns();
-        components[10] = self.statement_input.gen_columns();
-        components[11] = self.statement_semantics.gen_columns();
-        components[12] = self.vm_claim_input.gen_columns();
-        components[13] = self.vm_claim_hash.gen_columns();
-        components[14] = self.vm_io_hash.gen_columns();
-        components[15] = self.vm_claim_semantics.gen_columns();
-        components[16] = self.vm_public_logup_input.gen_columns();
-        components[17] = self.vm_public_logup_control.gen_columns();
-        components[18] = self.vm_composition_input.gen_columns();
-        components[19] = self.vm_composition_control.gen_columns();
-        components[20] = self.query_position.gen_raw_columns();
-        components[21] = self.query_position.gen_mapping_columns();
-        components[22] = self.merkle_root.gen_columns();
-        components[23] = self.trace_merkle.gen_columns();
-        components[24] = self.pcs_input.gen_columns();
-        components[25] = self.fri_merkle.gen_leaf_columns();
-        components[26] = self.fri_merkle.gen_node_columns();
-        components[27] = self.fri_merkle.gen_anchor_columns();
-        components[28] = self.fri_control.gen_columns();
-        components[29] = self.fri_input.gen_columns();
-        components[30] = self.qm31_mul_schedule.gen_columns();
-        components[31] = self.qm31_inv_schedule.gen_columns();
-        components[32] = self.linear_ops_schedule.gen_columns();
-        components[35] = prover::preprocessed::range_check_8_8::Table::gen_columns();
+    ) -> Result<PerComponent<UniversalTrace>, UniversalWitnessError> {
+        let mut components = PerComponent {
+            control: self.control.gen_columns(),
+            transcript_air: Vec::new(),
+            transcript_binding: self.transcript_calls.gen_columns(),
+            transcript_state: self.transcript_state.gen_columns(),
+            transcript_word: self.transcript_word.gen_columns(),
+            transcript_payload: self.transcript_payload.gen_columns(),
+            pow_check: Vec::new(),
+            pow_frame: Vec::new(),
+            relation_challenge: self.relation_challenge.gen_columns(),
+            verifier_randomness: self.verifier_randomness.gen_columns(),
+            statement_input: self.statement_input.gen_columns(),
+            statement_semantics_input: self.statement_semantics.gen_columns(),
+            vm_public_claim_input: self.vm_claim_input.gen_columns(),
+            vm_public_claim_hash: self.vm_claim_hash.gen_columns(),
+            vm_public_io_hash: self.vm_io_hash.gen_columns(),
+            vm_public_claim_semantics_input: self.vm_claim_semantics.gen_columns(),
+            vm_public_logup_input: self.vm_public_logup_input.gen_columns(),
+            vm_public_logup_control: self.vm_public_logup_control.gen_columns(),
+            vm_air_composition_input: self.vm_composition_input.gen_columns(),
+            vm_air_composition_control: self.vm_composition_control.gen_columns(),
+            query_bits: self.query_position.gen_raw_columns(),
+            query_mapping: self.query_position.gen_mapping_columns(),
+            merkle_root: self.merkle_root.gen_columns(),
+            trace_merkle: self.trace_merkle.gen_columns(),
+            pcs_deep_input: self.pcs_input.gen_columns(),
+            fri_merkle_leaf: self.fri_merkle.gen_leaf_columns(),
+            fri_merkle_node: self.fri_merkle.gen_node_columns(),
+            fri_merkle_anchor: self.fri_merkle.gen_anchor_columns(),
+            fri_verifier_control: self.fri_control.gen_columns(),
+            fri_verifier_input: self.fri_input.gen_columns(),
+            qm31_mul: self.qm31_mul_schedule.gen_columns(),
+            qm31_inv: self.qm31_inv_schedule.gen_columns(),
+            linear_ops: self.linear_ops_schedule.gen_columns(),
+            merkle_path: Vec::new(),
+            poseidon2: Vec::new(),
+            range_check_8_8: prover::preprocessed::range_check_8_8::Table::gen_columns(),
+        };
 
         let actual_count = components.iter().flatten().count();
         if actual_count != expected_log_sizes.len() {
@@ -3676,7 +3738,7 @@ impl UniversalPreprocessing {
             ));
         }
         let mut column_index = 0_usize;
-        for component in &mut components {
+        for component in components.iter_mut() {
             let columns = core::mem::take(component);
             *component = columns
                 .into_iter()
@@ -3885,6 +3947,7 @@ mod tests {
     use super::*;
     use crate::profile::frozen_protocol_profile;
     use crate::recursion_air_program::assert_universal_constraints;
+    use crate::roster::UNIVERSAL_COMPONENT_COUNT;
     use crate::test_fixtures::{job, leaf, state, two_empty};
 
     fn empty_statement() -> SpanStatement {
@@ -3954,7 +4017,7 @@ mod tests {
         let values = witness.traces.0[1][0].values.clone().into_cpu_vec();
         assert_eq!(
             values,
-            vec![BaseField::zero(); 1 << witness.component_log_sizes()[1]]
+            vec![BaseField::zero(); 1 << witness.component_log_sizes().transcript_air]
         );
     }
 
@@ -3964,12 +4027,11 @@ mod tests {
         let preprocessing =
             UniversalPreprocessing::new(&profile).expect("universal preprocessing is valid");
         let capacities = recursion_component_log_sizes();
-        let exceeded = preprocessing
-            .structural_log_sizes()
+        let exceeded = UNIVERSAL_COMPONENT_NAMES
             .into_iter()
+            .zip(preprocessing.structural_log_sizes())
             .zip(capacities)
-            .enumerate()
-            .filter_map(|(component, (required, capacity))| {
+            .filter_map(|((component, required), capacity)| {
                 (required > capacity).then_some((component, required, capacity))
             })
             .collect::<Vec<_>>();

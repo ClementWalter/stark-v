@@ -68,58 +68,16 @@ use super::air_expression_circuit::{
 use super::oods_circuit::{
     OodsCircuitError, OodsPointCircuit, combine_split_composition, coset_vanishing_inverse,
 };
+use super::roster::{
+    PerComponent, UNIVERSAL_COMPONENT_COUNT, UNIVERSAL_COMPONENT_NAMES, UniversalComponentLogSizes,
+};
 use super::universal_relations::UniversalRelations;
 use super::vm_air_program::SampleCoordinate;
 use super::wire::ProofKind;
 use crate::recorder::Rec;
 
-/// Number of universal components and interaction claimed sums.
-pub const UNIVERSAL_COMPONENT_COUNT: usize = 36;
 /// Number of split-composition coordinate samples appended by STWO.
 pub const COMPOSITION_SAMPLE_COUNT: usize = 2 * SECURE_EXTENSION_DEGREE;
-
-/// Canonical component order: commitment, interaction, and composition order.
-pub const UNIVERSAL_COMPONENT_NAMES: [&str; UNIVERSAL_COMPONENT_COUNT] = [
-    "control",
-    "transcript_air",
-    "transcript_binding",
-    "transcript_state",
-    "transcript_word",
-    "transcript_payload",
-    "pow_check",
-    "pow_frame",
-    "relation_challenge",
-    "verifier_randomness",
-    "statement_input",
-    "statement_semantics_input",
-    "vm_public_claim_input",
-    "vm_public_claim_hash",
-    "vm_public_io_hash",
-    "vm_public_claim_semantics_input",
-    "vm_public_logup_input",
-    "vm_public_logup_control",
-    "vm_air_composition_input",
-    "vm_air_composition_control",
-    "query_bits",
-    "query_mapping",
-    "merkle_root",
-    "trace_merkle",
-    "pcs_deep_input",
-    "fri_merkle_leaf",
-    "fri_merkle_node",
-    "fri_merkle_anchor",
-    "fri_verifier_control",
-    "fri_verifier_input",
-    "qm31_mul",
-    "qm31_inv",
-    "linear_ops",
-    "merkle_path",
-    "poseidon2",
-    "range_check_8_8",
-];
-
-/// Per-component table log sizes in [`UNIVERSAL_COMPONENT_NAMES`] order.
-pub type UniversalComponentLogSizes = [u32; UNIVERSAL_COMPONENT_COUNT];
 
 /// Every preprocessed column the universal roster reads, in first-use order.
 ///
@@ -139,7 +97,7 @@ pub fn universal_preprocessed_column_ids(
         &relations,
         ProofKind::SegmentLeaf,
         log_sizes,
-        &[SecureField::zero(); UNIVERSAL_COMPONENT_COUNT],
+        &PerComponent::default(),
     );
     allocator.preprocessed_columns().clone()
 }
@@ -155,7 +113,7 @@ pub fn assert_universal_constraints(
     relations: &UniversalRelations,
     proof_kind: ProofKind,
     log_sizes: &UniversalComponentLogSizes,
-    claimed_sums: &[SecureField; UNIVERSAL_COMPONENT_COUNT],
+    claimed_sums: &PerComponent<SecureField>,
 ) -> usize {
     let cpu_traces = TreeVec::new(
         traces
@@ -218,7 +176,7 @@ pub(crate) fn universal_components(
     relations: &UniversalRelations,
     proof_kind: ProofKind,
     log_sizes: &UniversalComponentLogSizes,
-    claimed_sums: &[SecureField; UNIVERSAL_COMPONENT_COUNT],
+    claimed_sums: &PerComponent<SecureField>,
 ) -> UniversalComponents {
     let mut allocator = TraceLocationAllocator::new_with_preprocessed_columns(preprocessing_ids);
     let mut collector = RosterCollector::default();
@@ -445,7 +403,7 @@ impl RecursionAirProgram {
             &relations,
             proof_kind,
             &component_log_sizes,
-            &[SecureField::zero(); UNIVERSAL_COMPONENT_COUNT],
+            &PerComponent::default(),
         );
         let RosterCollector {
             components,
@@ -915,27 +873,21 @@ impl RosterCollector {
         relations: &UniversalRelations,
         proof_kind: ProofKind,
         log_sizes: &UniversalComponentLogSizes,
-        claimed_sums: &[SecureField; UNIVERSAL_COMPONENT_COUNT],
+        claimed_sums: &PerComponent<SecureField>,
     ) {
         let kind = proof_kind;
-        let mut next = 0_usize;
-        let mut log_size = || {
-            let log_size = log_sizes[next];
-            next += 1;
-            log_size
-        };
-        let mut sum_index = 0_usize;
-        let mut claimed_sum = || {
-            let sum = claimed_sums[sum_index];
-            sum_index += 1;
-            sum
-        };
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[0], claimed_sum(), {
-            let log_size = log_size();
+        // Field access ties a component's name, claimed sum, and table size
+        // together; `component_order_is_the_canonical_roster` checks call order.
+        macro_rules! push {
+            ($method:ident, $name:ident, |$log_size:ident| $eval:expr) => {{
+                let $log_size = log_sizes.$name;
+                self.$method(allocator, stringify!($name), claimed_sums.$name, $eval)
+            }};
+        }
+        push!(push, control, |log_size| {
             super::control_air::eval_for_proof_kind(log_size, kind, relations.control.clone())
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[1], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, transcript_air, |log_size| {
             super::transcript_air::Eval {
                 log_size,
                 relations: super::transcript_air::TranscriptHashCallRelations::new(
@@ -944,8 +896,7 @@ impl RosterCollector {
                 ),
             }
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[2], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, transcript_binding, |log_size| {
             super::transcript_binding_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -954,8 +905,7 @@ impl RosterCollector {
                 &relations.transcript_binding,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[3], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, transcript_state, |log_size| {
             super::transcript_state_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -963,8 +913,7 @@ impl RosterCollector {
                 &relations.transcript_state,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[4], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, transcript_word, |log_size| {
             super::transcript_word_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -972,8 +921,7 @@ impl RosterCollector {
                 &relations.transcript_word,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[5], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, transcript_payload, |log_size| {
             super::transcript_payload_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -981,19 +929,16 @@ impl RosterCollector {
                 &relations.verifier_input,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[6], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, pow_check, |log_size| {
             super::pow::Eval {
                 log_size,
                 relations: relations.pow.clone(),
             }
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[7], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, pow_frame, |log_size| {
             super::pow::frame_eval(log_size, &relations.pow, &relations.transcript_binding)
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[8], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, relation_challenge, |log_size| {
             super::relation_challenge_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1001,8 +946,7 @@ impl RosterCollector {
                 &relations.relation_challenge,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[9], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, verifier_randomness, |log_size| {
             super::verifier_randomness_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1010,8 +954,7 @@ impl RosterCollector {
                 &relations.verifier_randomness,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[10], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, statement_input, |log_size| {
             super::statement_input_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1019,8 +962,7 @@ impl RosterCollector {
                 &relations.statement_input,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[11], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, statement_semantics_input, |log_size| {
             super::statement_semantics_input_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1029,8 +971,7 @@ impl RosterCollector {
                 &relations.vm,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[12], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, vm_public_claim_input, |log_size| {
             super::vm_public_claim_input_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1038,8 +979,7 @@ impl RosterCollector {
                 &relations.vm,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[13], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, vm_public_claim_hash, |log_size| {
             super::vm_public_claim_hash_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1049,8 +989,7 @@ impl RosterCollector {
                 &relations.verifier_input,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[14], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, vm_public_io_hash, |log_size| {
             super::vm_public_io_hash_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1059,8 +998,7 @@ impl RosterCollector {
                 &relations.vm_public_io_hash,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[15], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, vm_public_claim_semantics_input, |log_size| {
             super::vm_public_claim_semantics_input_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1070,8 +1008,7 @@ impl RosterCollector {
                 &relations.vm_public_io_hash,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[16], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, vm_public_logup_input, |log_size| {
             super::vm_public_logup_input_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1081,8 +1018,7 @@ impl RosterCollector {
                 &relations.recursion,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[17], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, vm_public_logup_control, |log_size| {
             super::vm_public_logup_control_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1091,8 +1027,7 @@ impl RosterCollector {
                 &relations.verifier_randomness,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[18], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, vm_air_composition_input, |log_size| {
             super::vm_air_composition_input_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1103,16 +1038,14 @@ impl RosterCollector {
                 &relations.recursion,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[19], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, vm_air_composition_control, |log_size| {
             super::vm_air_composition_control_air::eval_for_proof_kind(
                 log_size,
                 kind,
                 relations.control.clone(),
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[20], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, query_bits, |log_size| {
             super::query_position_air::bits_eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1120,16 +1053,14 @@ impl RosterCollector {
                 &relations.query_position,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[21], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, query_mapping, |log_size| {
             super::query_position_air::mapping_eval_for_proof_kind(
                 log_size,
                 kind,
                 &relations.query_position,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[22], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, merkle_root, |log_size| {
             super::merkle_root_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1137,8 +1068,7 @@ impl RosterCollector {
                 &relations.recursion,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[23], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, trace_merkle, |log_size| {
             super::trace_merkle_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1149,8 +1079,7 @@ impl RosterCollector {
                 &relations.recursion,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[24], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, pcs_deep_input, |log_size| {
             super::pcs_deep_input_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1162,8 +1091,7 @@ impl RosterCollector {
                 &relations.recursion,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[25], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, fri_merkle_leaf, |log_size| {
             super::fri_merkle_air::leaf_eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1172,8 +1100,7 @@ impl RosterCollector {
                 &relations.recursion,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[26], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, fri_merkle_node, |log_size| {
             super::fri_merkle_air::node_eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1182,8 +1109,7 @@ impl RosterCollector {
                 &relations.recursion,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[27], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, fri_merkle_anchor, |log_size| {
             super::fri_merkle_air::anchor_eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1193,8 +1119,7 @@ impl RosterCollector {
                 &relations.recursion,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[28], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, fri_verifier_control, |log_size| {
             super::fri_verifier_control_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1203,8 +1128,7 @@ impl RosterCollector {
                 &relations.fri_verifier_route,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[29], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, fri_verifier_input, |log_size| {
             super::fri_verifier_input_air::eval_for_proof_kind(
                 log_size,
                 kind,
@@ -1217,20 +1141,16 @@ impl RosterCollector {
                 &relations.recursion,
             )
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[30], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, qm31_mul, |log_size| {
             crate::qm31_mul::eval_for_proof_kind(log_size, kind, &relations.recursion)
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[31], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, qm31_inv, |log_size| {
             crate::qm31_inv::eval_for_proof_kind(log_size, kind, &relations.recursion)
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[32], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, linear_ops, |log_size| {
             crate::linear_ops::eval_for_proof_kind(log_size, kind, &relations.recursion)
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[33], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, merkle_path, |log_size| {
             crate::merkle_path::Eval {
                 log_size,
                 relations: crate::relations::SharedPrimitiveRelations::for_merkle(
@@ -1239,15 +1159,13 @@ impl RosterCollector {
                 ),
             }
         });
-        self.push_poseidon2(allocator, UNIVERSAL_COMPONENT_NAMES[34], claimed_sum(), {
-            let log_size = log_size();
+        push!(push_poseidon2, poseidon2, |log_size| {
             air::poseidon2::component::air::Eval {
                 log_size,
                 relations: relations.vm.clone(),
             }
         });
-        self.push(allocator, UNIVERSAL_COMPONENT_NAMES[35], claimed_sum(), {
-            let log_size = log_size();
+        push!(push, range_check_8_8, |log_size| {
             prover::components::lookups::range_check_8_8::air::Eval {
                 log_size,
                 relations: relations.vm.clone(),
@@ -1769,7 +1687,7 @@ mod tests {
     const LOG_SIZE: u32 = 5;
 
     fn log_sizes() -> UniversalComponentLogSizes {
-        [LOG_SIZE; UNIVERSAL_COMPONENT_COUNT]
+        PerComponent::from_fn(|_| LOG_SIZE)
     }
 
     fn preprocessed_ids() -> Vec<PreProcessedColumnId> {
@@ -1783,7 +1701,7 @@ mod tests {
 
     fn build_native_components(
         relations: &UniversalRelations,
-        claimed_sums: &[SecureField; UNIVERSAL_COMPONENT_COUNT],
+        claimed_sums: &PerComponent<SecureField>,
     ) -> UniversalComponents {
         universal_components(
             &preprocessed_ids(),
@@ -1860,7 +1778,7 @@ mod tests {
     #[test]
     fn recorder_matches_framework_component_info() {
         let relations = UniversalRelations::dummy();
-        let claimed_sums = [SecureField::zero(); UNIVERSAL_COMPONENT_COUNT];
+        let claimed_sums = PerComponent::default();
         let mut allocator =
             TraceLocationAllocator::new_with_preprocessed_columns(&preprocessed_ids());
         let mut collector = RosterCollector::default();
@@ -1902,7 +1820,7 @@ mod tests {
         let program = program();
         let mut native_channel = Poseidon2M31Channel::default();
         let relations = UniversalRelations::draw(&mut native_channel);
-        let claimed_sum_values = core::array::from_fn(|index| {
+        let claimed_sum_values = PerComponent::from_fn(|index| {
             SecureField::from_m31_array([
                 M31::from(index as u32 + 2),
                 M31::from(index as u32 + 3),
