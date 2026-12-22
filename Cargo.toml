@@ -2,7 +2,9 @@
 resolver = "2"
 members = [
   "crates/air",
+  "crates/air-syntax",
   "crates/bench-cli",
+  "crates/binary-air-macros",
   "crates/continuation",
   "crates/debug-utils",
   "crates/prover",
@@ -81,6 +83,7 @@ syn = { version = "2.0", features = ["full", "visit-mut"] }
 
 # Internal crates
 air = { path = "crates/air" }
+air-syntax = { path = "crates/air-syntax" }
 debug-utils = { path = "crates/debug-utils" }
 continuation = { path = "crates/continuation" }
 guest-lib = { path = "guest/guest-lib" }

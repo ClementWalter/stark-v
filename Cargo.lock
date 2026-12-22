@@ -29,6 +29,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "air-syntax"
+version = "0.1.0"
+dependencies = [
+ "quote",
+ "rstest",
+ "syn 2.0.111",
+]
+
+[[package]]
 name = "allocator-api2"
 version = "0.2.21"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -222,6 +231,17 @@ dependencies = [
  "num-integer",
  "num-traits",
  "serde",
+]
+
+[[package]]
+name = "binary-air-macros"
+version = "0.1.0"
+dependencies = [
+ "air-syntax",
+ "proc-macro2",
+ "quote",
+ "rstest",
+ "syn 2.0.111",
 ]
 
 [[package]]
