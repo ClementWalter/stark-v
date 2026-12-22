@@ -229,10 +229,19 @@ pub const BUILTINS: [&str; 9] = [
     "g", "tag", "opcode", "bits", "word", "sum", "map", "min", "max",
 ];
 
-pub fn bind(scope: &mut Scope, name: &Ident, value: Value) -> syn::Result<()> {
+/// Check that `name` is free: a second meaning would silently replace the first.
+pub fn check_free(scope: &Scope, name: &Ident) -> syn::Result<()> {
     if BUILTINS.contains(&name.to_string().as_str()) {
         return error(name, format!("`{name}` is a name of the language"));
     }
+    if scope.contains_key(&name.to_string()) {
+        return error(name, format!("the name `{name}` is taken"));
+    }
+    Ok(())
+}
+
+pub fn bind(scope: &mut Scope, name: &Ident, value: Value) -> syn::Result<()> {
+    check_free(scope, name)?;
     scope.insert(name.to_string(), value);
     Ok(())
 }
@@ -287,9 +296,10 @@ pub fn eval(expr: &Expr, scope: &Scope, context: &mut dyn Context) -> syn::Resul
         }
         Expr::Block(block) => eval_block(&block.block, scope, context),
         Expr::Unary(unary) => match unary.op {
-            UnOp::Neg(_) => Ok(Value::Int(
-                -eval(&unary.expr, scope, context)?.into_int(&unary.expr)?,
-            )),
+            UnOp::Neg(_) => {
+                let value = eval(&unary.expr, scope, context)?.into_int(&unary.expr)?;
+                integer(expr, value.checked_neg())
+            }
             UnOp::Not(_) => Ok(Value::Bool(
                 !eval(&unary.expr, scope, context)?.into_bool(&unary.expr)?,
             )),
@@ -414,7 +424,7 @@ fn eval_binary(
             let left = eval(&binary.left, scope, context)?.into_int(&binary.left)?;
             let right = eval(&binary.right, scope, context)?.into_int(&binary.right)?;
             Ok(match binary.op {
-                BinOp::Sub(_) => Value::Int(left - right),
+                BinOp::Sub(_) => integer(expr, left.checked_sub(right))?,
                 BinOp::Eq(_) => Value::Bool(left == right),
                 BinOp::Ne(_) => Value::Bool(left != right),
                 BinOp::Lt(_) => Value::Bool(left < right),
@@ -427,9 +437,17 @@ fn eval_binary(
     }
 }
 
+/// The result of a checked operation: a wrapped constant would differ from the one written.
+fn integer(at: &Expr, value: Option<i64>) -> syn::Result<Value> {
+    value.map_or_else(
+        || error(at, "integer overflow or division by zero"),
+        |value| Ok(Value::Int(value)),
+    )
+}
+
 fn add(at: &Expr, left: Value, right: Value) -> syn::Result<Value> {
     match (left, right) {
-        (Value::Int(a), Value::Int(b)) => Ok(Value::Int(a + b)),
+        (Value::Int(a), Value::Int(b)) => integer(at, a.checked_add(b)),
         (Value::Word(a), other) | (other, Value::Word(a)) => {
             let mut windows = a;
             windows.extend(other.into_word(at)?);
@@ -446,10 +464,7 @@ fn multiply(at: &Expr, left: Value, op: BinOp, right: Value) -> syn::Result<Valu
             BinOp::Div(_) => a.checked_div_euclid(*b),
             _ => a.checked_rem_euclid(*b),
         };
-        return value.map_or_else(
-            || error(at, "integer overflow or division by zero"),
-            |value| Ok(Value::Int(value)),
-        );
+        return integer(at, value);
     }
     if !matches!(op, BinOp::Mul(_)) {
         return error(at, "only integers are divided");
@@ -469,10 +484,7 @@ fn pow(at: &Expr, base_at: &Expr, base: Value, exponent: i64) -> syn::Result<Val
         return error(at, "an exponent is a natural number");
     };
     if let Value::Int(value) = base {
-        return value.checked_pow(exponent).map_or_else(
-            || error(at, "integer overflow"),
-            |value| Ok(Value::Int(value)),
-        );
+        return integer(at, value.checked_pow(exponent));
     }
     let base = base.into_form(base_at)?;
     if base.0.keys().all(Vec::is_empty) {
@@ -525,9 +537,10 @@ fn eval_call(
             let var = var.path.require_ident()?;
             let (start, end) = eval_range(range, scope, context)?;
             let mut values = Vec::new();
+            check_free(scope, var)?;
             let mut inner = scope.clone();
             for index in start..end {
-                bind(&mut inner, var, Value::Int(index))?;
+                inner.insert(var.to_string(), Value::Int(index));
                 values.push(eval(body, &inner, context)?);
             }
             if name == "map" {

@@ -9,7 +9,9 @@ use syn::{Expr, Ident, Pat};
 
 pub use crate::ast::Relation;
 use crate::ast::{self, Access, BusStmt, ColumnDecl, ColumnItem, ColumnSource, TableHead};
-use crate::eval::{BUILTINS, Context, Scope, bind, canonical, error, eval, statement_error};
+use crate::eval::{
+    BUILTINS, Context, Scope, bind, canonical, check_free, error, eval, statement_error,
+};
 pub use crate::eval::{Coordinate, Form, Source, Value, Window};
 use crate::field;
 
@@ -63,7 +65,9 @@ pub struct Permute {
     pub input: usize,
 }
 
-/// The lanes a permutation takes and gives.
+/// The permutation the proof system reduces.
+const PERMUTATION: &str = "keccak_f";
+/// The lanes it takes and gives.
 pub const PERMUTED: usize = 25;
 
 pub struct Table {
@@ -275,6 +279,14 @@ pub fn lower(machine: &ast::Machine) -> syn::Result<Machine> {
         }
     }
 
+    for relation in &machine.relations {
+        // Elsewhere the count would be an ordinary field, which the prover chooses.
+        let count = relation.fields.iter().position(|field| field == "count");
+        if count.is_some_and(|position| position != 1) {
+            return error(&relation.name, "a relation's `count` is its second field");
+        }
+    }
+
     let mut globals = Globals {
         bus_width: machine.bus_width,
         relations: &machine.relations,
@@ -295,6 +307,12 @@ pub fn lower(machine: &ast::Machine) -> syn::Result<Machine> {
         {
             return error(&function.name, "this function's name is taken");
         }
+        let mut params = HashSet::new();
+        for param in &function.params {
+            if !params.insert(param.name.to_string()) {
+                return error(&param.name, "each parameter has its own name");
+            }
+        }
     }
     let mut constants = Vec::new();
     for (name, expr) in &machine.constants {
@@ -303,9 +321,6 @@ pub fn lower(machine: &ast::Machine) -> syn::Result<Machine> {
             globals: &globals.scope,
         };
         let value = eval(expr, &globals.scope, &mut context)?;
-        if globals.scope.contains_key(&name.to_string()) {
-            return error(name, "this constant's name is taken");
-        }
         bind(&mut globals.scope, name, value.clone())?;
         constants.push((name.clone(), value));
     }
@@ -355,6 +370,9 @@ fn lower_shared(machine: &ast::Machine, globals: &Globals) -> syn::Result<Vec<Sh
                 .slots
                 .as_ref()
                 .map_or(Ok(1), |slots| globals.natural(slots))?;
+            if slots == 0 {
+                return error(&column.name, "a shared column has at least one slot");
+            }
             let lowered = SharedColumn {
                 name: column.name.clone(),
                 first,
@@ -380,9 +398,12 @@ fn lower_boundary(
         ("last_pc", Coordinate::LastPc),
         ("program", Coordinate::Program),
     ] {
-        scope.insert(name.to_string(), Value::Coordinate(coordinate));
+        let name = Ident::new(name, boundary.extent.span());
+        bind(&mut scope, &name, Value::Coordinate(coordinate))?;
     }
-    for column in shared {
+    // A column of another extent, or of several slots a row, has no value on this boundary's row.
+    let readable = |column: &&SharedColumn| column.extent == boundary.extent && column.slots == 1;
+    for column in shared.iter().filter(readable) {
         let coordinate = |offset| Value::Coordinate(Coordinate::Shared(column.first + offset));
         let value = match column.size {
             None => coordinate(0),
@@ -489,18 +510,21 @@ impl Lowerer<'_> {
                     end,
                     body,
                 } => {
+                    check_free(scope, var)?;
                     for index in *start..*end {
-                        bind(scope, var, Value::Int(index as i64))?;
-                        self.run(body, scope)?;
+                        // What an iteration binds ends with it.
+                        let mut inner = scope.clone();
+                        inner.insert(var.to_string(), Value::Int(index as i64));
+                        self.run(body, &mut inner)?;
                     }
                 }
                 BusStmt::Assert { lhs, rhs } => {
                     let difference = self.form(lhs, scope)?.add(&self.form(rhs, scope)?);
-                    self.constraints.push(difference);
+                    self.constrain(lhs, difference)?;
                 }
                 BusStmt::Constrain { expr } => {
                     let constraint = self.form(expr, scope)?;
-                    self.constraints.push(constraint);
+                    self.constrain(expr, constraint)?;
                 }
                 BusStmt::Relation {
                     relation,
@@ -533,6 +557,14 @@ impl Lowerer<'_> {
                 }
             }
         }
+        Ok(())
+    }
+
+    fn constrain(&mut self, at: &Expr, constraint: Form) -> syn::Result<()> {
+        if constraint == Form::default() {
+            return error(at, "this constraint is always zero");
+        }
+        self.constraints.push(constraint);
         Ok(())
     }
 
@@ -609,6 +641,12 @@ fn lower_table(
 
     // Only `bits` reads it, in a virtual column or in a tuple's `word(..)`.
     if let Some(permute) = &group.permute {
+        if permute.permutation != PERMUTATION {
+            return error(
+                &permute.permutation,
+                format!("the only permutation is `{PERMUTATION}`"),
+            );
+        }
         let lanes = (0..PERMUTED).map(Value::Output).collect();
         bind(&mut scope, &permute.output, Value::Array(lanes))?;
     }
@@ -620,7 +658,7 @@ fn lower_table(
                     Some((carrier, first)) => Some((carrier, globals.natural(first)?)),
                     None => None,
                 };
-                fills.push(lowerer.declare(column, slot, shared, &mut scope)?);
+                fills.push(lowerer.declare(head, column, slot, shared, &mut scope)?);
             }
             ColumnItem::Riding {
                 shared: carrier,
@@ -633,11 +671,11 @@ fn lower_table(
                         return error(&column.name, "this column already rides a slot");
                     }
                     let fill =
-                        lowerer.declare(column, Some((carrier, next)), shared, &mut scope)?;
+                        lowerer.declare(head, column, Some((carrier, next)), shared, &mut scope)?;
                     next += fill.len();
                     fills.push(fill);
                 }
-                let slots = carrier_of(carrier, shared)?.slots;
+                let slots = carrier_of(head, carrier, shared)?.slots;
                 if next != slots {
                     return error(
                         carrier,
@@ -742,17 +780,38 @@ fn check_table(head: &TableHead, table: &Lowerer) -> syn::Result<()> {
     Ok(())
 }
 
-fn carrier_of<'a>(name: &Ident, shared: &'a [SharedColumn]) -> syn::Result<&'a SharedColumn> {
-    shared
+/// The shared column `name`, whose slots table `head` can ride.
+fn carrier_of<'a>(
+    head: &TableHead,
+    name: &Ident,
+    shared: &'a [SharedColumn],
+) -> syn::Result<&'a SharedColumn> {
+    let Some(carrier) = shared
         .iter()
         .find(|column| column.name == *name && column.size.is_none())
-        .map_or_else(|| error(name, format!("no shared column `{name}`")), Ok)
+    else {
+        return error(name, format!("no shared column `{name}`"));
+    };
+    if carrier.extent != head.name {
+        return error(name, format!("`{name}` is not over `{}`", head.name));
+    }
+    // `Kind::Slot` does not name the carrier.
+    if shared
+        .iter()
+        .filter(|column| column.extent == head.name)
+        .count()
+        > 1
+    {
+        return error(name, format!("two shared columns are over `{}`", head.name));
+    }
+    Ok(carrier)
 }
 
 impl Lowerer<'_> {
     /// Add a declared column to the table and to the scope.
     fn declare(
         &mut self,
+        head: &TableHead,
         column: &ColumnDecl,
         slot: Option<(&Ident, usize)>,
         shared: &[SharedColumn],
@@ -766,7 +825,7 @@ impl Lowerer<'_> {
             .transpose()?;
         let len = size.unwrap_or(1);
         if let Some((carrier, start)) = slot
-            && start + len > carrier_of(carrier, shared)?.slots
+            && start + len > carrier_of(head, carrier, shared)?.slots
         {
             return error(&column.name, format!("`{carrier}` has too few slots"));
         }
@@ -810,9 +869,6 @@ impl Lowerer<'_> {
                 FillSource::Words(words)
             }
         };
-        if scope.contains_key(&column.name.to_string()) {
-            return error(&column.name, "this column's name is taken");
-        }
         let value = match size {
             None => Value::Form(Form::column(first)),
             Some(size) => Value::Array(
@@ -854,10 +910,11 @@ impl Lowerer<'_> {
         else {
             return error(expr, "an array of words is written `|k| ..`");
         };
+        check_free(scope, &index.ident)?;
         let mut scope = scope.clone();
         (0..size)
             .map(|k| {
-                bind(&mut scope, &index.ident, Value::Int(k as i64))?;
+                scope.insert(index.ident.to_string(), Value::Int(k as i64));
                 word(&closure.body, &scope)
             })
             .collect()
@@ -880,7 +937,7 @@ mod tests {
     fn machine(items: &str) -> String {
         format!(
             "bus 8; relation state(pc) = 0; relation memory(address, count, value) = 1;
-             relation other(pc) = 4; constraints = 3; shared {{ carrier over rows * 4; }}
+             relation other(pc) = 4; constraints = 3; shared {{ carrier over t * 4; }}
              inline fn double(x) {{ return x * x; }} {items}"
         )
     }
@@ -959,7 +1016,13 @@ mod tests {
     )]
     #[case::slot_outside("pc in carrier[4] = p;", "", "too few slots")]
     #[case::partial_ride("in carrier[1..] { pc = p; a = p; }", "constrain a;", "end at slot 3")]
-    #[case::duplicate("pc = p; pc = p;", "", "name is taken")]
+    #[case::duplicate("pc = p; pc = p;", "", "`pc` is taken")]
+    #[case::loop_scope(
+        "pc = p;",
+        "for i in 0..1 { let a = pc; } constrain a;",
+        "`a` is not declared"
+    )]
+    #[case::equal_sides("pc = p;", "assert pc == pc;", "always zero")]
     #[case::builtin("pc = p; bits = p;", "", "a name of the language")]
     fn a_table_is_rejected(#[case] columns: &str, #[case] body: &str, #[case] expected: &str) {
         let message = message(&table(columns, &format!("{STEP} {body}")));
@@ -978,9 +1041,42 @@ mod tests {
         "boundary one { emit state(1); consume other(1); }",
         "share their relation"
     )]
+    #[case::constant_twice("const A = 1; const A = 2;", "`A` is taken")]
+    #[case::constant_in_a_boundary(
+        "const index = 1; boundary one { emit state(index); consume state(1); }",
+        "`index` is taken"
+    )]
     fn a_machine_is_rejected(#[case] items: &str, #[case] expected: &str) {
         let message = message(&machine(items));
         assert!(message.contains(expected), "{message}");
+    }
+
+    #[rstest]
+    #[case::two_carriers(
+        "shared { states over t; others over t; }
+         table t = 0 from trace.t as Op::T { .. } { columns { pc in others[0] = p; } }",
+        "two shared columns are over `t`"
+    )]
+    #[case::other_boundary(
+        "shared { x over bytecode; } boundary memory { emit state(x); consume state(1); }",
+        "`x` is not declared"
+    )]
+    #[case::slots_in_a_boundary(
+        "shared { x over memory * 2; } boundary memory { emit state(x); consume state(1); }",
+        "`x` is not declared"
+    )]
+    fn a_shared_column_is_rejected(#[case] items: &str, #[case] expected: &str) {
+        let message = message(&format!(
+            "bus 8; relation state(pc) = 0; constraints = 3; {items}"
+        ));
+        assert!(message.contains(expected), "{message}");
+    }
+
+    #[test]
+    fn an_iteration_has_its_own_names() {
+        let body = "for i in 0..2 { let a = pc; emit other(a); consume other(a); }";
+        let source = table("pc = p;", &format!("{STEP} {body} {body}"));
+        assert_eq!(message(&source), "accepted");
     }
 
     #[test]
@@ -990,5 +1086,104 @@ mod tests {
             &format!("{STEP} access(c, f) memory(pc, word(bits(f, 0..8)));"),
         );
         assert_eq!(message(&source), "accepted");
+    }
+
+    #[test]
+    fn a_loop_index_does_not_outlive_its_loop() {
+        // `i` is local column 1: after the loop, `i + pc` still reads it.
+        let source = table(
+            "pc = p; i = p;",
+            &format!("{STEP} constrain i * pc; for i in 0..1 {{ }} constrain i + pc;"),
+        );
+        let lowered = syn::parse_str::<ast::Machine>(&source).and_then(|machine| lower(&machine));
+        let reads_the_column = lowered.map_or(true, |machine| {
+            let constraints = machine.tables[0].push.last().expect("the constraints");
+            constraints[2].0.contains_key(&vec![1])
+        });
+        assert!(reads_the_column, "`i + pc` reads the loop's last index");
+    }
+
+    #[rstest]
+    #[case::sum("pc = p; c = p;", "constrain c * pc; constrain sum(c, 0..1, pc);")]
+    #[case::map(
+        "pc = p; c = p;",
+        "constrain c * pc; let all = map(c, 0..2, pc); constrain all[0];"
+    )]
+    #[case::for_loop("pc = p; c = p;", "constrain c * pc; for c in 0..2 { constrain pc; }")]
+    #[case::word_index(
+        "pc = p; k = p; virtual bit: [2] = |k| bits(pc, k..k + 1);",
+        "constrain k * pc;"
+    )]
+    #[case::let_binding("pc = p; c = p;", "constrain c * pc; let c = pc; constrain c;")]
+    fn a_column_keeps_its_name(#[case] columns: &str, #[case] body: &str) {
+        let message = message(&table(columns, &format!("{STEP} {body}")));
+        assert_ne!(message, "accepted");
+    }
+
+    #[test]
+    fn a_function_names_each_parameter_once() {
+        let message = message(&machine("inline fn second(x, x) { return x; }"));
+        assert_ne!(message, "accepted");
+    }
+
+    #[rstest]
+    #[case::sum("const BIG = 9223372036854775807 + 1;")]
+    #[case::difference("const LOW = 0 - 9223372036854775807 - 2;")]
+    #[case::negation("const BACK = -(0 - 9223372036854775807 - 1);")]
+    fn a_static_integer_does_not_wrap(#[case] constant: &str) {
+        let outcome = std::panic::catch_unwind(|| message(&machine(constant)));
+        assert!(matches!(outcome, Ok(message) if message != "accepted"));
+    }
+
+    #[test]
+    fn a_column_rides_a_shared_column_of_its_own_table() {
+        // `elsewhere` has the memory's rows, not table `t`'s.
+        let source = "bus 8; relation state(pc) = 0; constraints = 3;
+            shared { elsewhere over memory; }
+            table t = 0 from trace.t as Op::T { .. } {
+                columns { pc in elsewhere[0] = p; }
+                emit state(g * pc);
+                consume state(pc);
+            }";
+        assert_ne!(message(source), "accepted");
+    }
+
+    #[test]
+    fn a_shared_column_holds_a_slot() {
+        let source =
+            "bus 8; relation state(pc) = 0; constraints = 3; shared { empty over rows * 0; }";
+        assert_ne!(message(source), "accepted");
+    }
+
+    #[test]
+    fn a_permutation_is_one_the_proof_system_reduces() {
+        let source = "bus 8; relation state(pc) = 0; constraints = 3;
+            shared { states over t * 32; }
+            table t = 0 from trace.t as Op::T { .. } {
+                columns {
+                    pc = p;
+                    lane: [25] in states[0] = p;
+                    permute output = sha3(lane);
+                    virtual mixed = bits(output[0], 0..64);
+                }
+                emit state(g * pc);
+                consume state(pc);
+                constrain mixed + sum(l, 0..25, lane[l]);
+            }";
+        assert_ne!(message(source), "accepted");
+    }
+
+    #[rstest]
+    #[case::cancelled("constrain pc + pc;")]
+    #[case::literal("constrain 0;")]
+    fn a_constraint_constrains_something(#[case] body: &str) {
+        let message = message(&table("pc = p;", &format!("{STEP} {body}")));
+        assert_ne!(message, "accepted");
+    }
+
+    #[test]
+    fn a_count_is_a_relations_second_field() {
+        let message = message(&machine("relation log(count, value) = 5;"));
+        assert_ne!(message, "accepted");
     }
 }

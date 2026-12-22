@@ -397,7 +397,19 @@ const _: () = {
             assert!(table == OP_KECCAK || matches!(columns[local].kind, Kind::Committed));
             local += 1;
         }
+        assert!(table == OP_KECCAK || machine::TABLES[table].permuted.is_none());
         table += 1;
+    }
+};
+// The state KECCAK permutes is the first one `q_keccak` commits, lane `l` in slot `l`: the Keccak reduction proves
+// the output words against those slots, whatever the declaration names.
+const _: () = {
+    assert!(matches!(machine::TABLES[OP_KECCAK].permuted, Some(KECCAK_IN)));
+    let columns = machine::TABLES[OP_KECCAK].columns;
+    let mut lane = 0;
+    while lane < STATE_LANES {
+        assert!(matches!(columns[KECCAK_IN + lane].kind, Kind::Slot(slot) if slot == lane));
+        lane += 1;
     }
 };
 

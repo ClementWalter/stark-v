@@ -67,6 +67,9 @@ table jump = 4 from trace.jump as Op::Jump { oc, od, of } {
 - `bus N;` comes first: a tuple has at most `N` slots, its separator included.
 - Relations and the constraints have distinct separators, `g` to the declared
   power. Tables are declared in opcode order.
+- A name has one meaning where it is visible: an index, a `let`, a parameter or
+  a column cannot reuse the name of another, or of a constant. A `let` cannot
+  rebind a name either, unlike in `define_air_fns!`.
 - `+` is the field's addition. Literals are `0` and `1`; other constants are
   written with the generator `g`: `g`, `g ** 3`. `tag` is `g ** opcode`.
 - `opcode` is a static integer. One body can declare several tables:
@@ -78,11 +81,14 @@ table jump = 4 from trace.jump as Op::Jump { oc, od, of } {
   the tuple at `count` and pushes it at `g * count`. `access(count, gate)`
   pushes at `count * (1 + gate * (g + 1))`, which cancels the pull when `gate`
   is 0. The macro cannot tell that a gate is 0 or 1: other rules of the machine
-  must. `count` lands in the relation's second field, which has that name.
+  must. `count` lands in the relation's second field, which has that name. A
+  relation without a `count` field is uncounted.
 - Every `count` column belongs to exactly one `access`, and every `access` names
   a `count` column. The count channel is that list of columns.
 - A table's `constrain e;` and `assert a == b;` statements make one last tuple,
-  under the constraint separator, pulled as zeros.
+  under the constraint separator, pulled as zeros. A constraint that is always
+  zero is a compile error.
+- A boundary reads the shared columns over its own extent, with one slot a row.
 - Every committed column is read by a tuple or by a virtual word.
 - Every coordinate is a polynomial of degree at most 2 in the table's columns. A
   higher degree is a compile error.
@@ -103,6 +109,9 @@ table jump = 4 from trace.jump as Op::Jump { oc, od, of } {
 | `virtual name = bits(..);`      | not committed, a word of other bits       |
 | `virtual name: [N] = \|k\| ..;` | `N` words                                 |
 
+The carrier extends over the riding table, and is the only shared column that
+does.
+
 A column written `name;` lies in a slot that something else fills, and
 `permute`, `inverse` and `bits` cannot read it.
 
@@ -112,11 +121,12 @@ column hides an instruction field of the same name, so rename the field in the
 pattern: `Op::Deref { o1: a1, .. }`. The pattern cannot be a bare name: write
 `op @ Op::Keccak { .. }`.
 
-`permute output = keccak_f(in_lane);` names the permutation of 25 columns. A
-virtual word is a sum of `bits(source, from..to) << at`, whose source is a
-column or `output[l]`. Its fill and its padding value come from that expression.
-`<<` binds looser than `+`, so parenthesize it: `bits(..) + (bits(..) << 48)`.
-The table's body can name `output` too, inside `word(..)`.
+`permute output = keccak_f(in_lane);` permutes 25 columns. `keccak_f` is the
+only permutation: the proof system reduces no other. A virtual word is a sum of
+`bits(source, from..to) << at`, whose source is a column or `output[l]`. Its
+fill and its padding value come from that expression. `<<` binds looser than
+`+`, so parenthesize it: `bits(..) + (bits(..) << 48)`. The table's body can
+name `output` too, inside `word(..)`.
 
 In a coordinate, `word(..)` names the column that carries exactly these bits: a
 virtual word, or the source itself for `0..64`. A word no column carries is a
@@ -128,5 +138,10 @@ compile error, and no bits at all give 0.
 `sum(i, a..b, e)`, `map(i, a..b, e)`, arrays and `inline fn` are evaluated at
 expansion. An `inline fn` takes columns, arrays or integers. A static branch is
 one expression, and only the branch taken is evaluated. `for` bounds are integer
-literals. `const NAME = ..;` declares an integer or an array and is exported as
-`pub const`.
+literals, and an empty or reversed range runs nothing. What an iteration binds
+ends with it. `const NAME = ..;` declares an integer or an array and is exported
+as `pub const`.
+
+Integers are 64-bit, and an overflow is a compile error. `/` and `%` are
+Euclidean, so they differ from Rust's on negative numbers. Integers add before
+they become field elements: `x + (1 + 1)` is an error, `x + 1 + 1` is `x`.

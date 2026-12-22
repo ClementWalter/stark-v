@@ -395,7 +395,7 @@ mod tests {
             bus 16;
             relation state(pc) = 0;
             constraints = 3;
-            shared { states over hash * 32; }
+            shared { states over only * 32; }
             table only = 0 from trace.only as Op::Only {} {
                 columns { pc = ctx.g_at(row.pc); #columns }
                 emit state(g * pc);
