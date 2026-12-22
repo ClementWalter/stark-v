@@ -28,7 +28,9 @@ impl Execution {
             halt_flag: runs.last().and_then(|run| run.halt_flag.clone()),
             proofs: runs
                 .into_iter()
-                .map(|run| prove_rv32im(run, PcsConfig::default(), &preprocessing))
+                .map(|run| {
+                    prove_rv32im(run, PcsConfig::default(), &preprocessing).expect("segment proves")
+                })
                 .collect(),
             preprocessing,
         }

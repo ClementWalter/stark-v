@@ -27,7 +27,7 @@ use crate::poseidon2_precompile::{
     precompute_poseidon2_precompile_twiddles,
 };
 use crate::precompile::prove_joint_interaction_in_channel;
-use crate::public_data::PublicData;
+use crate::public_data::{PublicData, RunClaimError};
 use crate::relations::Relations;
 use crate::{InteractionClaim, Preprocessing, Proof, SegmentProof};
 
@@ -95,9 +95,10 @@ impl<C: Channel> VmClaimTranscript<C> for NativeVmClaimTranscript {
     }
 }
 
-/// Failure while preparing a fixed VM proof under a caller-owned transcript.
+/// Failure to prove a run, `E` being the failure of a caller-owned transcript.
 #[derive(Clone, Debug)]
 pub enum VmTranscriptProvingError<E> {
+    PublicData(RunClaimError),
     FixedTrace(FixedTraceError),
     Poseidon2(Poseidon2PrecompileProvingError),
     Transcript(E),
@@ -106,6 +107,7 @@ pub enum VmTranscriptProvingError<E> {
 impl<E: fmt::Display> fmt::Display for VmTranscriptProvingError<E> {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::PublicData(error) => write!(formatter, "run has no public claim: {error}"),
             Self::FixedTrace(error) => write!(formatter, "fixed trace generation failed: {error}"),
             Self::Poseidon2(error) => write!(formatter, "Poseidon2 proof failed: {error}"),
             Self::Transcript(error) => write!(formatter, "VM transcript binding failed: {error}"),
@@ -114,6 +116,9 @@ impl<E: fmt::Display> fmt::Display for VmTranscriptProvingError<E> {
 }
 
 impl<E: fmt::Debug + fmt::Display> std::error::Error for VmTranscriptProvingError<E> {}
+
+/// Failure to prove a run under the ordinary transcript.
+pub type ProvingError = VmTranscriptProvingError<Infallible>;
 
 /// Fully advanced constituent channels returned by a caller-owned transcript.
 pub struct SegmentProofChannels<C> {
@@ -133,13 +138,12 @@ pub type VmTranscriptProofResult<H, C, E> =
 ///
 /// # Panics
 ///
-/// Panics if proof generation fails or if the logup sum is non-zero
-/// (indicating unbalanced lookups).
+/// Panics if the trace does not satisfy the AIR.
 pub fn prove_rv32im(
     run_result: runner::RunResult,
     config: PcsConfig,
     preprocessing: &Preprocessing,
-) -> SegmentProof<Blake2sMerkleHasher> {
+) -> Result<SegmentProof<Blake2sMerkleHasher>, ProvingError> {
     prove_rv32im_with_channel::<Blake2sMerkleChannel>(run_result, config, preprocessing)
 }
 
@@ -149,7 +153,7 @@ pub fn prove_rv32im_with_channel<MC: MerkleChannel>(
     run_result: runner::RunResult,
     config: PcsConfig,
     preprocessing: &Preprocessing<MC::H>,
-) -> SegmentProof<MC::H>
+) -> Result<SegmentProof<MC::H>, ProvingError>
 where
     SimdBackend: stwo::prover::backend::BackendForChannel<MC>
         + GrindOps<MC::C>
@@ -160,7 +164,7 @@ where
             >,
         >,
 {
-    let (proof, _) = prove_rv32im_with_channel_inner::<MC, _>(
+    prove_rv32im_with_channel_inner::<MC, _>(
         run_result,
         config,
         preprocessing,
@@ -172,8 +176,7 @@ where
         },
         &NativeVmClaimTranscript,
     )
-    .expect("dynamic trace generation has no fixed capacity or transcript failure");
-    proof
+    .map(|(proof, _)| proof)
 }
 
 /// Proves one execution against verifier-owned component log sizes.
@@ -187,7 +190,7 @@ pub fn prove_rv32im_with_channel_at_log_sizes<MC: MerkleChannel>(
     preprocessing: &Preprocessing<MC::H>,
     component_log_sizes: [u32; COMPONENT_COUNT],
     poseidon2_log_size: u32,
-) -> Result<SegmentProof<MC::H>, VmTranscriptProvingError<Infallible>>
+) -> Result<SegmentProof<MC::H>, ProvingError>
 where
     SimdBackend: stwo::prover::backend::BackendForChannel<MC>
         + GrindOps<MC::C>
@@ -274,7 +277,7 @@ where
         vm: mut channel,
         poseidon2: poseidon2_channel,
     } = channels;
-    let public_data = PublicData::new(&run_result);
+    let public_data = PublicData::new(&run_result).map_err(VmTranscriptProvingError::PublicData)?;
     let retain_query_expansion = component_log_sizes.is_some();
 
     // 1. Generate traces from execution

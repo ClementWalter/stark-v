@@ -69,7 +69,8 @@ fn test_prove_fibonacci() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
 }
 
 /// Ensure proving works for the standalone MUL opcode guest.
@@ -90,7 +91,8 @@ fn test_prove_opcode_mul() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
 }
 
 /// Ensure proving works for the standalone MULH opcode guest.
@@ -113,7 +115,8 @@ fn test_prove_opcode_mulh() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
 }
 
 /// Full end-to-end proof + verification for a single MULHU with rd = rs2.
@@ -134,7 +137,8 @@ fn test_prove_verify_mulhu_alias() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
     verify_rv32im(
         proof,
         PcsConfig::default(),
@@ -156,7 +160,7 @@ fn commit_standard_relations_prove_and_verify() {
     let run_result = run(&elf, 10_000).expect("execute one COMMIT call");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -174,7 +178,7 @@ fn base_alu_reg_single_chunk_proves_and_verifies() {
     let run_result = run(&elf, 10_000).expect("execute one register-ALU chunk");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -192,7 +196,7 @@ fn base_alu_imm_single_chunk_proves_and_verifies() {
     let run_result = run(&elf, 10_000).expect("execute one immediate-ALU chunk");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -210,7 +214,7 @@ fn lt_reg_single_chunk_proves_and_verifies() {
     let run_result = run(&elf, 10_000).expect("execute one register-comparison chunk");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -228,7 +232,7 @@ fn lt_imm_single_chunk_proves_and_verifies() {
     let run_result = run(&elf, 10_000).expect("execute one immediate-comparison chunk");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -246,7 +250,7 @@ fn branch_eq_single_chunk_proves_and_verifies() {
     let run_result = run(&elf, 10_000).expect("execute one equality-branch chunk");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -264,7 +268,7 @@ fn branch_lt_single_chunk_proves_and_verifies() {
     let run_result = run(&elf, 10_000).expect("execute one ordered-branch chunk");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -282,7 +286,7 @@ fn shifts_reg_single_chunk_proves_and_verifies() {
     let run_result = run(&elf, 10_000).expect("execute one register-shift chunk");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -300,7 +304,7 @@ fn shifts_imm_single_chunk_proves_and_verifies() {
     let run_result = run(&elf, 10_000).expect("execute one immediate-shift chunk");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -366,7 +370,7 @@ fn load_store_single_chunk_proves_and_verifies() {
     let run_result = run(&elf, 10_000).expect("execute one load/store chunk");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -384,7 +388,7 @@ fn lui_standard_relations_prove_and_verify() {
     let run_result = run(&elf, 10_000).expect("execute LUI chunk");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -423,7 +427,7 @@ fn auipc_standard_relations_prove_and_verify() {
     let run_result = run(&elf, 10_000).expect("execute AUIPC chunk");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -441,7 +445,7 @@ fn jal_standard_relations_prove_and_verify() {
     let run_result = run(&elf, 10_000).expect("execute JAL chunk");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -459,7 +463,7 @@ fn jalr_standard_relations_prove_and_verify() {
     let run_result = run(&elf, 10_000).expect("execute JALR chunk");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
@@ -518,7 +522,7 @@ fn commit_reordered_clock_link_is_rejected() {
     run_result.tracer.commit.journal_prev_clock[1] = run_result.tracer.commit.clock[1];
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(matches!(
         verify_rv32im(proof, config, &preprocessing),
@@ -539,7 +543,7 @@ fn commit_public_final_state_mutation_is_rejected() {
     let run_result = run(&elf, 10_000).expect("execute one COMMIT call");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let mut proof = prove_rv32im(run_result, config, &preprocessing);
+    let mut proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
     proof.vm.public_data.final_public_io_state[0] += 1;
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_err());
@@ -558,7 +562,7 @@ fn commit_public_count_mutation_is_rejected() {
     let run_result = run(&elf, 10_000).expect("execute one COMMIT call");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let mut proof = prove_rv32im(run_result, config, &preprocessing);
+    let mut proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
     proof.vm.public_data.journal_count += 1;
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_err());
@@ -577,7 +581,7 @@ fn commit_public_last_clock_mutation_is_rejected() {
     let run_result = run(&elf, 10_000).expect("execute one COMMIT call");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let mut proof = prove_rv32im(run_result, config, &preprocessing);
+    let mut proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
     proof.vm.public_data.journal_last_clock += 1;
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_err());
@@ -618,7 +622,7 @@ fn commit_dropped_row_is_rejected() {
     run_result.tracer.commit = Tracer::default().commit;
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     assert!(verify_rv32im(proof, config, &preprocessing).is_err());
 }
@@ -637,7 +641,7 @@ fn test_verify_rejects_mismatched_preprocessing_commitment() {
     let run_result = run(&elf_bytes, 10_000_000).expect("Failed to run mulhu_alias");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proof = prove_rv32im(run_result, config, &preprocessing);
+    let proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
 
     let mut supplied_preprocessing = preprocessing.clone();
     let mut mismatched_root = proof.vm.stark_proof.commitments[0];
@@ -666,7 +670,7 @@ fn test_verify_rejects_tampered_program_root_tail() {
     let run_result = run(&elf_bytes, 10_000_000).expect("Failed to run mulhu_alias");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let mut proof = prove_rv32im(run_result, config, &preprocessing);
+    let mut proof = prove_rv32im(run_result, config, &preprocessing).expect("segment proves");
     proof
         .vm
         .public_data
@@ -697,7 +701,8 @@ fn test_prove_verify_mulhu_no_alias() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
     verify_rv32im(
         proof,
         PcsConfig::default(),
@@ -724,7 +729,8 @@ fn test_prove_verify_mul_output() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
     verify_rv32im(
         proof,
         PcsConfig::default(),
@@ -751,7 +757,7 @@ fn test_mul_output_constraints_drawn_relations() {
     let elf_bytes = std::fs::read(&elf_path).expect("Failed to read mul_output ELF");
     let run_result = run(&elf_bytes, 10_000_000).expect("Failed to run mul_output");
 
-    let public_data = PublicData::new(&run_result);
+    let public_data = PublicData::new(&run_result).expect("run has public data");
     let traces = components::gen_trace(run_result.tracer);
     let claim: Claim = (&traces).into();
 
@@ -783,7 +789,7 @@ fn test_mulhu_no_alias_constraints_drawn_relations() {
     let elf_bytes = std::fs::read(&elf_path).expect("Failed to read mulhu_no_alias ELF");
     let run_result = run(&elf_bytes, 10_000_000).expect("Failed to run mulhu_no_alias");
 
-    let public_data = PublicData::new(&run_result);
+    let public_data = PublicData::new(&run_result).expect("run has public data");
     let traces = components::gen_trace(run_result.tracer);
     let claim: Claim = (&traces).into();
 
@@ -817,7 +823,8 @@ fn test_prove_verify_mul_output_many() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
     verify_rv32im(
         proof,
         PcsConfig::default(),
@@ -1036,7 +1043,8 @@ fn test_prove_verify_mulhu_output_many() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
     verify_rv32im(
         proof,
         PcsConfig::default(),
@@ -1063,7 +1071,8 @@ fn test_prove_verify_fibonacci() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
     verify_rv32im(
         proof,
         PcsConfig::default(),
@@ -1090,7 +1099,8 @@ fn test_prove_verify_sha2() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
     verify_rv32im(
         proof,
         PcsConfig::default(),
@@ -1166,7 +1176,8 @@ fn test_e2e_fibonacci_benchmark() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
     let prove_elapsed = prove_start.elapsed();
 
     verify_rv32im(
@@ -1330,7 +1341,8 @@ fn test_e2e_sha2_benchmark() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
     let prove_elapsed = prove_start.elapsed();
 
     verify_rv32im(
@@ -1398,7 +1410,8 @@ fn test_prove_verify_keccak() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
     verify_rv32im(
         proof,
         PcsConfig::default(),
@@ -1448,7 +1461,8 @@ fn test_prove_verify_keccak_input_len_136() {
         run_result,
         PcsConfig::default(),
         &prover::preprocess(PcsConfig::default()),
-    );
+    )
+    .expect("segment proves");
     verify_rv32im(
         proof,
         PcsConfig::default(),
@@ -1543,7 +1557,7 @@ fn test_keccak_input_constraints_len_136_drawn_relations() {
         postcard::from_bytes(output_bytes).expect("Failed to decode keccak output");
     assert_eq!(output.input_len, msg_len as u32);
 
-    let public_data = PublicData::new(&run_result);
+    let public_data = PublicData::new(&run_result).expect("run has public data");
     let traces = components::gen_trace(run_result.tracer);
     let claim: Claim = (&traces).into();
 
@@ -1608,7 +1622,8 @@ fn test_prove_verify_poseidon2_channel() {
         run_result,
         PcsConfig::default(),
         &preprocessing,
-    );
+    )
+    .expect("segment proves");
     assert!(proof.vm.stark_aux.is_none() && proof.poseidon2.stark_aux.is_none());
     verify_rv32im_with_channel::<Poseidon2M31MerkleChannel>(
         proof,

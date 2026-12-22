@@ -7,7 +7,7 @@ use air::trace::Poseidon2Table;
 use continuation::{ContinuationError, prove_segments, verify_segments};
 use prover::VerificationError;
 use prover::e2e::{ensure_guest_built, guest_bin_dir};
-use prover::{Preprocessing, SegmentProof};
+use prover::{Preprocessing, ProvingError, RunClaimError, SegmentProof};
 use runner::run_segments_with_input;
 use stwo::core::pcs::PcsConfig;
 use stwo::core::vcs_lifted::blake2_merkle::Blake2sMerkleHasher;
@@ -27,7 +27,7 @@ fn segmented_run_produces_a_valid_continuation() {
         .expect("the segmented guest run succeeds");
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proofs = prove_segments(segments, config, &preprocessing);
+    let proofs = prove_segments(segments, config, &preprocessing).expect("segments prove");
 
     assert!(verify_segments(proofs, config, &preprocessing).is_ok());
 }
@@ -92,6 +92,7 @@ fn build_invalid_pairing_fixture() -> InvalidPairingFixture {
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
     let [missing, extra] = prove_segments(vec![missing, extra], config, &preprocessing)
+        .expect("segments prove")
         .try_into()
         .expect("the two attack traces produce two constituent proof pairs");
     InvalidPairingFixture {
@@ -111,7 +112,7 @@ fn prove_re_paired_outputs() {
     swap_first_two_poseidon2_outputs(&mut segment.tracer.poseidon2);
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let _ = prove_segments(vec![segment], config, &preprocessing);
+    let _ = prove_segments(vec![segment], config, &preprocessing).expect("segments prove");
 }
 
 fn swap_first_two_poseidon2_outputs(table: &mut Poseidon2Table) {
@@ -158,7 +159,30 @@ fn the_length_word_is_first_read_after_the_first_segment() {
 fn a_length_word_read_in_a_later_segment_is_provable() {
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let proofs = prove_segments(late_length_read(), config, &preprocessing);
+    let proofs =
+        prove_segments(late_length_read(), config, &preprocessing).expect("segments prove");
 
     assert!(verify_segments(proofs, config, &preprocessing).is_ok());
+}
+
+/// Run of a guest that claims one more output word than it wrote.
+fn unwritten_output() -> (runner::RunResult, u32) {
+    ensure_guest_built();
+    let elf = std::fs::read(guest_bin_dir().join("input_len_echo")).expect("guest ELF is built");
+    let mut run = runner::run_with_input(&elf, &[7, 1], 1_000_000).expect("guest halts");
+    let addr = run.output_data_addr + run.output_len.next_multiple_of(4);
+    run.output_len += 4;
+    run.output_words.push(runner::IoWord { addr, value: 0 });
+    (run, addr)
+}
+
+#[test]
+fn a_run_with_an_unwritten_output_word_is_refused() {
+    let (run, addr) = unwritten_output();
+    let config = PcsConfig::default();
+    let error = prove_segments(vec![run], config, &prover::preprocess(config)).err();
+    assert!(matches!(
+        error,
+        Some(ProvingError::PublicData(RunClaimError::UntouchedOutput { addr: refused })) if refused == addr
+    ));
 }

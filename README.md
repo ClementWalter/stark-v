@@ -98,7 +98,7 @@ let run_result = run_with_input(&elf_bytes, &input, 100_000_000)?;
 // Generate and verify proof
 let config = PcsConfig::default();
 let preprocessed = prover::preprocess(config);
-let proof = prove_rv32im(run_result, config, &preprocessed);
+let proof = prove_rv32im(run_result, config, &preprocessed)?;
 verify_rv32im(proof, config, &preprocessed)?;
 ```
 

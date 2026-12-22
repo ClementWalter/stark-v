@@ -112,7 +112,11 @@ pub fn prove_recursive_segments(
             .checked_add(segment.cycles)
             .ok_or(TreeProverError::TotalCycleCountOverflow)
     })?;
-    let public_data = run_results.iter().map(PublicData::new).collect::<Vec<_>>();
+    let public_data = run_results
+        .iter()
+        .map(PublicData::new)
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(SegmentLeafError::RunClaimError)?;
     let job = execution_job(
         profile,
         &public_data,
@@ -709,7 +713,7 @@ mod tests {
         let elf = guest_elf("commit_once");
         let run_result = runner::run(&elf, 10_000).expect("run the one-COMMIT guest");
         let cycles = run_result.cycles;
-        let public_data = PublicData::new(&run_result);
+        let public_data = PublicData::new(&run_result).expect("run has public data");
         let expected_initial = IoDigest::from(
             Digest8::try_from(public_data.initial_public_io_state)
                 .expect("initial journal state is canonical"),

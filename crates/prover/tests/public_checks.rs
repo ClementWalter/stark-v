@@ -6,7 +6,7 @@ use prover::e2e::{ensure_guest_built, guest_bin_dir};
 use prover::errors::VerificationError;
 use prover::public_checks::PublicDataError;
 use prover::public_data::PublicData;
-use prover::{PcsConfig, preprocess, prove_rv32im, verify_rv32im};
+use prover::{PcsConfig, ProvingError, RunClaimError, preprocess, prove_rv32im, verify_rv32im};
 use rstest::rstest;
 use stwo::core::fields::m31::P as M31_MODULUS;
 
@@ -17,7 +17,7 @@ fn verdict_after(change: fn(&mut PublicData)) -> Result<(), VerificationError> {
     let run = runner::run_with_input(&elf, &[7, 1], 1_000_000).expect("guest halts");
     let config = PcsConfig::default();
     let preprocessing = preprocess(config);
-    let mut proof = prove_rv32im(run, config, &preprocessing);
+    let mut proof = prove_rv32im(run, config, &preprocessing).expect("segment proves");
     change(&mut proof.vm.public_data);
     verify_rv32im(proof, config, &preprocessing)
 }
@@ -56,11 +56,33 @@ fn a_proof_for_a_shorter_input_than_its_length_word_is_rejected() {
     run.input.pop();
     let config = PcsConfig::default();
     let preprocessing = preprocess(config);
-    let proof = prove_rv32im(run, config, &preprocessing);
+    let proof = prove_rv32im(run, config, &preprocessing).expect("segment proves");
     assert!(matches!(
         verify_rv32im(proof, config, &preprocessing),
         Err(VerificationError::PublicData(
             PublicDataError::MalformedInput
         ))
+    ));
+}
+
+/// Run of a guest that claims one more output word than it wrote.
+fn unwritten_output() -> (runner::RunResult, u32) {
+    ensure_guest_built();
+    let elf = std::fs::read(guest_bin_dir().join("input_len_echo")).expect("guest ELF is built");
+    let mut run = runner::run_with_input(&elf, &[7, 1], 1_000_000).expect("guest halts");
+    let addr = run.output_data_addr + run.output_len.next_multiple_of(4);
+    run.output_len += 4;
+    run.output_words.push(runner::IoWord { addr, value: 0 });
+    (run, addr)
+}
+
+#[test]
+fn a_run_with_an_unwritten_output_word_is_refused() {
+    let (run, addr) = unwritten_output();
+    let config = PcsConfig::default();
+    let error = prove_rv32im(run, config, &preprocess(config)).err();
+    assert!(matches!(
+        error,
+        Some(ProvingError::PublicData(RunClaimError::UntouchedOutput { addr: refused })) if refused == addr
     ));
 }

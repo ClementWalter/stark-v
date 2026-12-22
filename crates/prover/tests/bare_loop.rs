@@ -11,7 +11,7 @@ fn a_run_that_ends_on_a_bare_loop_is_provable() {
     let run = runner::run_with_input(&elf, &[], 10_000).expect("guest halts");
     let config = PcsConfig::default();
     let preprocessing = preprocess(config);
-    let proof = prove_rv32im(run, config, &preprocessing);
+    let proof = prove_rv32im(run, config, &preprocessing).expect("segment proves");
     let verdict = verify_rv32im(proof, config, &preprocessing).map_err(|error| error.to_string());
     assert_eq!(verdict, Ok(()));
 }

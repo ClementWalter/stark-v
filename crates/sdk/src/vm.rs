@@ -179,7 +179,7 @@ impl zkVM for StarkV {
         let output = run_result.output.clone().unwrap_or_default();
 
         let halt_flag = run_result.halt_flag.clone();
-        let segment = prover::prove_rv32im(run_result, self.config, &self.preprocessing);
+        let segment = prover::prove_rv32im(run_result, self.config, &self.preprocessing)?;
         let proof = ExecutionProof { segment, halt_flag };
         let proof_bytes = postcard::to_allocvec(&proof)
             .map_err(|err| CommonError::serialize("proof", "postcard", err))?;
@@ -292,7 +292,8 @@ mod tests {
         let run =
             runner::run_with_input(&vm.program.elf_bytes, &[], vm.max_cycles).expect("guest halts");
         let halt_flag = run.halt_flag.clone();
-        let segment = prover::prove_rv32im(run, vm.config, &vm.preprocessing);
+        let segment =
+            prover::prove_rv32im(run, vm.config, &vm.preprocessing).expect("segment proves");
         let bytes = postcard::to_allocvec(&ExecutionProof { segment, halt_flag })
             .expect("proof serializes");
         let error = vm

@@ -18,7 +18,8 @@ use thiserror::Error;
 
 use prover::program_binding::{ProgramBindingError, VerifiedExecution, check_execution};
 use prover::{
-    Preprocessing, PublicData, SegmentProof, prove_rv32im_with_channel, verify_rv32im_with_channel,
+    Preprocessing, ProvingError, PublicData, SegmentProof, prove_rv32im_with_channel,
+    verify_rv32im_with_channel,
 };
 
 /// A public field that must agree at an adjacent segment boundary.
@@ -66,7 +67,7 @@ pub fn prove_segments(
     run_results: Vec<runner::RunResult>,
     config: PcsConfig,
     preprocessing: &Preprocessing,
-) -> Vec<SegmentProof<Blake2sMerkleHasher>> {
+) -> Result<Vec<SegmentProof<Blake2sMerkleHasher>>, ProvingError> {
     prove_segments_with_channel::<Blake2sMerkleChannel>(run_results, config, preprocessing)
 }
 
@@ -79,7 +80,7 @@ pub fn prove_segments_with_channel<MC: MerkleChannel>(
     run_results: Vec<runner::RunResult>,
     config: PcsConfig,
     preprocessing: &Preprocessing<MC::H>,
-) -> Vec<SegmentProof<MC::H>>
+) -> Result<Vec<SegmentProof<MC::H>>, ProvingError>
 where
     SimdBackend: stwo::prover::backend::BackendForChannel<MC>
         + stwo::prover::backend::ColumnOps<

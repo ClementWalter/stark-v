@@ -15,7 +15,7 @@ fn guest_elf(name: &str) -> Vec<u8> {
 
 fn public_data(name: &str, input: &[u8]) -> PublicData {
     let run = run_with_input(&guest_elf(name), input, 10_000_000).expect("guest halts");
-    PublicData::new(&run)
+    PublicData::new(&run).expect("run has public data")
 }
 
 fn commitment(name: &str) -> ProgramCommitment {
@@ -179,7 +179,7 @@ fn an_output_guest_ends_in_success(#[case] name: &str) {
     assert_eq!(
         check_halt(
             &commitment(name),
-            &PublicData::new(&run),
+            &PublicData::new(&run).expect("run has public data"),
             run.halt_flag.as_ref()
         ),
         Ok(SUCCESS)
@@ -192,7 +192,11 @@ fn a_panicking_guest_ends_in_a_bare_loop() {
     let run = run_elf(&elf);
     let program = ProgramCommitment::from_elf(&elf).expect("patched ELF is a program");
     assert_eq!(
-        check_halt(&program, &PublicData::new(&run), run.halt_flag.as_ref()),
+        check_halt(
+            &program,
+            &PublicData::new(&run).expect("run has public data"),
+            run.halt_flag.as_ref()
+        ),
         Ok(PANIC)
     );
 }
@@ -203,7 +207,7 @@ fn a_run_stopped_before_the_flag_store_is_rejected() {
     assert_eq!(
         check_halt(
             &commitment("lui_output"),
-            &PublicData::new(&run),
+            &PublicData::new(&run).expect("run has public data"),
             run.halt_flag.as_ref()
         ),
         Err(ProgramBindingError::NotHalted)
@@ -220,7 +224,10 @@ fn a_flag_that_does_not_open_is_not_raised(
     #[case] change: fn(&mut PublicData, &mut Option<runner::WordOpening>),
 ) {
     let run = run_elf(&guest_elf("lui_output"));
-    let (mut data, mut flag) = (PublicData::new(&run), run.halt_flag.clone());
+    let (mut data, mut flag) = (
+        PublicData::new(&run).expect("run has public data"),
+        run.halt_flag.clone(),
+    );
     change(&mut data, &mut flag);
     assert_eq!(
         check_halt(&commitment("lui_output"), &data, flag.as_ref()),
@@ -254,7 +261,10 @@ fn segments() -> (ProgramCommitment, Vec<RunResult>) {
 #[rstest]
 fn a_segmented_execution_is_accepted(segments: (ProgramCommitment, Vec<RunResult>)) {
     let (program, runs) = segments;
-    let data: Vec<_> = runs.iter().map(PublicData::new).collect();
+    let data: Vec<_> = runs
+        .iter()
+        .map(|run| PublicData::new(run).expect("run has public data"))
+        .collect();
     let flag = runs.last().and_then(|run| run.halt_flag.as_ref());
     assert_eq!(check_execution(&program, &data, flag), Ok(SUCCESS));
 }
@@ -272,7 +282,10 @@ fn a_partial_execution_is_rejected(
 ) {
     let (program, runs) = segments;
     let flag = runs.last().and_then(|run| run.halt_flag.as_ref());
-    let mut data: Vec<_> = runs.iter().map(PublicData::new).collect();
+    let mut data: Vec<_> = runs
+        .iter()
+        .map(|run| PublicData::new(run).expect("run has public data"))
+        .collect();
     change(&mut data);
     assert_eq!(check_execution(&program, &data, flag), Err(expected));
 }

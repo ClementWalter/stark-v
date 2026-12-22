@@ -8,7 +8,7 @@ fn test_full_proof_max_mul_operands() {
     let elf = std::fs::read(prover::e2e::guest_bin_dir().join("max_mul")).expect("max_mul elf");
     let run = runner::run(&elf, 1_000_000).expect("run");
     let preprocessing = preprocess(PcsConfig::default());
-    let proof = prove_rv32im(run, PcsConfig::default(), &preprocessing);
+    let proof = prove_rv32im(run, PcsConfig::default(), &preprocessing).expect("segment proves");
     verify_rv32im(proof, PcsConfig::default(), &preprocessing).expect("verify");
 }
 
@@ -18,7 +18,7 @@ fn test_full_proof_div_edge_cases() {
     let elf = std::fs::read(prover::e2e::guest_bin_dir().join("max_div")).expect("max_div elf");
     let run = runner::run(&elf, 1_000_000).expect("run");
     let preprocessing = preprocess(PcsConfig::default());
-    let proof = prove_rv32im(run, PcsConfig::default(), &preprocessing);
+    let proof = prove_rv32im(run, PcsConfig::default(), &preprocessing).expect("segment proves");
     verify_rv32im(proof, PcsConfig::default(), &preprocessing).expect("verify");
 }
 

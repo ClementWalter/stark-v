@@ -10,6 +10,7 @@ use stwo::core::fields::FieldExpOps;
 use stwo::core::fields::m31::M31;
 use stwo::core::fields::qm31::QM31;
 use stwo_constraint_framework::Relation;
+use thiserror::Error;
 
 use air::poseidon2::Poseidon2Digest;
 
@@ -95,11 +96,24 @@ pub struct PublicData {
     pub io_entries: IoEntries,
 }
 
+/// A run whose public values cannot be claimed.
+#[derive(Clone, Debug, Error, PartialEq, Eq)]
+pub enum RunClaimError {
+    #[error("{cycles} cycles do not fit the public cycle count")]
+    CycleCount { cycles: u64 },
+    #[error("the guest claims an output word at 0x{addr:08x} that it never accessed")]
+    UntouchedOutput { addr: u32 },
+}
+
 impl PublicData {
-    pub fn new(run_result: &runner::RunResult) -> Self {
+    /// Collects the public values of a run. A guest that claims more output than
+    /// it wrote has none: the proof takes each output word from its last access.
+    pub fn new(run_result: &runner::RunResult) -> Result<Self, RunClaimError> {
         let tracer = &run_result.tracer;
 
-        let clock = u32::try_from(run_result.cycles).expect("cycles overflow u32");
+        let clock = u32::try_from(run_result.cycles).map_err(|_| RunClaimError::CycleCount {
+            cycles: run_result.cycles,
+        })?;
         let output_data_end = run_result
             .output_data_addr
             .wrapping_add(run_result.output_len);
@@ -117,7 +131,7 @@ impl PublicData {
             if word.addr == output_len_word_addr
                 || (word.addr >= run_result.output_data_addr && word.addr < output_data_end)
             {
-                panic!("output address 0x{:08x} was not accessed", word.addr);
+                return Err(RunClaimError::UntouchedOutput { addr: word.addr });
             }
         }
         let io_entries = IoEntries {
@@ -130,7 +144,7 @@ impl PublicData {
             output_words,
         };
 
-        Self {
+        Ok(Self {
             initial_pc: run_result.initial_pc,
             final_pc: run_result.final_pc,
             clock,
@@ -145,7 +159,7 @@ impl PublicData {
             initial_rw_root: Some(run_result.roots.initial_rw),
             final_rw_root: Some(run_result.roots.final_rw),
             io_entries,
-        }
+        })
     }
 
     /// Mix public data into the channel transcript.
@@ -401,16 +415,27 @@ mod tests {
     }
 
     #[test]
-    #[should_panic(expected = "output address 0x00001004 was not accessed")]
-    fn new_panics_when_output_len_word_clock_is_missing() {
-        let run_result = output_clock_run_result(false);
-        let _ = PublicData::new(&run_result);
+    fn an_output_word_the_guest_never_accessed_is_refused() {
+        assert_eq!(
+            PublicData::new(&output_clock_run_result(false)),
+            Err(RunClaimError::UntouchedOutput { addr: 0x1004 })
+        );
+    }
+
+    #[test]
+    fn a_cycle_count_past_the_public_word_is_refused() {
+        let mut run_result = output_clock_run_result(true);
+        run_result.cycles = 1 << 32;
+        assert_eq!(
+            PublicData::new(&run_result),
+            Err(RunClaimError::CycleCount { cycles: 1 << 32 })
+        );
     }
 
     #[test]
     fn new_accepts_output_len_word_clock_when_present() {
         let run_result = output_clock_run_result(true);
-        let public_data = PublicData::new(&run_result);
+        let public_data = PublicData::new(&run_result).expect("every output word has a clock");
         assert_eq!(
             (
                 public_data.io_entries.output_words.len(),

@@ -12,7 +12,7 @@ use air::digest::{Digest8, IoDigest, M31Word, MemoryDigest, ProgramDigest};
 use num_traits::Zero;
 use prover::poseidon2_channel::{Poseidon2M31Hash, Poseidon2M31MerkleHasher};
 use prover::poseidon2_precompile::Poseidon2PrecompileProof;
-use prover::public_data::PublicData;
+use prover::public_data::{PublicData, RunClaimError};
 use prover::{Proof, SegmentProof};
 use stwo::core::pcs::utils::prepare_preprocessed_query_positions;
 use stwo::core::vcs_lifted::verifier::LOG_PACKED_LEAF_SIZE;
@@ -59,7 +59,7 @@ impl SegmentRunMetadata {
             segment_index,
             first_cycle,
             cycle_count: run_result.cycles,
-            public_data: PublicData::new(run_result),
+            public_data: PublicData::new(run_result).map_err(SegmentLeafError::RunClaimError)?,
         })
     }
 
@@ -1189,6 +1189,7 @@ const fn count_mismatch(field: &'static str, expected: usize, actual: usize) -> 
 /// A proof, auxiliary expansion, runner boundary, or job is not one fixed leaf.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SegmentLeafError {
+    RunClaimError(RunClaimError),
     PublicClaim(VmPublicClaimError),
     Statement(crate::statement::StatementError),
     Wire(WireError),
@@ -1275,6 +1276,7 @@ pub enum SegmentLeafError {
 impl fmt::Display for SegmentLeafError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::RunClaimError(error) => error.fmt(formatter),
             Self::PublicClaim(error) => error.fmt(formatter),
             Self::Statement(error) => error.fmt(formatter),
             Self::Wire(error) => error.fmt(formatter),
@@ -1564,7 +1566,11 @@ pub(crate) mod tests {
             .expect("read the checked-in test guest");
         let mut segments = runner::run_segments_by_capacity(&elf, &[], 1 << 11, 10_000_000)
             .expect("run a capacity-bounded real segment");
-        let segment_public_data = segments.iter().map(PublicData::new).collect::<Vec<_>>();
+        let segment_public_data = segments
+            .iter()
+            .map(PublicData::new)
+            .collect::<Result<Vec<_>, _>>()
+            .expect("fixture segments have public data");
         let segment_count = u32::try_from(segments.len()).expect("fixture segment count fits u32");
         let total_cycles = segments.iter().map(|segment| segment.cycles).sum::<u64>();
         let profile = crate::profile::frozen_protocol_profile().expect("frozen profile is valid");

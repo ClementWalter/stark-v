@@ -17,7 +17,7 @@ fn an_honest_run_is_provable(#[case] guest: &str, #[case] input: &[u8]) {
     let run = runner::run_with_input(&elf, input, 10_000_000).expect("guest halts");
     let config = PcsConfig::default();
     let preprocessing = preprocess(config);
-    let proof = prove_rv32im(run, config, &preprocessing);
+    let proof = prove_rv32im(run, config, &preprocessing).expect("segment proves");
     let verdict = verify_rv32im(proof, config, &preprocessing).map_err(|error| error.to_string());
     assert_eq!(verdict, Ok(()));
 }

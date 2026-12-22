@@ -173,7 +173,7 @@ mod tests {
     #[fixture]
     fn honest() -> Received {
         let run = fib(5);
-        let data = PublicData::new(&run);
+        let data = PublicData::new(&run).expect("run has public data");
         let profile = frozen_protocol_profile().expect("frozen profile is valid");
         let job = execution_job(
             &profile,

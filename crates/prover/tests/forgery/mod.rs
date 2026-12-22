@@ -61,7 +61,8 @@ impl Verdict {
 pub fn prove_and_verify(run: RunResult) -> Verdict {
     let preprocessing = preprocess(PcsConfig::default());
     let attempt = catch_unwind(AssertUnwindSafe(|| {
-        let proof = prove_rv32im(run, PcsConfig::default(), &preprocessing);
+        let proof =
+            prove_rv32im(run, PcsConfig::default(), &preprocessing).expect("segment proves");
         verify_rv32im(proof, PcsConfig::default(), &preprocessing)
     }));
     match attempt {
