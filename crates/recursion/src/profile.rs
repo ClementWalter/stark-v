@@ -900,7 +900,9 @@ mod tests {
     use air::poseidon2::{T, poseidon2_traced_state};
     use air::trace::Poseidon2Table;
     use prover::poseidon2_channel::{Poseidon2M31MerkleChannel, Poseidon2M31MerkleHasher};
+    use rstest::rstest;
     use stwo::core::fields::m31::M31;
+    use stwo::core::pcs::utils::prepare_preprocessed_query_positions;
     use stwo::prover::backend::simd::SimdBackend;
     use stwo::prover::vcs_lifted::ops::MerkleOpsLifted;
 
@@ -981,6 +983,29 @@ mod tests {
             ]),
         ];
         assert_eq!(actual, expected);
+    }
+
+    /// Mapping queries into a shorter tree zero reorders them, and the native
+    /// Merkle witness lists its hashes in sorted position order.
+    #[rstest]
+    #[case::vm(|profile: &FrozenProtocolProfile| (
+        profile.vm_layout().lifting_log_size(),
+        profile.vm_layout().tree_heights()[0],
+    ))]
+    #[case::recursion(|profile: &FrozenProtocolProfile| (
+        profile.manifest().recursion_shape().lifting_log_size(),
+        profile.manifest().manifest().recursion_proof_shape.tree_heights[0].as_u32(),
+    ))]
+    fn tree_zero_keeps_sorted_queries_sorted(
+        #[case] sizes: fn(&FrozenProtocolProfile) -> (u32, u32),
+    ) {
+        let profile = frozen_protocol_profile().expect("the frozen profile is internally valid");
+        let (lifting, height) = sizes(&profile);
+        let queries: Vec<usize> = (0..64).collect();
+        assert!(
+            prepare_preprocessed_query_positions(&queries, lifting, height).is_sorted(),
+            "tree zero has height {height} under lifting size {lifting}"
+        );
     }
 
     #[test]
