@@ -31,7 +31,6 @@ stwo-constraint-framework = { path = "external/stwo/crates/constraint-framework"
   "prover",
   "std",
 ] }
-stwo-types = { path = "external/stwo/crates/stwo-types", default-features = false }
 blake2 = { version = "0.10.6", default-features = false }
 blake3 = { version = "1.5.0", default-features = false }
 bytemuck = { version = "1.14.3", default-features = false }
