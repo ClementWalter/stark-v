@@ -2,7 +2,7 @@
 # requires-python = ">=3.11"
 # dependencies = []
 # ///
-"""Build the reference driver or run isolated Ethereum proof comparisons."""
+"""Build the reference driver, run isolated Ethereum proof comparisons, or compare the guests alone."""
 
 import argparse
 import hashlib
@@ -133,6 +133,47 @@ def compare(args):
         print(json.dumps(row), flush=True)
 
 
+def compile_guest(binary, root):
+    """The guest's bytecode and the constants its build baked into it, by name."""
+    root.mkdir(parents=True)
+    dump = root / "constants"
+    # The aggregation crate writes the constants it substitutes in the guest's source to this path.
+    subprocess.run(
+        [binary, "guest", root, "guest", "1", "0"],
+        env={**os.environ, "DBG_PLACEHOLDERS": str(dump)},
+        check=True,
+    )
+    constants = dict(line.split(" = ", 1) for line in dump.read_text().splitlines())
+    return (root / "guest" / "bytecode").read_bytes(), constants
+
+
+def guests(args):
+    """Compile the guest in each build, proving nothing, and report what differs between two of them."""
+    binaries = {"reference": args.reference}
+    if args.candidate:
+        if args.candidate.samefile(args.reference):
+            raise ValueError("the two drivers must be distinct")
+        binaries["candidate"] = args.candidate
+    args.output.mkdir(parents=True, exist_ok=False)
+    built = {label: compile_guest(binary, args.output / label) for label, binary in binaries.items()}
+    row = {}
+    for label, (bytecode, constants) in built.items():
+        row[label] = dict(
+            bytecode_bytes=len(bytecode),
+            bytecode_sha256=hashlib.sha256(bytecode).hexdigest(),
+            constants=len(constants),
+        )
+    if args.candidate:
+        (left, ours), (right, theirs) = built["reference"], built["candidate"]
+        row["same_bytecode"] = left == right
+        row["different_constants"] = sorted(
+            name for name in ours.keys() | theirs.keys() if ours.get(name) != theirs.get(name)
+        )
+    print(json.dumps(row), flush=True)
+    if args.candidate and not (row["same_bytecode"] and not row["different_constants"]):
+        raise SystemExit(1)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True)
@@ -151,6 +192,11 @@ def main():
     run.add_argument("--size", action="append", default=[], metavar="xmss=N|sphincs=N|da=N",
                      help="override a leaf size, including both XMSS leaves of recursion")
     run.set_defaults(run=compare)
+    guest = commands.add_parser("guest", help="compile the guest alone and compare bytecode and constants")
+    guest.add_argument("reference", type=Path)
+    guest.add_argument("output", type=Path)
+    guest.add_argument("--candidate", type=Path)
+    guest.set_defaults(run=guests)
     args = parser.parse_args()
     args.run(args)
 

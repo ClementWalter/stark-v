@@ -23,6 +23,8 @@ use verifier::layout::{
 };
 
 mod execute;
+#[cfg(test)]
+mod forged;
 pub mod hints;
 mod layout;
 mod segments;

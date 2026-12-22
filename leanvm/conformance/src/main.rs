@@ -1,4 +1,4 @@
-//! Produce or check a single Ethereum aggregation node in a fresh process.
+//! Produce or check a single Ethereum aggregation node in a fresh process, or compile its guest alone.
 
 use std::env;
 use std::fs;
@@ -88,10 +88,21 @@ fn prove(root: &Path, case: &str, size: usize) -> Node {
     (claims, proof)
 }
 
+/// Write the guest's stacked bytecode: the one program every node proves.
+fn write_bytecode(dir: &Path) {
+    let code: Vec<_> = unified_guest()
+        .stacked_bytecode()
+        .iter()
+        .flat_map(|x| x.to_le_bytes())
+        .collect();
+    fs::create_dir_all(dir).expect("create output directory");
+    fs::write(dir.join("bytecode"), code).expect("write bytecode");
+}
+
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     let [mode, root, case, threads, size] = args.as_slice() else {
-        panic!("expected prove|verify ROOT CASE THREADS SIZE");
+        panic!("expected prove|verify|guest ROOT CASE THREADS SIZE");
     };
     TieredProver::set_num_threads(threads.parse().expect("thread count"));
     TieredProver::set_low_memory(false);
@@ -101,15 +112,9 @@ fn main() {
     match mode.as_str() {
         "prove" => {
             let (claims, proof) = prove(root, case, size.parse().expect("case size"));
-            fs::create_dir_all(&dir).expect("create output directory");
+            write_bytecode(&dir);
             fs::write(dir.join("proof"), proof.to_bytes()).expect("write proof");
             fs::write(dir.join("claims"), claims.to_bytes()).expect("write claims");
-            let code: Vec<_> = unified_guest()
-                .stacked_bytecode()
-                .iter()
-                .flat_map(|x| x.to_le_bytes())
-                .collect();
-            fs::write(dir.join("bytecode"), code).expect("write bytecode");
             assert!(proof.__verify_with(&claims, |guest, input, bytes| {
                 fs::write(dir.join("input"), input).expect("write public input");
                 verifier::verify_execution(guest.bytecode(), input, bytes).is_ok()
@@ -119,6 +124,9 @@ fn main() {
             let (claims, proof) = load(&dir);
             assert!(proof.verify(&claims));
         }
+        // The guest alone, proving nothing: its constants are the machine's layout, so its bytecode shows any
+        // change of it.
+        "guest" => write_bytecode(&dir),
         _ => panic!("unknown mode"),
     }
 }

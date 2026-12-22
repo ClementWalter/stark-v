@@ -38,6 +38,10 @@ const OWNERS: &[(&str, &str)] = &[
         "Project declared column sources into witness storage",
     ),
     (
+        "lean_vm_core/src/cpu/forged.rs",
+        "Test verifier rejection of invalid inputs in a test-only CPU module",
+    ),
+    (
         "lean_vm_core/src/cpu/layout.rs",
         "Instantiate the declared boundary blocks",
     ),
@@ -174,6 +178,13 @@ impl<'ast> Visit<'ast> for Inspection {
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
+        if item.ident == "forged"
+            && !item.attrs.iter().any(|attr| {
+                attr.path().is_ident("cfg") && attr.parse_args::<syn::Ident>().is_ok_and(|flag| flag == "test")
+            })
+        {
+            self.violations.push("test module reachable in production".into());
+        }
         for attr in item.attrs.iter().filter(|a| a.path().is_ident("path")) {
             if self.layout
                 && let syn::Meta::NameValue(path) = &attr.meta
@@ -411,6 +422,7 @@ fn one_declaration_owns_the_air() {
 #[case::helper("impl Flushes { fn state_step() {} }")]
 #[case::direct("define_binary_air! {}")]
 #[case::wrong_backend("machine!(define_binary_air);")]
+#[case::production("mod forged;")]
 #[case::redirected("#[path = \"../reference/layout.rs\"] mod old;")]
 #[case::wrapped("macro_rules! hidden { () => {} }")]
 #[case::include("include!(\"other.rs\");")]
