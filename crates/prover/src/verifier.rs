@@ -4,11 +4,12 @@ use air::trace::MAX_SEGMENT_CLOCK;
 use num_traits::Zero;
 use stwo::core::channel::{Channel, MerkleChannel};
 use stwo::core::fields::m31::P as M31_MODULUS;
-use stwo::core::pcs::{CommitmentSchemeVerifier, PcsConfig};
+use stwo::core::pcs::{CommitmentSchemeVerifier, PcsConfig, TreeVec};
 use stwo::core::vcs_lifted::blake2_merkle::{Blake2sMerkleChannel, Blake2sMerkleHasher};
-use stwo::core::verifier::verify;
-use stwo_constraint_framework::TraceLocationAllocator;
+use stwo::core::vcs_lifted::merkle_hasher::MerkleHasherLifted;
+use stwo_constraint_framework::{INTERACTION_TRACE_IDX, TraceLocationAllocator};
 
+use crate::InteractionClaim;
 use crate::Preprocessing;
 use crate::Proof;
 use crate::SegmentProof;
@@ -16,6 +17,7 @@ use crate::components::Components;
 use crate::errors::VerificationError;
 use crate::poseidon2_precompile::replay_poseidon2_precompile;
 use crate::precompile::{bind_joint_interaction, verify_joint_interaction_in_channel};
+use crate::proof_shape::{ProofShapeError, check_fixed_columns, is_canonical, verify_stark};
 use crate::public_checks::check_public_data;
 use crate::relations::Relations;
 
@@ -50,9 +52,7 @@ fn replay_vm_main<MC: MerkleChannel>(
         .first()
         .ok_or(VerificationError::MissingProofPreprocessingCommitment)?;
     let main_root = commitments.get(1).ok_or_else(|| {
-        stwo::core::verifier::VerificationError::InvalidStructure(
-            "VM proof has no main commitment".to_string(),
-        )
+        VerificationError::InvalidStructure("VM proof has no main commitment".to_string())
     })?;
     commitment_scheme.commit(*preprocessing_root, &preprocessing.log_sizes, &mut channel);
     commitment_scheme.commit(
@@ -102,6 +102,44 @@ pub fn check_clock_range(clock: u32, component_log_sizes: &[u32]) -> Result<(), 
     }
 }
 
+/// Compares the sizes and sums that a proof claims with what the AIR allows, and
+/// returns the interaction column sizes of the AIR.
+///
+/// The AIR and the trusted fixed columns determine the size of every lookup
+/// table and of every interaction column; the claim only repeats them.
+fn check_claim_shape<H: MerkleHasherLifted>(
+    proof: &Proof<H>,
+    preprocessing: &Preprocessing<H>,
+) -> Result<Vec<u32>, ProofShapeError> {
+    let InteractionClaim {
+        claimed_sum,
+        shared_relation_sum,
+        log_sizes,
+    } = &proof.interaction_claim;
+    let sums = claimed_sum.component_values().into_iter();
+    if !sums.chain([*shared_relation_sum]).all(is_canonical) {
+        return Err(ProofShapeError::NonCanonical {
+            field: "claimed sums",
+        });
+    }
+    // Sizes do not depend on the drawn relations.
+    let components = Components::new(
+        &proof.claim,
+        &mut TraceLocationAllocator::new_with_preprocessed_columns(&preprocessing.column_ids()),
+        Relations::dummy(),
+        claimed_sum,
+    );
+    check_fixed_columns(&components.verifiers(), &preprocessing.log_sizes, 0)?;
+    let mut sizes = TreeVec::concat_cols(components.trace_log_degree_bounds().into_iter());
+    let expected = sizes.swap_remove(INTERACTION_TRACE_IDX);
+    if *log_sizes != expected {
+        return Err(ProofShapeError::ColumnSizes {
+            tree: INTERACTION_TRACE_IDX,
+        });
+    }
+    Ok(expected)
+}
+
 /// Verify an RV32IM proof with any Merkle channel.
 pub fn verify_rv32im_with_channel<MC: MerkleChannel>(
     proof: SegmentProof<MC::H>,
@@ -115,6 +153,7 @@ pub fn verify_rv32im_with_channel<MC: MerkleChannel>(
     } = proof;
     check_clock_range(vm.public_data.clock, &vm.claim.component_log_sizes())?;
     check_public_data(&vm.public_data)?;
+    let interaction_log_sizes = check_claim_shape(&vm, preprocessing)?;
     let (mut vm_channel, mut vm_commitment_scheme) =
         replay_vm_main::<MC>(&vm, config, preprocessing)?;
     let vm_seed = vm_channel.draw_secure_felt();
@@ -134,21 +173,6 @@ pub fn verify_rv32im_with_channel<MC: MerkleChannel>(
         return Err(VerificationError::SharedRelationMismatch);
     }
 
-    vm.interaction_claim.mix_into(&mut vm_channel);
-    if !vm.interaction_claim.log_sizes.is_empty() {
-        let interaction_root = vm.stark_proof.commitments.get(2).ok_or_else(|| {
-            stwo::core::verifier::VerificationError::InvalidStructure(
-                "VM proof has no interaction commitment".to_string(),
-            )
-        })?;
-        vm_commitment_scheme.commit(
-            *interaction_root,
-            &vm.interaction_claim.log_sizes,
-            &mut vm_channel,
-        );
-    }
-
-    // Verify STARK proof.
     let preprocessed_ids = preprocessing.column_ids();
     let mut location_allocator =
         TraceLocationAllocator::new_with_preprocessed_columns(&preprocessed_ids);
@@ -159,16 +183,25 @@ pub fn verify_rv32im_with_channel<MC: MerkleChannel>(
         &vm.interaction_claim.claimed_sum,
     );
 
-    verify(
+    vm.interaction_claim.mix_into(&mut vm_channel);
+    let interaction_root = vm
+        .stark_proof
+        .commitments
+        .get(INTERACTION_TRACE_IDX)
+        .ok_or_else(|| {
+            VerificationError::InvalidStructure(
+                "VM proof has no interaction commitment".to_string(),
+            )
+        })?;
+    vm_commitment_scheme.commit(*interaction_root, &interaction_log_sizes, &mut vm_channel);
+
+    verify_stark(
         &components.verifiers(),
         &mut vm_channel,
         &mut vm_commitment_scheme,
         vm.stark_proof,
-    )
-    .map_err(VerificationError::from)?;
-    poseidon2_verifier
-        .verify_bound(seeds, relations)
-        .map_err(VerificationError::from)
+    )?;
+    poseidon2_verifier.verify_bound(seeds, relations)
 }
 
 #[cfg(test)]

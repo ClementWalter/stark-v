@@ -16,7 +16,6 @@ use stwo::core::pcs::{CommitmentSchemeVerifier, PcsConfig};
 use stwo::core::poly::circle::CanonicCoset;
 use stwo::core::proof::StarkProof;
 use stwo::core::vcs_lifted::merkle_hasher::MerkleHasherLifted;
-use stwo::core::verifier::{VerificationError, verify};
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::pcs::CommitmentSchemeProver;
 use stwo::prover::poly::circle::PolyOps;
@@ -27,7 +26,9 @@ use stwo_constraint_framework::TraceLocationAllocator;
 use air::trace::Poseidon2Table;
 use air::trace::prover_columns::Poseidon2Columns;
 
+use crate::errors::VerificationError;
 use crate::precompile::{JointInteractionProof, bind_joint_interaction};
+use crate::proof_shape::{ProofShapeError, check_trace_log_size, is_canonical, verify_stark};
 use crate::relations::Relations;
 
 type B = SimdBackend;
@@ -347,6 +348,13 @@ pub(crate) fn replay_poseidon2_precompile<MC>(
 where
     MC: MerkleChannel,
 {
+    check_trace_log_size(proof.claim.log_size, config.fri_config)?;
+    if !is_canonical(proof.interaction_claim.claimed_sum) {
+        return Err(ProofShapeError::NonCanonical {
+            field: "claimed sums",
+        }
+        .into());
+    }
     let commitments = &proof.stark_proof.commitments;
     let preprocessing_root = commitments.first().ok_or_else(|| {
         VerificationError::InvalidStructure(
@@ -439,7 +447,7 @@ impl<MC: MerkleChannel> Poseidon2PrecompileVerifier<MC> {
             &self.proof.interaction_claim.log_sizes,
             &mut self.channel,
         );
-        verify(
+        verify_stark(
             &[&component],
             &mut self.channel,
             &mut self.commitment_scheme,

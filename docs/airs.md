@@ -115,6 +115,23 @@ The circuit does not check the zero padding of the last input word. An
 application that verifies a recursive proof compares the input digest with one
 that it computes from the bytes it expects.
 
+## Shape of a proof
+
+A proof states lengths and sizes that the AIR and the PCS configuration already
+fix. STWO relies on them without comparing all of them, so each native verifier
+calls `verify_stark` in `crates/prover/src/proof_shape.rs`. It compares them and
+returns a `ProofShapeError` before STWO reads the proof:
+
+- The configuration is the verifier's, and there is one commitment, one
+  decommitment, one list of samples and one list of query values per tree.
+- Every tree has the columns of the AIR, with their sizes. This includes the
+  interaction columns, and the fixed columns that each lookup table reads.
+- Every column has one sample per mask point and one value per query. Queries
+  that meet at one position of the fixed tree carry the same value.
+- The FRI layers and the last polynomial have the lengths of the folding
+  schedule.
+- Every field word is below the field order.
+
 ## Limits of the address space
 
 - For `jalr`, the runner requires both the base and the target to be below

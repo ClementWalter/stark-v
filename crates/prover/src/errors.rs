@@ -18,6 +18,10 @@ pub enum VerificationError {
     #[error("Public clock {clock} exceeds the longest segment, {max} cycles.")]
     SegmentTooLong { clock: u32, max: u32 },
     #[error(transparent)]
+    Shape(#[from] crate::proof_shape::ProofShapeError),
+    #[error("Proof has invalid structure: {0}.")]
+    InvalidStructure(String),
+    #[error(transparent)]
     PublicData(#[from] crate::public_checks::PublicDataError),
     #[error("Trace rows can wrap the instruction clock around the field.")]
     TraceTooLarge,

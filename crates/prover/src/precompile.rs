@@ -24,8 +24,8 @@ use stwo::core::pcs::{CommitmentSchemeVerifier, PcsConfig};
 use stwo::core::poly::circle::CanonicCoset;
 use stwo::core::proof::StarkProof;
 use stwo::core::proof_of_work::GrindOps;
+use stwo::core::vcs::blake2_hash::Blake2sHash;
 use stwo::core::vcs_lifted::blake2_merkle::{Blake2sMerkleChannel, Blake2sMerkleHasher};
-use stwo::core::verifier::{VerificationError, verify};
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::pcs::CommitmentSchemeProver;
 use stwo::prover::poly::BitReversedOrder;
@@ -34,6 +34,8 @@ use stwo::prover::poly::twiddles::TwiddleTree;
 use stwo::prover::prove;
 use stwo_constraint_framework::{TraceLocationAllocator, relation};
 
+use crate::errors::VerificationError;
+use crate::proof_shape::{check_trace_log_size, verify_stark};
 use crate::relations::{INTERACTION_POW_BITS, Relations};
 
 // The square exemplar shares one atomic `(x, y)` relation across its proofs.
@@ -390,17 +392,36 @@ fn replay_system_commit(
     proof: &SystemProof,
     config: PcsConfig,
     trace_column_count: usize,
-) -> (CommitmentSchemeVerifier<MC>, Blake2sChannel) {
+) -> Result<(CommitmentSchemeVerifier<MC>, Blake2sChannel), VerificationError> {
+    check_trace_log_size(proof.log_size, config.fri_config)?;
     let mut channel = Blake2sChannel::default();
     let mut commitment_scheme = CommitmentSchemeVerifier::<MC>::new(config);
-    let commitments = &proof.stark_proof.commitments;
+    let [fixed_root, trace_root, ..] = proof.stark_proof.commitments.as_slice() else {
+        return Err(VerificationError::InvalidStructure(
+            "precompile binding: a trace commitment is missing".to_string(),
+        ));
+    };
 
-    commitment_scheme.commit(commitments[0], &[], &mut channel);
+    commitment_scheme.commit(*fixed_root, &[], &mut channel);
     channel.mix_u32s(&[proof.log_size]);
     let trace_log_sizes = vec![proof.log_size; trace_column_count];
-    commitment_scheme.commit(commitments[1], &trace_log_sizes, &mut channel);
+    commitment_scheme.commit(*trace_root, &trace_log_sizes, &mut channel);
 
-    (commitment_scheme, channel)
+    Ok((commitment_scheme, channel))
+}
+
+/// Root of one side's interaction tree.
+fn interaction_root(proof: &SystemProof) -> Result<Blake2sHash, VerificationError> {
+    proof
+        .stark_proof
+        .commitments
+        .get(2)
+        .copied()
+        .ok_or_else(|| {
+            VerificationError::InvalidStructure(
+                "precompile binding: the interaction commitment is missing".to_string(),
+            )
+        })
 }
 
 /// Finishes one side after the caller binds the joint transcript prefix.
@@ -415,11 +436,7 @@ fn verify_system(
 
     // One secure column (4 base columns) of LogUp fractions.
     let interaction_log_sizes = vec![proof.log_size; 4];
-    commitment_scheme.commit(
-        proof.stark_proof.commitments[2],
-        &interaction_log_sizes,
-        channel,
-    );
+    commitment_scheme.commit(interaction_root(&proof)?, &interaction_log_sizes, channel);
 
     let relations = BindingRelations {
         value: value.clone(),
@@ -435,7 +452,7 @@ fn verify_system(
                 },
                 proof.claimed_sum,
             );
-            verify(
+            verify_stark(
                 &[&component],
                 channel,
                 &mut commitment_scheme,
@@ -452,7 +469,7 @@ fn verify_system(
                 },
                 proof.claimed_sum,
             );
-            verify(
+            verify_stark(
                 &[&component],
                 channel,
                 &mut commitment_scheme,
@@ -478,9 +495,9 @@ pub fn verify_binding(
     } = proof;
 
     let trace_column_count = binding_emit_dsl::prover_columns::BindingColumns::<()>::SIZE;
-    let (host_scheme, mut host_channel) = replay_system_commit(&host, config, trace_column_count);
+    let (host_scheme, mut host_channel) = replay_system_commit(&host, config, trace_column_count)?;
     let (precompile_scheme, mut precompile_channel) =
-        replay_system_commit(&precompile, config, trace_column_count);
+        replay_system_commit(&precompile, config, trace_column_count)?;
 
     let seed_host = host_channel.draw_secure_felt();
     let seed_precompile = precompile_channel.draw_secure_felt();
@@ -721,12 +738,12 @@ pub fn verify_hash_binding(
     } = proof;
 
     let (mut host_scheme, mut host_channel) =
-        replay_system_commit(&host, config, HashBindingColumns::<()>::SIZE);
+        replay_system_commit(&host, config, HashBindingColumns::<()>::SIZE)?;
     let (mut precompile_scheme, mut precompile_channel) = replay_system_commit(
         &precompile,
         config,
         air::trace::prover_columns::Poseidon2Columns::<()>::SIZE,
-    );
+    )?;
 
     let seed_host = host_channel.draw_secure_felt();
     let seed_precompile = precompile_channel.draw_secure_felt();
@@ -745,7 +762,7 @@ pub fn verify_hash_binding(
     bind_joint_interaction(&mut host_channel, seeds, joint_interaction);
     host_channel.mix_felts(&[host.claimed_sum]);
     host_scheme.commit(
-        host.stark_proof.commitments[2],
+        interaction_root(&host)?,
         &[host.log_size; 4],
         &mut host_channel,
     );
@@ -758,7 +775,7 @@ pub fn verify_hash_binding(
         },
         host.claimed_sum,
     );
-    verify(
+    verify_stark(
         &[&host_component],
         &mut host_channel,
         &mut host_scheme,
@@ -770,7 +787,7 @@ pub fn verify_hash_binding(
     bind_joint_interaction(&mut precompile_channel, seeds, joint_interaction);
     precompile_channel.mix_felts(&[precompile.claimed_sum]);
     precompile_scheme.commit(
-        precompile.stark_proof.commitments[2],
+        interaction_root(&precompile)?,
         &[precompile.log_size; 8],
         &mut precompile_channel,
     );
@@ -783,7 +800,7 @@ pub fn verify_hash_binding(
         },
         precompile.claimed_sum,
     );
-    verify(
+    verify_stark(
         &[&precompile_component],
         &mut precompile_channel,
         &mut precompile_scheme,
@@ -941,9 +958,11 @@ mod tests {
         precompile: &SystemProof,
         precompile_columns: usize,
     ) -> u64 {
-        let (_, mut host_channel) = replay_system_commit(host, config(), host_columns);
+        let (_, mut host_channel) = replay_system_commit(host, config(), host_columns)
+            .expect("honest proofs have commitments");
         let (_, mut precompile_channel) =
-            replay_system_commit(precompile, config(), precompile_columns);
+            replay_system_commit(precompile, config(), precompile_columns)
+                .expect("honest proofs have commitments");
         let seeds = [
             host_channel.draw_secure_felt(),
             precompile_channel.draw_secure_felt(),

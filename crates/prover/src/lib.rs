@@ -27,6 +27,7 @@ pub mod poseidon2_precompile;
 pub mod precompile;
 pub mod preprocessed;
 pub mod program_binding;
+pub mod proof_shape;
 pub mod prover;
 pub mod public_boundary;
 pub mod public_checks;
