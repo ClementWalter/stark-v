@@ -6,17 +6,15 @@
 //! circuit-lowering rows bind their operands and result through a fixed
 //! preprocessing schedule and `wire`.
 
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 
 use crate::circuit::Qm31MulScheduleRow;
+use crate::fixed_columns::fixed_columns;
 use crate::relations::{RecursionRelations, SharedPrimitiveRelations};
 use crate::wire::ProofKind;
 
@@ -47,30 +45,38 @@ impl Qm31MulPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..18)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (mode, rows) in self.rows.iter().enumerate() {
-            let offset = mode * 6;
-            for (index, row) in rows.iter().copied().enumerate() {
-                columns[offset][index] = 1;
-                columns[offset + 1][index] = row.circuit_id;
-                columns[offset + 2][index] = row.node_id;
-                columns[offset + 3][index] = row.lhs_id;
-                columns[offset + 4][index] = row.rhs_id;
-                columns[offset + 5][index] = row.uses;
+        fixed_columns(self.fixed_rows(), self.log_size)
+    }
+
+    /// The three mode schedules side by side; shorter modes pad with zeros.
+    fn fixed_rows(&self) -> impl Iterator<Item = Qm31MulFixedRow> + '_ {
+        let len = self.rows.iter().map(Vec::len).max().unwrap_or(0);
+        (0..len).map(|index| {
+            let [segment, binary, empty] = self
+                .rows
+                .each_ref()
+                .map(|rows| rows.get(index).copied().unwrap_or_default());
+            Qm31MulFixedRow {
+                segment_mask: u32::from(index < self.rows[0].len()),
+                segment_circuit_id: segment.circuit_id,
+                segment_node_id: segment.node_id,
+                segment_lhs_id: segment.lhs_id,
+                segment_rhs_id: segment.rhs_id,
+                segment_uses: segment.uses,
+                binary_mask: u32::from(index < self.rows[1].len()),
+                binary_circuit_id: binary.circuit_id,
+                binary_node_id: binary.node_id,
+                binary_lhs_id: binary.lhs_id,
+                binary_rhs_id: binary.rhs_id,
+                binary_uses: binary.uses,
+                empty_mask: u32::from(index < self.rows[2].len()),
+                empty_circuit_id: empty.circuit_id,
+                empty_node_id: empty.node_id,
+                empty_lhs_id: empty.lhs_id,
+                empty_rhs_id: empty.rhs_id,
+                empty_uses: empty.uses,
             }
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        })
     }
 }
 

@@ -14,14 +14,12 @@ use air::digest::{Digest8, M31Word};
 use air::poseidon2::{T, poseidon2_traced_state};
 use air::trace::Poseidon2Table;
 use prover::relations::Relations;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::{BaseField, P};
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::{CanonicCoset, MAX_CIRCLE_DOMAIN_LOG_SIZE};
+use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 use stwo::core::vcs_lifted::verifier::PACKED_LEAF_SIZE;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -31,6 +29,11 @@ use super::control_air::{
     ControlRelations, LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID,
     RIGHT_RECURSION_VERIFIER_ID, SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
+use fri_merkle_anchor_dsl::FriMerkleAnchorFixedRow;
+use fri_merkle_leaf_dsl::{FriMerkleLeafFixedChunk, FriMerkleLeafFixedRow};
+use fri_merkle_node_dsl::FriMerkleNodeFixedRow;
+
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::merkle_root_air::{MerkleRootError, fri_tree_id};
 use super::protocol::{FixedProofShape, PcsParameterError, ProofShapeError, fri_query_path_depth};
@@ -48,51 +51,6 @@ const DIGEST_WORDS: usize = RATE;
 const SECURE_WORDS: usize = 4;
 const LEAF_TAG: u32 = 1;
 const MIN_LOG_SIZE: u32 = 4;
-
-const LEAF_ROW_MASK_COLUMN: usize = 0;
-const LEAF_SEGMENT_MASK_COLUMN: usize = 1;
-const LEAF_BINARY_MASK_COLUMN: usize = 2;
-const LEAF_VERIFIER_ID_COLUMN: usize = 3;
-const LEAF_LAYER_COLUMN: usize = 4;
-const LEAF_QUERY_COLUMN: usize = 5;
-const LEAF_PACKED_INDEX_COLUMN: usize = 6;
-const LEAF_COUNT_COLUMN: usize = 7;
-const LEAF_LOCAL_ROOT_MASK_COLUMN: usize = 8;
-const LEAF_TREE_ID_COLUMN: usize = 9;
-const LEAF_TREE_HEIGHT_COLUMN: usize = 10;
-const LEAF_STEP_COLUMN: usize = 11;
-const LEAF_FIRST_MASK_COLUMN: usize = 12;
-const LEAF_LAST_MASK_COLUMN: usize = 13;
-const LEAF_CHUNKS_START: usize = 14;
-const LEAF_CHUNK_COLUMNS: usize = 4;
-const LEAF_MERKLE_ENDPOINT_MASK_COLUMN: usize = LEAF_CHUNKS_START + RATE * LEAF_CHUNK_COLUMNS;
-const LEAF_LOCAL_ROOT_ENDPOINT_MASK_COLUMN: usize = LEAF_MERKLE_ENDPOINT_MASK_COLUMN + 1;
-const LEAF_PREPROCESSED_COLUMN_COUNT: usize = LEAF_LOCAL_ROOT_ENDPOINT_MASK_COLUMN + 1;
-
-const NODE_ROW_MASK_COLUMN: usize = 0;
-const NODE_SEGMENT_MASK_COLUMN: usize = 1;
-const NODE_BINARY_MASK_COLUMN: usize = 2;
-const NODE_TREE_ID_COLUMN: usize = 3;
-const NODE_DEPTH_COLUMN: usize = 4;
-const NODE_LOCAL_ROOT_MASK_COLUMN: usize = 5;
-const NODE_PREPROCESSED_COLUMN_COUNT: usize = 6;
-
-const ANCHOR_ROW_MASK_COLUMN: usize = 0;
-const ANCHOR_SEGMENT_MASK_COLUMN: usize = 1;
-const ANCHOR_BINARY_MASK_COLUMN: usize = 2;
-const ANCHOR_VERIFIER_ID_COLUMN: usize = 3;
-const ANCHOR_LAYER_COLUMN: usize = 4;
-const ANCHOR_QUERY_COLUMN: usize = 5;
-const ANCHOR_TREE_ID_COLUMN: usize = 6;
-const ANCHOR_PATH_DEPTH_COLUMN: usize = 7;
-const ANCHOR_LEAF_COUNT_COLUMN: usize = 8;
-const ANCHOR_CONTROL_SEQUENCE_COLUMN: usize = 9;
-const ANCHOR_CONTROL_TAG_COLUMN: usize = 10;
-const ANCHOR_CONTROL_ARG_0_COLUMN: usize = 11;
-const ANCHOR_CONTROL_ARG_1_COLUMN: usize = 12;
-const ANCHOR_CONTROL_ARG_2_COLUMN: usize = 13;
-const ANCHOR_CONTROL_ARG_3_COLUMN: usize = 14;
-const ANCHOR_PREPROCESSED_COLUMN_COUNT: usize = 15;
 
 // One chained leaf sponge state: verifier, layer, query, packed leaf, step, state.
 relation!(FriMerkleLeafStateRelation, 21);
@@ -132,55 +90,14 @@ impl FriMerkleRelations {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum LeafChunkSource {
-    Value { offset: u32, word: u32 },
-    Constant(u32),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct LeafRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    layer: u32,
-    query: u32,
-    packed_index: u32,
-    leaf_count: u32,
-    tree_id: u32,
-    tree_height: u32,
-    step: u32,
-    first: bool,
-    last: bool,
-    chunks: [LeafChunkSource; RATE],
-}
-
+/// One local-subtree node and the opening coordinates of its children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct NodeRow {
-    segment_mask: u32,
-    binary_mask: u32,
+    fixed: FriMerkleNodeFixedRow,
     verifier_id: u32,
     layer: u32,
     query: u32,
-    tree_id: u32,
-    depth: u32,
     relative_index: u32,
-    local_root: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct AnchorRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    layer: u32,
-    query: u32,
-    tree_id: u32,
-    path_depth: u32,
-    leaf_count: u32,
-    control_sequence: u32,
-    control_tag: u32,
-    control_args: [u32; 4],
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -199,9 +116,9 @@ pub struct FriMerklePreprocessed {
     leaf_log_size: u32,
     node_log_size: u32,
     anchor_log_size: u32,
-    leaf_rows: Vec<LeafRow>,
+    leaf_rows: Vec<FriMerkleLeafFixedRow>,
     node_rows: Vec<NodeRow>,
-    anchor_rows: Vec<AnchorRow>,
+    anchor_rows: Vec<FriMerkleAnchorFixedRow>,
     vm_query_count: usize,
     vm_layer_count: usize,
     poseidon2_query_count: usize,
@@ -326,80 +243,22 @@ impl FriMerklePreprocessed {
     pub fn gen_leaf_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let mut columns = zero_columns(LEAF_PREPROCESSED_COLUMN_COUNT, self.leaf_log_size);
-        for (index, row) in self.leaf_rows.iter().copied().enumerate() {
-            columns[LEAF_ROW_MASK_COLUMN][index] = 1;
-            columns[LEAF_SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[LEAF_BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[LEAF_VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[LEAF_LAYER_COLUMN][index] = row.layer;
-            columns[LEAF_QUERY_COLUMN][index] = row.query;
-            columns[LEAF_PACKED_INDEX_COLUMN][index] = row.packed_index;
-            columns[LEAF_COUNT_COLUMN][index] = row.leaf_count;
-            columns[LEAF_LOCAL_ROOT_MASK_COLUMN][index] = u32::from(row.leaf_count == 1);
-            columns[LEAF_TREE_ID_COLUMN][index] = row.tree_id;
-            columns[LEAF_TREE_HEIGHT_COLUMN][index] = row.tree_height;
-            columns[LEAF_STEP_COLUMN][index] = row.step;
-            columns[LEAF_FIRST_MASK_COLUMN][index] = u32::from(row.first);
-            columns[LEAF_LAST_MASK_COLUMN][index] = u32::from(row.last);
-            for (slot, source) in row.chunks.into_iter().enumerate() {
-                let start = leaf_chunk_column(slot);
-                match source {
-                    LeafChunkSource::Value { offset, word } => {
-                        columns[start][index] = 1;
-                        columns[start + 1][index] = offset;
-                        columns[start + 2][index] = word;
-                    }
-                    LeafChunkSource::Constant(value) => columns[start + 3][index] = value,
-                }
-            }
-            // Endpoint masks keep relation multiplicities within the DSL's
-            // degree budget while fixing the same trusted schedule predicate.
-            columns[LEAF_MERKLE_ENDPOINT_MASK_COLUMN][index] =
-                u32::from(row.last && row.leaf_count != 1);
-            columns[LEAF_LOCAL_ROOT_ENDPOINT_MASK_COLUMN][index] =
-                u32::from(row.last && row.leaf_count == 1);
-        }
-        into_evaluations(columns, self.leaf_log_size)
+        fixed_columns(self.leaf_rows.iter().copied(), self.leaf_log_size)
     }
 
     pub fn gen_node_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let mut columns = zero_columns(NODE_PREPROCESSED_COLUMN_COUNT, self.node_log_size);
-        for (index, row) in self.node_rows.iter().copied().enumerate() {
-            columns[NODE_ROW_MASK_COLUMN][index] = 1;
-            columns[NODE_SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[NODE_BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[NODE_TREE_ID_COLUMN][index] = row.tree_id;
-            columns[NODE_DEPTH_COLUMN][index] = row.depth;
-            columns[NODE_LOCAL_ROOT_MASK_COLUMN][index] = u32::from(row.local_root);
-        }
-        into_evaluations(columns, self.node_log_size)
+        fixed_columns(
+            self.node_rows.iter().map(|row| row.fixed),
+            self.node_log_size,
+        )
     }
 
     pub fn gen_anchor_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let mut columns = zero_columns(ANCHOR_PREPROCESSED_COLUMN_COUNT, self.anchor_log_size);
-        for (index, row) in self.anchor_rows.iter().copied().enumerate() {
-            columns[ANCHOR_ROW_MASK_COLUMN][index] = 1;
-            columns[ANCHOR_SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[ANCHOR_BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[ANCHOR_VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[ANCHOR_LAYER_COLUMN][index] = row.layer;
-            columns[ANCHOR_QUERY_COLUMN][index] = row.query;
-            columns[ANCHOR_TREE_ID_COLUMN][index] = row.tree_id;
-            columns[ANCHOR_PATH_DEPTH_COLUMN][index] = row.path_depth;
-            columns[ANCHOR_LEAF_COUNT_COLUMN][index] = row.leaf_count;
-            columns[ANCHOR_CONTROL_SEQUENCE_COLUMN][index] = row.control_sequence;
-            columns[ANCHOR_CONTROL_TAG_COLUMN][index] = row.control_tag;
-            columns[ANCHOR_CONTROL_ARG_0_COLUMN][index] = row.control_args[0];
-            columns[ANCHOR_CONTROL_ARG_1_COLUMN][index] = row.control_args[1];
-            columns[ANCHOR_CONTROL_ARG_2_COLUMN][index] = row.control_args[2];
-            columns[ANCHOR_CONTROL_ARG_3_COLUMN][index] = row.control_args[3];
-        }
-        into_evaluations(columns, self.anchor_log_size)
+        fixed_columns(self.anchor_rows.iter().copied(), self.anchor_log_size)
     }
 }
 
@@ -477,9 +336,9 @@ fn validated_geometry<const N_TABLES: usize, const N_TREES: usize, const N_FRI_L
 
 #[allow(clippy::too_many_arguments)]
 fn append_lane_rows(
-    leaf_rows: &mut Vec<LeafRow>,
+    leaf_rows: &mut Vec<FriMerkleLeafFixedRow>,
     node_rows: &mut Vec<NodeRow>,
-    anchor_rows: &mut Vec<AnchorRow>,
+    anchor_rows: &mut Vec<FriMerkleAnchorFixedRow>,
     plan: &VerifierControlPlan,
     geometry: &ValidatedGeometry,
     verifier_id: u32,
@@ -511,7 +370,8 @@ fn append_lane_rows(
             };
             let control_sequence = control_sequence(plan, control)?;
             let encoded = control.encode();
-            anchor_rows.push(AnchorRow {
+            anchor_rows.push(FriMerkleAnchorFixedRow {
+                row_mask: 1,
                 segment_mask,
                 binary_mask,
                 verifier_id,
@@ -522,7 +382,7 @@ fn append_lane_rows(
                 leaf_count: geometry.leaf_count,
                 control_sequence,
                 control_tag: encoded.tag(),
-                control_args: encoded.args(),
+                control_arg: encoded.args(),
             });
             // Bottom-up order lets witness generation derive every parent
             // immediately from already materialized children.
@@ -534,21 +394,24 @@ fn append_lane_rows(
                 )?;
                 for relative_index in 0..1_u32 << local_depth {
                     node_rows.push(NodeRow {
-                        segment_mask,
-                        binary_mask,
+                        fixed: FriMerkleNodeFixedRow {
+                            row_mask: 1,
+                            segment_mask,
+                            binary_mask,
+                            tree_id,
+                            depth,
+                            local_root_mask: u32::from(local_depth == 0),
+                        },
                         verifier_id,
                         layer: layer_u32,
                         query: query_u32,
-                        tree_id,
-                        depth,
                         relative_index,
-                        local_root: local_depth == 0,
                     });
                 }
             }
             for packed_index in 0..geometry.leaf_count {
                 for step in 0..hash_steps {
-                    let mut chunks = [LeafChunkSource::Constant(0); RATE];
+                    let mut chunks = [FriMerkleLeafFixedChunk::default(); RATE];
                     for (slot, chunk) in chunks.iter_mut().enumerate() {
                         let stream_index = step
                             .checked_mul(RATE as u32)
@@ -565,17 +428,25 @@ fn append_lane_rows(
                                 .ok_or(FriMerkleError::ArithmeticOverflow {
                                     field: "FRI value offset",
                                 })?;
-                            LeafChunkSource::Value {
+                            FriMerkleLeafFixedChunk {
+                                source_mask: 1,
                                 offset,
                                 word: stream_index % SECURE_WORDS as u32,
+                                constant: 0,
                             }
                         } else if stream_index == semantic_words {
-                            LeafChunkSource::Constant(1)
+                            FriMerkleLeafFixedChunk {
+                                constant: 1,
+                                ..Default::default()
+                            }
                         } else {
-                            LeafChunkSource::Constant(0)
+                            FriMerkleLeafFixedChunk::default()
                         };
                     }
-                    leaf_rows.push(LeafRow {
+                    let last = step + 1 == hash_steps;
+                    let local_root = geometry.leaf_count == 1;
+                    leaf_rows.push(FriMerkleLeafFixedRow {
+                        row_mask: 1,
                         segment_mask,
                         binary_mask,
                         verifier_id,
@@ -586,9 +457,14 @@ fn append_lane_rows(
                         tree_id,
                         tree_height: geometry.tree_height,
                         step,
-                        first: step == 0,
-                        last: step + 1 == hash_steps,
-                        chunks,
+                        local_root_mask: u32::from(local_root),
+                        first_mask: u32::from(step == 0),
+                        last_mask: u32::from(last),
+                        chunk: chunks,
+                        // Endpoint masks keep relation multiplicities within
+                        // the DSL's degree budget.
+                        merkle_endpoint_mask: u32::from(last && !local_root),
+                        local_root_endpoint_mask: u32::from(last && local_root),
                     });
                 }
             }
@@ -635,32 +511,6 @@ fn canonical_usize(field: &'static str, value: usize) -> Result<u32, FriMerkleEr
     M31Word::try_from(value)
         .map(M31Word::as_u32)
         .map_err(|_| FriMerkleError::IndexNotCanonical { field, value })
-}
-
-fn zero_columns(count: usize, log_size: u32) -> Vec<AlignedVec<u32>> {
-    let size = 1_usize << log_size;
-    (0..count)
-        .map(|_| {
-            let mut column = AlignedVec::with_capacity(size);
-            column.resize(size, 0);
-            column
-        })
-        .collect()
-}
-
-fn into_evaluations(
-    columns: Vec<AlignedVec<u32>>,
-    log_size: u32,
-) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-    let domain = CanonicCoset::new(log_size).circle_domain();
-    columns
-        .into_iter()
-        .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-        .collect()
-}
-
-const fn leaf_chunk_column(slot: usize) -> usize {
-    LEAF_CHUNKS_START + slot * LEAF_CHUNK_COLUMNS
 }
 
 /// Relations used by the macro-generated FRI leaf component.
@@ -716,38 +566,12 @@ mod fri_merkle_leaf_dsl {
             step: "recursion_fri_merkle_leaf_step",
             first_mask: "recursion_fri_merkle_leaf_first_mask",
             last_mask: "recursion_fri_merkle_leaf_last_mask",
-            chunk_0_source_mask: "recursion_fri_merkle_leaf_chunk_0_source_mask",
-            chunk_0_offset: "recursion_fri_merkle_leaf_chunk_0_offset",
-            chunk_0_word: "recursion_fri_merkle_leaf_chunk_0_word",
-            chunk_0_constant: "recursion_fri_merkle_leaf_chunk_0_constant",
-            chunk_1_source_mask: "recursion_fri_merkle_leaf_chunk_1_source_mask",
-            chunk_1_offset: "recursion_fri_merkle_leaf_chunk_1_offset",
-            chunk_1_word: "recursion_fri_merkle_leaf_chunk_1_word",
-            chunk_1_constant: "recursion_fri_merkle_leaf_chunk_1_constant",
-            chunk_2_source_mask: "recursion_fri_merkle_leaf_chunk_2_source_mask",
-            chunk_2_offset: "recursion_fri_merkle_leaf_chunk_2_offset",
-            chunk_2_word: "recursion_fri_merkle_leaf_chunk_2_word",
-            chunk_2_constant: "recursion_fri_merkle_leaf_chunk_2_constant",
-            chunk_3_source_mask: "recursion_fri_merkle_leaf_chunk_3_source_mask",
-            chunk_3_offset: "recursion_fri_merkle_leaf_chunk_3_offset",
-            chunk_3_word: "recursion_fri_merkle_leaf_chunk_3_word",
-            chunk_3_constant: "recursion_fri_merkle_leaf_chunk_3_constant",
-            chunk_4_source_mask: "recursion_fri_merkle_leaf_chunk_4_source_mask",
-            chunk_4_offset: "recursion_fri_merkle_leaf_chunk_4_offset",
-            chunk_4_word: "recursion_fri_merkle_leaf_chunk_4_word",
-            chunk_4_constant: "recursion_fri_merkle_leaf_chunk_4_constant",
-            chunk_5_source_mask: "recursion_fri_merkle_leaf_chunk_5_source_mask",
-            chunk_5_offset: "recursion_fri_merkle_leaf_chunk_5_offset",
-            chunk_5_word: "recursion_fri_merkle_leaf_chunk_5_word",
-            chunk_5_constant: "recursion_fri_merkle_leaf_chunk_5_constant",
-            chunk_6_source_mask: "recursion_fri_merkle_leaf_chunk_6_source_mask",
-            chunk_6_offset: "recursion_fri_merkle_leaf_chunk_6_offset",
-            chunk_6_word: "recursion_fri_merkle_leaf_chunk_6_word",
-            chunk_6_constant: "recursion_fri_merkle_leaf_chunk_6_constant",
-            chunk_7_source_mask: "recursion_fri_merkle_leaf_chunk_7_source_mask",
-            chunk_7_offset: "recursion_fri_merkle_leaf_chunk_7_offset",
-            chunk_7_word: "recursion_fri_merkle_leaf_chunk_7_word",
-            chunk_7_constant: "recursion_fri_merkle_leaf_chunk_7_constant",
+            chunk: [{
+                source_mask: "recursion_fri_merkle_leaf_chunk_{}_source_mask",
+                offset: "recursion_fri_merkle_leaf_chunk_{}_offset",
+                word: "recursion_fri_merkle_leaf_chunk_{}_word",
+                constant: "recursion_fri_merkle_leaf_chunk_{}_constant",
+            }; 8],
             merkle_endpoint_mask: "recursion_fri_merkle_leaf_merkle_endpoint_mask",
             local_root_endpoint_mask: "recursion_fri_merkle_leaf_local_root_endpoint_mask",
         },
@@ -1113,10 +937,7 @@ mod fri_merkle_anchor_dsl {
             leaf_count: "recursion_fri_merkle_anchor_leaf_count",
             control_sequence: "recursion_fri_merkle_anchor_control_sequence",
             control_tag: "recursion_fri_merkle_anchor_control_tag",
-            control_arg_0: "recursion_fri_merkle_anchor_control_arg_0",
-            control_arg_1: "recursion_fri_merkle_anchor_control_arg_1",
-            control_arg_2: "recursion_fri_merkle_anchor_control_arg_2",
-            control_arg_3: "recursion_fri_merkle_anchor_control_arg_3",
+            control_arg: ["recursion_fri_merkle_anchor_control_arg_{}"; 4],
         },
         embedded_params: [segment_active, binary_active, fri_merkle_kind],
 
@@ -1669,28 +1490,30 @@ fn push_fri_leaves(
             continue;
         };
         let query_opening = opening_query(opening, row.verifier_id, row.layer, row.query)?;
-        if row.first {
+        if row.first_mask == 1 {
             state = [0; T];
             state[T - 1] = LEAF_TAG;
         }
-        let chunks = row.chunks.map(|source| match source {
-            LeafChunkSource::Value { offset, word } => query_opening
+        let chunks = row.chunk.map(|chunk| {
+            if chunk.source_mask == 0 {
+                return Ok(chunk.constant);
+            }
+            query_opening
                 .values
-                .get(offset as usize)
-                .and_then(|value| value.words().get(word as usize))
+                .get(chunk.offset as usize)
+                .and_then(|value| value.words().get(chunk.word as usize))
                 .copied()
                 .map(M31Word::as_u32)
                 .ok_or(FriMerkleError::QueryValueMissing {
                     verifier_id: row.verifier_id,
                     layer: row.layer,
                     query: row.query,
-                    offset,
-                    word,
-                }),
-            LeafChunkSource::Constant(value) => Ok(value),
+                    offset: chunk.offset,
+                    word: chunk.word,
+                })
         });
         let chunks = transpose_array(chunks)?;
-        let position = if row.last {
+        let position = if row.last_mask == 1 {
             routed_root_position(
                 query_preprocessed,
                 opening,
@@ -1715,7 +1538,7 @@ fn push_fri_leaves(
         values.extend(output);
         table.push_row(&values);
 
-        if row.last {
+        if row.last_mask == 1 {
             let index = checked_mul_add_index(
                 "FRI packed leaf index",
                 position,
@@ -1761,7 +1584,7 @@ fn push_fri_nodes(
             row.layer,
             row.query,
         )?;
-        let local_depth = row.depth.checked_sub(geometry.path_depth).ok_or(
+        let local_depth = row.fixed.depth.checked_sub(geometry.path_depth).ok_or(
             FriMerkleError::ArithmeticOverflow {
                 field: "FRI local node depth",
             },
@@ -1772,12 +1595,13 @@ fn push_fri_nodes(
             local_depth,
             row.relative_index,
         )?;
-        let child_depth = row
-            .depth
-            .checked_add(1)
-            .ok_or(FriMerkleError::ArithmeticOverflow {
-                field: "FRI child node depth",
-            })?;
+        let child_depth =
+            row.fixed
+                .depth
+                .checked_add(1)
+                .ok_or(FriMerkleError::ArithmeticOverflow {
+                    field: "FRI child node depth",
+                })?;
         let left_index = index
             .checked_mul(2)
             .ok_or(FriMerkleError::ArithmeticOverflow {
@@ -1821,7 +1645,7 @@ fn push_fri_nodes(
                 verifier_id: row.verifier_id,
                 layer: row.layer,
                 query: row.query,
-                depth: row.depth,
+                depth: row.fixed.depth,
                 index,
             },
             parent,
@@ -2145,6 +1969,8 @@ mod tests {
     use stwo_constraint_framework::{
         FrameworkEval, Relation, TraceLocationAllocator, assert_constraints_on_polys,
     };
+
+    use stwo::core::poly::circle::CanonicCoset;
 
     use super::*;
     use crate::kernel::VerifierProgramSpec;
@@ -2768,7 +2594,7 @@ mod tests {
             .leaf_rows
             .iter()
             .enumerate()
-            .filter(|(_, row)| row.verifier_id == SEGMENT_VERIFIER_ID && row.last)
+            .filter(|(_, row)| row.verifier_id == SEGMENT_VERIFIER_ID && row.last_mask == 1)
             .map(|(row, _)| {
                 Poseidon2M31Hash([
                     leaf.output_0[row],
@@ -2923,7 +2749,7 @@ mod tests {
                     .preprocessing
                     .leaf_rows
                     .iter()
-                    .position(|row| row.segment_mask == 1 && row.last)
+                    .position(|row| row.segment_mask == 1 && row.last_mask == 1)
                     .expect("fixture has an active final leaf row");
                 materialized.leaf.position[row] += 1;
             }
@@ -3081,10 +2907,10 @@ mod tests {
                     M31::from(row.verifier_id),
                     M31::from(row.control_sequence),
                     M31::from(row.control_tag),
-                    M31::from(row.control_args[0]),
-                    M31::from(row.control_args[1]),
-                    M31::from(row.control_args[2]),
-                    M31::from(row.control_args[3]),
+                    M31::from(row.control_arg[0]),
+                    M31::from(row.control_arg[1]),
+                    M31::from(row.control_arg[2]),
+                    M31::from(row.control_arg[3]),
                 ]);
                 let commitment = opening.layers[row.layer as usize].commitment;
                 let mut root_tuple = vec![M31::from(row.tree_id), M31::from(0), M31::from(0)];

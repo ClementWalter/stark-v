@@ -13,13 +13,10 @@ use air::digest::{Digest8, M31Word};
 use air::poseidon2::{T, poseidon2_traced_state};
 use air::trace::Poseidon2Table;
 use prover::relations::Relations;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::{BaseField, P};
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -29,6 +26,7 @@ use super::control_air::{
     ControlRelations, LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID,
     RIGHT_RECURSION_VERIFIER_ID, SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::merkle_root_air::{MerkleRootError, trace_tree_id};
 use super::protocol::{FixedProofShape, PcsParameterError, ProofShapeError};
@@ -45,27 +43,6 @@ const RATE: usize = T / 2;
 const LEAF_TAG: u32 = 1;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const BINARY_MASK_COLUMN: usize = 2;
-const VERIFIER_ID_COLUMN: usize = 3;
-const TREE_COLUMN: usize = 4;
-const QUERY_COLUMN: usize = 5;
-const TREE_ID_COLUMN: usize = 6;
-const TREE_HEIGHT_COLUMN: usize = 7;
-const STEP_COLUMN: usize = 8;
-const FIRST_MASK_COLUMN: usize = 9;
-const LAST_MASK_COLUMN: usize = 10;
-const CONTROL_SEQUENCE_COLUMN: usize = 11;
-const CONTROL_TAG_COLUMN: usize = 12;
-const CONTROL_ARG_0_COLUMN: usize = 13;
-const CONTROL_ARG_1_COLUMN: usize = 14;
-const CONTROL_ARG_2_COLUMN: usize = 15;
-const CONTROL_ARG_3_COLUMN: usize = 16;
-const CHUNK_COLUMNS_START: usize = 17;
-const CHUNK_COLUMNS_PER_WORD: usize = 3;
-const PREPROCESSED_COLUMN_COUNT: usize = CHUNK_COLUMNS_START + RATE * CHUNK_COLUMNS_PER_WORD;
 
 // verifier, tree, query, step, and the complete Poseidon2 state.
 relation!(TraceLeafHashStateRelation, 20);
@@ -95,35 +72,18 @@ impl TraceMerkleRelations {
     }
 }
 
+/// One leaf-hash step and the queried-value index absorbed by each sourced chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ChunkSource {
-    Value { column: u32, flat_index: usize },
-    Constant(u32),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    tree: u32,
-    query: u32,
-    tree_id: u32,
-    tree_height: u32,
-    step: u32,
-    first: bool,
-    last: bool,
-    control_sequence: u32,
-    control_tag: u32,
-    control_args: [u32; 4],
-    chunks: [ChunkSource; RATE],
+struct LeafRow {
+    fixed: TraceMerkleLeafFixedRow,
+    queried_value: [Option<usize>; RATE],
 }
 
 /// Trusted leaf streams for both segment constituents and recursion children.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TraceMerklePreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<LeafRow>,
     vm_queried_value_count: usize,
     vm_query_count: usize,
     poseidon2_queried_value_count: usize,
@@ -241,48 +201,7 @@ impl TraceMerklePreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[TREE_COLUMN][index] = row.tree;
-            columns[QUERY_COLUMN][index] = row.query;
-            columns[TREE_ID_COLUMN][index] = row.tree_id;
-            columns[TREE_HEIGHT_COLUMN][index] = row.tree_height;
-            columns[STEP_COLUMN][index] = row.step;
-            columns[FIRST_MASK_COLUMN][index] = u32::from(row.first);
-            columns[LAST_MASK_COLUMN][index] = u32::from(row.last);
-            columns[CONTROL_SEQUENCE_COLUMN][index] = row.control_sequence;
-            columns[CONTROL_TAG_COLUMN][index] = row.control_tag;
-            columns[CONTROL_ARG_0_COLUMN][index] = row.control_args[0];
-            columns[CONTROL_ARG_1_COLUMN][index] = row.control_args[1];
-            columns[CONTROL_ARG_2_COLUMN][index] = row.control_args[2];
-            columns[CONTROL_ARG_3_COLUMN][index] = row.control_args[3];
-            for (slot, source) in row.chunks.into_iter().enumerate() {
-                let start = chunk_column(slot);
-                match source {
-                    ChunkSource::Value { column, .. } => {
-                        columns[start][index] = 1;
-                        columns[start + 1][index] = column;
-                    }
-                    ChunkSource::Constant(value) => columns[start + 2][index] = value,
-                }
-            }
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().map(|row| row.fixed), self.log_size)
     }
 }
 
@@ -404,7 +323,7 @@ fn validate_profile<const N_TABLES: usize, const N_TREES: usize, const N_FRI_LAY
 
 #[allow(clippy::too_many_arguments)]
 fn append_lane_rows(
-    rows: &mut Vec<PreprocessedRow>,
+    rows: &mut Vec<LeafRow>,
     plan: &VerifierControlPlan,
     column_log_sizes: &[Vec<u32>],
     tree_heights: &[u32],
@@ -437,13 +356,14 @@ fn append_lane_rows(
             let control_sequence = control_sequence(plan, control)?;
             let encoded = control.encode();
             for step in 0..row_count {
-                let mut chunks = [ChunkSource::Constant(0); RATE];
+                let mut chunks = [TraceMerkleLeafFixedChunk::default(); RATE];
+                let mut queried_value = [None; RATE];
                 for (slot, chunk) in chunks.iter_mut().enumerate() {
                     let stream_index = step
                         .checked_mul(RATE)
                         .and_then(|start| start.checked_add(slot))
                         .ok_or(TraceMerkleError::RowCountOverflow)?;
-                    *chunk = if let Some(&column) = order.get(stream_index) {
+                    if let Some(&column) = order.get(stream_index) {
                         let flat_index = tree_offset
                             .checked_add(column)
                             .and_then(|column| column.checked_mul(query_count))
@@ -451,17 +371,15 @@ fn append_lane_rows(
                             .ok_or(TraceMerkleError::ArithmeticOverflow {
                                 field: "queried value index",
                             })?;
-                        ChunkSource::Value {
-                            column: canonical_usize("tree column", column)?,
-                            flat_index,
-                        }
+                        chunk.source_mask = 1;
+                        chunk.column = canonical_usize("tree column", column)?;
+                        queried_value[slot] = Some(flat_index);
                     } else if stream_index == columns.len() {
-                        ChunkSource::Constant(1)
-                    } else {
-                        ChunkSource::Constant(0)
-                    };
+                        chunk.constant = 1;
+                    }
                 }
-                rows.push(PreprocessedRow {
+                let fixed = TraceMerkleLeafFixedRow {
+                    row_mask: 1,
                     segment_mask,
                     binary_mask,
                     verifier_id,
@@ -471,12 +389,16 @@ fn append_lane_rows(
                         .map_err(TraceMerkleError::TreeNamespace)?,
                     tree_height: *tree_height,
                     step: canonical_usize("leaf hash step", step)?,
-                    first: step == 0,
-                    last: step + 1 == row_count,
+                    first: u32::from(step == 0),
+                    last: u32::from(step + 1 == row_count),
                     control_sequence,
                     control_tag: encoded.tag(),
-                    control_args: encoded.args(),
-                    chunks,
+                    control_arg: encoded.args(),
+                    chunk: chunks,
+                };
+                rows.push(LeafRow {
+                    fixed,
+                    queried_value,
                 });
             }
         }
@@ -515,10 +437,6 @@ fn canonical_usize(field: &'static str, value: usize) -> Result<u32, TraceMerkle
     M31Word::try_from(value)
         .map(M31Word::as_u32)
         .map_err(|_| TraceMerkleError::IndexNotCanonical { field, value })
-}
-
-const fn chunk_column(slot: usize) -> usize {
-    CHUNK_COLUMNS_START + slot * CHUNK_COLUMNS_PER_WORD
 }
 
 /// Relations used by the macro-generated trace-leaf hash component.
@@ -573,34 +491,12 @@ stwo_macros::define_air_fns! {
         last: "recursion_trace_leaf_last_mask",
         control_sequence: "recursion_trace_leaf_control_sequence",
         control_tag: "recursion_trace_leaf_control_tag",
-        control_arg_0: "recursion_trace_leaf_control_arg_0",
-        control_arg_1: "recursion_trace_leaf_control_arg_1",
-        control_arg_2: "recursion_trace_leaf_control_arg_2",
-        control_arg_3: "recursion_trace_leaf_control_arg_3",
-        chunk_0_source_mask: "recursion_trace_leaf_chunk_0_source_mask",
-        chunk_0_column: "recursion_trace_leaf_chunk_0_column",
-        chunk_0_constant: "recursion_trace_leaf_chunk_0_constant",
-        chunk_1_source_mask: "recursion_trace_leaf_chunk_1_source_mask",
-        chunk_1_column: "recursion_trace_leaf_chunk_1_column",
-        chunk_1_constant: "recursion_trace_leaf_chunk_1_constant",
-        chunk_2_source_mask: "recursion_trace_leaf_chunk_2_source_mask",
-        chunk_2_column: "recursion_trace_leaf_chunk_2_column",
-        chunk_2_constant: "recursion_trace_leaf_chunk_2_constant",
-        chunk_3_source_mask: "recursion_trace_leaf_chunk_3_source_mask",
-        chunk_3_column: "recursion_trace_leaf_chunk_3_column",
-        chunk_3_constant: "recursion_trace_leaf_chunk_3_constant",
-        chunk_4_source_mask: "recursion_trace_leaf_chunk_4_source_mask",
-        chunk_4_column: "recursion_trace_leaf_chunk_4_column",
-        chunk_4_constant: "recursion_trace_leaf_chunk_4_constant",
-        chunk_5_source_mask: "recursion_trace_leaf_chunk_5_source_mask",
-        chunk_5_column: "recursion_trace_leaf_chunk_5_column",
-        chunk_5_constant: "recursion_trace_leaf_chunk_5_constant",
-        chunk_6_source_mask: "recursion_trace_leaf_chunk_6_source_mask",
-        chunk_6_column: "recursion_trace_leaf_chunk_6_column",
-        chunk_6_constant: "recursion_trace_leaf_chunk_6_constant",
-        chunk_7_source_mask: "recursion_trace_leaf_chunk_7_source_mask",
-        chunk_7_column: "recursion_trace_leaf_chunk_7_column",
-        chunk_7_constant: "recursion_trace_leaf_chunk_7_constant",
+        control_arg: ["recursion_trace_leaf_control_arg_{}"; 4],
+        chunk: [{
+            source_mask: "recursion_trace_leaf_chunk_{}_source_mask",
+            column: "recursion_trace_leaf_chunk_{}_column",
+            constant: "recursion_trace_leaf_chunk_{}_constant",
+        }; 8],
     },
     embedded_params: [
         segment_active, binary_active, leaf_tag, trace_position_kind,
@@ -873,49 +769,51 @@ pub fn push_trace_merkle_leaves(
     let mut state = [0_u32; T];
     let mut claims = Vec::new();
     for row in &preprocessed.rows {
-        let opening = select_opening(witness, row.verifier_id)?;
+        let opening = select_opening(witness, row.fixed.verifier_id)?;
         let Some(opening) = opening else {
             table.push_row(&[0; 1 + 1 + T + RATE + T]);
             continue;
         };
-        if row.first {
+        if row.fixed.first == 1 {
             state = [0; T];
             state[T - 1] = LEAF_TAG;
         }
-        let chunks = row.chunks.map(|source| match source {
-            ChunkSource::Value { flat_index, .. } => opening
+        let chunks: [_; RATE] = core::array::from_fn(|slot| match row.queried_value[slot] {
+            Some(flat_index) => opening
                 .queried_values
                 .get(flat_index)
                 .copied()
                 .map(M31Word::as_u32)
                 .ok_or(TraceMerkleError::QueriedValueMissing {
-                    verifier_id: row.verifier_id,
+                    verifier_id: row.fixed.verifier_id,
                     index: flat_index,
                 }),
-            ChunkSource::Constant(value) => Ok(value),
+            None => Ok(row.fixed.chunk[slot].constant),
         });
         let chunks = transpose_array(chunks)?;
-        let position = if row.last {
-            let raw = opening.raw_queries.get(row.query as usize).copied().ok_or(
-                TraceMerkleError::RawQueryMissing {
-                    verifier_id: row.verifier_id,
-                    query: row.query,
-                },
-            )?;
+        let position = if row.fixed.last == 1 {
+            let raw = opening
+                .raw_queries
+                .get(row.fixed.query as usize)
+                .copied()
+                .ok_or(TraceMerkleError::RawQueryMissing {
+                    verifier_id: row.fixed.verifier_id,
+                    query: row.fixed.query,
+                })?;
             let (position, offset) = query_preprocessed
                 .evaluate_route(
-                    row.verifier_id,
+                    row.fixed.verifier_id,
                     QueryPositionKind::TraceTree,
-                    row.tree,
-                    row.query,
+                    row.fixed.tree,
+                    row.fixed.query,
                     raw,
                 )
                 .map_err(TraceMerkleError::QueryPosition)?;
             if offset != 0 {
                 return Err(TraceMerkleError::TraceOffsetNotZero {
-                    verifier_id: row.verifier_id,
-                    tree: row.tree,
-                    query: row.query,
+                    verifier_id: row.fixed.verifier_id,
+                    tree: row.fixed.tree,
+                    query: row.fixed.query,
                     offset,
                 });
             }
@@ -936,13 +834,13 @@ pub fn push_trace_merkle_leaves(
         values.extend(chunks);
         values.extend(output);
         table.push_row(&values);
-        if row.last {
+        if row.fixed.last == 1 {
             claims.push(TraceLeafClaim {
-                verifier_id: row.verifier_id,
-                tree: row.tree,
-                query: row.query,
-                tree_id: row.tree_id,
-                height: row.tree_height,
+                verifier_id: row.fixed.verifier_id,
+                tree: row.fixed.tree,
+                query: row.fixed.query,
+                tree_id: row.fixed.tree_id,
+                height: row.fixed.tree_height,
                 position,
                 digest: output[..RATE]
                     .try_into()
@@ -1441,6 +1339,7 @@ mod tests {
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
     use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
     use stwo::core::vcs_lifted::merkle_hasher::MerkleHasherLifted;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
 
@@ -1727,56 +1626,57 @@ mod tests {
             .iter()
             .enumerate()
             .filter(|(_, row)| match kind {
-                ProofKind::SegmentLeaf => row.segment_mask == 1,
-                ProofKind::BinaryNode => row.binary_mask == 1,
+                ProofKind::SegmentLeaf => row.fixed.segment_mask == 1,
+                ProofKind::BinaryNode => row.fixed.binary_mask == 1,
                 ProofKind::EmptyLeaf => false,
             })
             .fold(QM31::zero(), |sum, (row_index, row)| {
                 let value_terms =
-                    row.chunks
+                    row.fixed
+                        .chunk
                         .iter()
                         .enumerate()
-                        .fold(QM31::zero(), |sum, (slot, source)| {
-                            let ChunkSource::Value { column, .. } = source else {
+                        .fold(QM31::zero(), |sum, (slot, chunk)| {
+                            if chunk.source_mask == 0 {
                                 return sum;
-                            };
+                            }
                             let denominator: QM31 = trace_relations.value.combine(&[
-                                M31::from(row.verifier_id),
-                                M31::from(row.tree),
-                                M31::from(*column),
-                                M31::from(row.query),
+                                M31::from(row.fixed.verifier_id),
+                                M31::from(row.fixed.tree),
+                                M31::from(chunk.column),
+                                M31::from(row.fixed.query),
                                 M31::from(table_chunk(&table, slot, row_index)),
                             ]);
                             sum - denominator.inverse()
                         });
-                if !row.last {
+                if row.fixed.last == 0 {
                     return sum + value_terms;
                 }
                 let position = table.position[row_index];
                 let query_denominator: QM31 = query_relations.position.combine(&[
-                    M31::from(row.verifier_id),
+                    M31::from(row.fixed.verifier_id),
                     M31::from(QueryPositionKind::TraceTree.as_u32()),
-                    M31::from(row.tree),
-                    M31::from(row.query),
+                    M31::from(row.fixed.tree),
+                    M31::from(row.fixed.query),
                     M31::from(position),
                     M31::from(0),
                 ]);
                 let digest = table_digest(&table, row_index);
                 let mut leaf_tuple = vec![
-                    M31::from(row.tree_id),
-                    M31::from(row.tree_height),
+                    M31::from(row.fixed.tree_id),
+                    M31::from(row.fixed.tree_height),
                     M31::from(position),
                 ];
                 leaf_tuple.extend(digest.map(M31::from));
                 let leaf_denominator: QM31 = recursion_relations.merkle_node.combine(&leaf_tuple);
                 let control_denominator: QM31 = control_relations.step.combine(&[
-                    M31::from(row.verifier_id),
-                    M31::from(row.control_sequence),
-                    M31::from(row.control_tag),
-                    M31::from(row.control_args[0]),
-                    M31::from(row.control_args[1]),
-                    M31::from(row.control_args[2]),
-                    M31::from(row.control_args[3]),
+                    M31::from(row.fixed.verifier_id),
+                    M31::from(row.fixed.control_sequence),
+                    M31::from(row.fixed.control_tag),
+                    M31::from(row.fixed.control_arg[0]),
+                    M31::from(row.fixed.control_arg[1]),
+                    M31::from(row.fixed.control_arg[2]),
+                    M31::from(row.fixed.control_arg[3]),
                 ]);
                 sum + value_terms
                     + query_denominator.inverse()

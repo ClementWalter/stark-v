@@ -10,13 +10,10 @@
 use core::fmt;
 
 use air::digest::M31Word;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -26,6 +23,10 @@ use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
     SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
+use query_bits_dsl::QueryBitsFixedRow;
+use query_mapping_dsl::QueryMappingFixedRow;
+
 use super::protocol::{FixedProofShape, ProofShapeError, ValidatedPcsParameters};
 use super::verifier_randomness_air::{VerifierRandomnessKind, VerifierRandomnessRelations};
 use super::wire::ProofKind;
@@ -33,25 +34,6 @@ use super::wire::ProofKind;
 const M31_BITS: usize = 31;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-const RAW_ROW_MASK_COLUMN: usize = 0;
-const RAW_SEGMENT_MASK_COLUMN: usize = 1;
-const RAW_BINARY_MASK_COLUMN: usize = 2;
-const RAW_VERIFIER_ID_COLUMN: usize = 3;
-const RAW_QUERY_COLUMN: usize = 4;
-const RAW_USE_COUNT_COLUMN: usize = 5;
-const RAW_PREPROCESSED_COLUMN_COUNT: usize = 6;
-
-const MAPPING_ROW_MASK_COLUMN: usize = 0;
-const MAPPING_SEGMENT_MASK_COLUMN: usize = 1;
-const MAPPING_BINARY_MASK_COLUMN: usize = 2;
-const MAPPING_VERIFIER_ID_COLUMN: usize = 3;
-const MAPPING_KIND_COLUMN: usize = 4;
-const MAPPING_ITEM_COLUMN: usize = 5;
-const MAPPING_QUERY_COLUMN: usize = 6;
-const POSITION_WEIGHT_START_COLUMN: usize = 7;
-const OFFSET_WEIGHT_START_COLUMN: usize = POSITION_WEIGHT_START_COLUMN + M31_BITS;
-const MAPPING_PREPROCESSED_COLUMN_COUNT: usize = OFFSET_WEIGHT_START_COLUMN + M31_BITS;
 
 // Canonical query bits: verifier, raw-query index, and all 31 bits.
 relation!(QueryBitsRelation, 33);
@@ -103,32 +85,11 @@ impl QueryPositionKind {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct RawRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    query: u32,
-    use_count: u32,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct MappingRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    kind: QueryPositionKind,
-    item: u32,
-    query: u32,
-    position_weights: [u32; M31_BITS],
-    offset_weights: [u32; M31_BITS],
-}
-
-impl MappingRow {
+impl QueryMappingFixedRow {
     fn evaluate(&self, word: M31Word) -> Result<(u32, u32), QueryPositionError> {
         Ok((
-            apply_weights(word, &self.position_weights)?,
-            apply_weights(word, &self.offset_weights)?,
+            apply_weights(word, &self.position_weight)?,
+            apply_weights(word, &self.offset_weight)?,
         ))
     }
 }
@@ -138,8 +99,8 @@ impl MappingRow {
 pub struct QueryPositionPreprocessed {
     raw_log_size: u32,
     mapping_log_size: u32,
-    raw_rows: Vec<RawRow>,
-    mapping_rows: Vec<MappingRow>,
+    raw_rows: Vec<QueryBitsFixedRow>,
+    mapping_rows: Vec<QueryMappingFixedRow>,
     vm_query_count: usize,
     poseidon2_query_count: usize,
     recursion_query_count: usize,
@@ -260,7 +221,7 @@ impl QueryPositionPreprocessed {
             .iter()
             .find(|row| {
                 row.verifier_id == verifier_id
-                    && row.kind == kind
+                    && row.kind == kind.as_u32()
                     && row.item == item
                     && row.query == query
             })
@@ -284,44 +245,19 @@ impl QueryPositionPreprocessed {
     pub fn gen_raw_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.raw_log_size;
-        let mut columns = zero_columns(RAW_PREPROCESSED_COLUMN_COUNT, size);
-        for (index, row) in self.raw_rows.iter().copied().enumerate() {
-            columns[RAW_ROW_MASK_COLUMN][index] = 1;
-            columns[RAW_SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[RAW_BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[RAW_VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[RAW_QUERY_COLUMN][index] = row.query;
-            columns[RAW_USE_COUNT_COLUMN][index] = row.use_count;
-        }
-        into_evaluations(columns, self.raw_log_size)
+        fixed_columns(self.raw_rows.iter().copied(), self.raw_log_size)
     }
 
     pub fn gen_mapping_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.mapping_log_size;
-        let mut columns = zero_columns(MAPPING_PREPROCESSED_COLUMN_COUNT, size);
-        for (index, row) in self.mapping_rows.iter().copied().enumerate() {
-            columns[MAPPING_ROW_MASK_COLUMN][index] = 1;
-            columns[MAPPING_SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[MAPPING_BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[MAPPING_VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[MAPPING_KIND_COLUMN][index] = row.kind.as_u32();
-            columns[MAPPING_ITEM_COLUMN][index] = row.item;
-            columns[MAPPING_QUERY_COLUMN][index] = row.query;
-            for bit in 0..M31_BITS {
-                columns[POSITION_WEIGHT_START_COLUMN + bit][index] = row.position_weights[bit];
-                columns[OFFSET_WEIGHT_START_COLUMN + bit][index] = row.offset_weights[bit];
-            }
-        }
-        into_evaluations(columns, self.mapping_log_size)
+        fixed_columns(self.mapping_rows.iter().copied(), self.mapping_log_size)
     }
 }
 
 fn append_profile_rows<const N_TREES: usize, const N_FRI_LAYERS: usize>(
-    raw_rows: &mut Vec<RawRow>,
-    mapping_rows: &mut Vec<MappingRow>,
+    raw_rows: &mut Vec<QueryBitsFixedRow>,
+    mapping_rows: &mut Vec<QueryMappingFixedRow>,
     verifier_id: u32,
     segment_mask: u32,
     binary_mask: u32,
@@ -342,7 +278,8 @@ fn append_profile_rows<const N_TREES: usize, const N_FRI_LAYERS: usize>(
     let use_count = canonical_u32("query mapping use count", mapping_count)?;
     for query in 0..query_count {
         let query = canonical_u32("raw query index", query)?;
-        raw_rows.push(RawRow {
+        raw_rows.push(QueryBitsFixedRow {
+            row_mask: 1,
             segment_mask,
             binary_mask,
             verifier_id,
@@ -359,26 +296,28 @@ fn append_profile_rows<const N_TREES: usize, const N_FRI_LAYERS: usize>(
             } else {
                 shifted_weights(0, height)?
             };
-            mapping_rows.push(MappingRow {
+            mapping_rows.push(QueryMappingFixedRow {
+                row_mask: 1,
                 segment_mask,
                 binary_mask,
                 verifier_id,
-                kind: QueryPositionKind::TraceTree,
+                kind: QueryPositionKind::TraceTree.as_u32(),
                 item: canonical_u32("commitment tree", tree)?,
                 query,
-                position_weights,
-                offset_weights: [0; M31_BITS],
+                position_weight: position_weights,
+                offset_weight: [0; M31_BITS],
             });
         }
-        mapping_rows.push(MappingRow {
+        mapping_rows.push(QueryMappingFixedRow {
+            row_mask: 1,
             segment_mask,
             binary_mask,
             verifier_id,
-            kind: QueryPositionKind::Deep,
+            kind: QueryPositionKind::Deep.as_u32(),
             item: 0,
             query,
-            position_weights: shifted_weights(0, lifting_log_size)?,
-            offset_weights: [0; M31_BITS],
+            position_weight: shifted_weights(0, lifting_log_size)?,
+            offset_weight: [0; M31_BITS],
         });
 
         let mut folded_bits = 0_u32;
@@ -403,39 +342,42 @@ fn append_profile_rows<const N_TREES: usize, const N_FRI_LAYERS: usize>(
                     lifting_log_size,
                 });
             }
-            mapping_rows.push(MappingRow {
+            mapping_rows.push(QueryMappingFixedRow {
+                row_mask: 1,
                 segment_mask,
                 binary_mask,
                 verifier_id,
-                kind: QueryPositionKind::FriFold,
+                kind: QueryPositionKind::FriFold.as_u32(),
                 item: canonical_u32("FRI layer", layer)?,
                 query,
-                position_weights: shifted_weights(folded_bits, remaining)?,
-                offset_weights: shifted_weights(folded_bits, fold_step)?,
+                position_weight: shifted_weights(folded_bits, remaining)?,
+                offset_weight: shifted_weights(folded_bits, fold_step)?,
             });
             folded_bits = folded_bits
                 .checked_add(fold_step)
                 .ok_or(QueryPositionError::BitShiftOverflow)?;
-            mapping_rows.push(MappingRow {
+            mapping_rows.push(QueryMappingFixedRow {
+                row_mask: 1,
                 segment_mask,
                 binary_mask,
                 verifier_id,
-                kind: QueryPositionKind::FriMerkle,
+                kind: QueryPositionKind::FriMerkle.as_u32(),
                 item: canonical_u32("FRI layer", layer)?,
                 query,
-                position_weights: shifted_weights(folded_bits, lifting_log_size - folded_bits)?,
-                offset_weights: [0; M31_BITS],
+                position_weight: shifted_weights(folded_bits, lifting_log_size - folded_bits)?,
+                offset_weight: [0; M31_BITS],
             });
         }
-        mapping_rows.push(MappingRow {
+        mapping_rows.push(QueryMappingFixedRow {
+            row_mask: 1,
             segment_mask,
             binary_mask,
             verifier_id,
-            kind: QueryPositionKind::LastLayer,
+            kind: QueryPositionKind::LastLayer.as_u32(),
             item: 0,
             query,
-            position_weights: shifted_weights(folded_bits, lifting_log_size - folded_bits)?,
-            offset_weights: [0; M31_BITS],
+            position_weight: shifted_weights(folded_bits, lifting_log_size - folded_bits)?,
+            offset_weight: [0; M31_BITS],
         });
     }
     Ok(())
@@ -521,27 +463,6 @@ fn canonical_u32(field: &'static str, value: usize) -> Result<u32, QueryPosition
     M31Word::try_from(value)
         .map(M31Word::as_u32)
         .map_err(|_| QueryPositionError::IndexNotCanonical { field, value })
-}
-
-fn zero_columns(count: usize, size: usize) -> Vec<AlignedVec<u32>> {
-    (0..count)
-        .map(|_| {
-            let mut column = AlignedVec::with_capacity(size);
-            column.resize(size, 0);
-            column
-        })
-        .collect()
-}
-
-fn into_evaluations(
-    columns: Vec<AlignedVec<u32>>,
-    log_size: u32,
-) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-    let domain = CanonicCoset::new(log_size).circle_domain();
-    columns
-        .into_iter()
-        .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-        .collect()
 }
 
 /// Relations used by the macro-generated raw-query decomposition component.
@@ -721,68 +642,8 @@ mod query_mapping_dsl {
         kind: "recursion_query_mapping_kind",
         item: "recursion_query_mapping_item",
         query: "recursion_query_mapping_query",
-        position_weight_0: "recursion_query_mapping_position_weight_0",
-        position_weight_1: "recursion_query_mapping_position_weight_1",
-        position_weight_2: "recursion_query_mapping_position_weight_2",
-        position_weight_3: "recursion_query_mapping_position_weight_3",
-        position_weight_4: "recursion_query_mapping_position_weight_4",
-        position_weight_5: "recursion_query_mapping_position_weight_5",
-        position_weight_6: "recursion_query_mapping_position_weight_6",
-        position_weight_7: "recursion_query_mapping_position_weight_7",
-        position_weight_8: "recursion_query_mapping_position_weight_8",
-        position_weight_9: "recursion_query_mapping_position_weight_9",
-        position_weight_10: "recursion_query_mapping_position_weight_10",
-        position_weight_11: "recursion_query_mapping_position_weight_11",
-        position_weight_12: "recursion_query_mapping_position_weight_12",
-        position_weight_13: "recursion_query_mapping_position_weight_13",
-        position_weight_14: "recursion_query_mapping_position_weight_14",
-        position_weight_15: "recursion_query_mapping_position_weight_15",
-        position_weight_16: "recursion_query_mapping_position_weight_16",
-        position_weight_17: "recursion_query_mapping_position_weight_17",
-        position_weight_18: "recursion_query_mapping_position_weight_18",
-        position_weight_19: "recursion_query_mapping_position_weight_19",
-        position_weight_20: "recursion_query_mapping_position_weight_20",
-        position_weight_21: "recursion_query_mapping_position_weight_21",
-        position_weight_22: "recursion_query_mapping_position_weight_22",
-        position_weight_23: "recursion_query_mapping_position_weight_23",
-        position_weight_24: "recursion_query_mapping_position_weight_24",
-        position_weight_25: "recursion_query_mapping_position_weight_25",
-        position_weight_26: "recursion_query_mapping_position_weight_26",
-        position_weight_27: "recursion_query_mapping_position_weight_27",
-        position_weight_28: "recursion_query_mapping_position_weight_28",
-        position_weight_29: "recursion_query_mapping_position_weight_29",
-        position_weight_30: "recursion_query_mapping_position_weight_30",
-        offset_weight_0: "recursion_query_mapping_offset_weight_0",
-        offset_weight_1: "recursion_query_mapping_offset_weight_1",
-        offset_weight_2: "recursion_query_mapping_offset_weight_2",
-        offset_weight_3: "recursion_query_mapping_offset_weight_3",
-        offset_weight_4: "recursion_query_mapping_offset_weight_4",
-        offset_weight_5: "recursion_query_mapping_offset_weight_5",
-        offset_weight_6: "recursion_query_mapping_offset_weight_6",
-        offset_weight_7: "recursion_query_mapping_offset_weight_7",
-        offset_weight_8: "recursion_query_mapping_offset_weight_8",
-        offset_weight_9: "recursion_query_mapping_offset_weight_9",
-        offset_weight_10: "recursion_query_mapping_offset_weight_10",
-        offset_weight_11: "recursion_query_mapping_offset_weight_11",
-        offset_weight_12: "recursion_query_mapping_offset_weight_12",
-        offset_weight_13: "recursion_query_mapping_offset_weight_13",
-        offset_weight_14: "recursion_query_mapping_offset_weight_14",
-        offset_weight_15: "recursion_query_mapping_offset_weight_15",
-        offset_weight_16: "recursion_query_mapping_offset_weight_16",
-        offset_weight_17: "recursion_query_mapping_offset_weight_17",
-        offset_weight_18: "recursion_query_mapping_offset_weight_18",
-        offset_weight_19: "recursion_query_mapping_offset_weight_19",
-        offset_weight_20: "recursion_query_mapping_offset_weight_20",
-        offset_weight_21: "recursion_query_mapping_offset_weight_21",
-        offset_weight_22: "recursion_query_mapping_offset_weight_22",
-        offset_weight_23: "recursion_query_mapping_offset_weight_23",
-        offset_weight_24: "recursion_query_mapping_offset_weight_24",
-        offset_weight_25: "recursion_query_mapping_offset_weight_25",
-        offset_weight_26: "recursion_query_mapping_offset_weight_26",
-        offset_weight_27: "recursion_query_mapping_offset_weight_27",
-        offset_weight_28: "recursion_query_mapping_offset_weight_28",
-        offset_weight_29: "recursion_query_mapping_offset_weight_29",
-        offset_weight_30: "recursion_query_mapping_offset_weight_30",
+        position_weight: ["recursion_query_mapping_position_weight_{}"; 31],
+        offset_weight: ["recursion_query_mapping_offset_weight_{}"; 31],
         },
         embedded_params: [segment_active, binary_active],
 
@@ -1161,6 +1022,8 @@ mod tests {
     use stwo::core::pcs::utils::prepare_preprocessed_query_positions;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
 
+    use stwo::core::poly::circle::CanonicCoset;
+
     use super::*;
     use crate::protocol::{OptionalM31Word, PcsParameters};
 
@@ -1347,16 +1210,16 @@ mod tests {
         assert_eq!(
             actual,
             vec![
-                (QueryPositionKind::TraceTree, 0, preprocessed, 0),
-                (QueryPositionKind::TraceTree, 1, 183, 0),
-                (QueryPositionKind::TraceTree, 2, 183, 0),
-                (QueryPositionKind::TraceTree, 3, 183, 0),
-                (QueryPositionKind::Deep, 0, 183, 0),
-                (QueryPositionKind::FriFold, 0, 183, 7),
-                (QueryPositionKind::FriMerkle, 0, 11, 0),
-                (QueryPositionKind::FriFold, 1, 11, 3),
-                (QueryPositionKind::FriMerkle, 1, 1, 0),
-                (QueryPositionKind::LastLayer, 0, 1, 0),
+                (QueryPositionKind::TraceTree.as_u32(), 0, preprocessed, 0),
+                (QueryPositionKind::TraceTree.as_u32(), 1, 183, 0),
+                (QueryPositionKind::TraceTree.as_u32(), 2, 183, 0),
+                (QueryPositionKind::TraceTree.as_u32(), 3, 183, 0),
+                (QueryPositionKind::Deep.as_u32(), 0, 183, 0),
+                (QueryPositionKind::FriFold.as_u32(), 0, 183, 7),
+                (QueryPositionKind::FriMerkle.as_u32(), 0, 11, 0),
+                (QueryPositionKind::FriFold.as_u32(), 1, 11, 3),
+                (QueryPositionKind::FriMerkle.as_u32(), 1, 1, 0),
+                (QueryPositionKind::LastLayer.as_u32(), 0, 1, 0),
             ]
         );
     }
@@ -1447,7 +1310,7 @@ mod tests {
                 let (position, offset) = row.evaluate(word).unwrap();
                 let denominator: QM31 = query_relations.position.combine(&[
                     M31::from(row.verifier_id),
-                    M31::from(row.kind.as_u32()),
+                    M31::from(row.kind),
                     M31::from(row.item),
                     M31::from(row.query),
                     M31::from(position),

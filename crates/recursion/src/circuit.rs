@@ -90,7 +90,7 @@ impl CircuitTraces {
 }
 
 /// Verifier-owned graph coordinates for one lowered multiplication node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Qm31MulScheduleRow {
     pub circuit_id: u32,
     pub node_id: u32,
@@ -100,7 +100,7 @@ pub struct Qm31MulScheduleRow {
 }
 
 /// Verifier-owned graph coordinates for one lowered inversion node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Qm31InvScheduleRow {
     pub circuit_id: u32,
     pub node_id: u32,
@@ -109,7 +109,7 @@ pub struct Qm31InvScheduleRow {
 }
 
 /// Verifier-owned graph coordinates for one lowered linear node.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct LinearOpsScheduleRow {
     pub circuit_id: u32,
     pub node_id: u32,
