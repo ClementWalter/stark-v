@@ -6,8 +6,8 @@
 //! constants and consume every designated output at zero.
 
 use crate::circuit::CircuitTraces;
-use crate::relations::RecursionRelations;
 use crate::statement_semantics_circuit::StatementSemanticsCircuit;
+use crate::universal_relations::UniversalRelations;
 pub use crate::verifier_circuit::LoweringError as StatementSemanticsLoweringError;
 use stwo::core::fields::qm31::SecureField;
 
@@ -31,7 +31,7 @@ pub fn lower_statement_semantics_circuit(
 pub fn public_statement_semantics_terms(
     circuit_id: u32,
     reference: &StatementSemanticsCircuit,
-    relations: &RecursionRelations,
+    relations: &UniversalRelations,
 ) -> Result<SecureField, StatementSemanticsLoweringError> {
     reference.public_terms(circuit_id, &relations.wire)
 }
@@ -50,7 +50,7 @@ mod tests {
     use crate::linear_ops;
     use crate::qm31_mul;
     use crate::statement::{SPAN_STATEMENT_CANONICAL_WORDS, SpanStatement};
-    use crate::statement_input_air::{PARENT_STATEMENT_SCOPE, StatementInputRelations};
+    use crate::statement_input_air::PARENT_STATEMENT_SCOPE;
     use crate::statement_semantics_circuit::{
         StatementSemanticsCircuitWitness, StatementWords, build_statement_semantics_circuit,
         statement_words,
@@ -148,7 +148,7 @@ mod tests {
 
     fn parent_statement_terms(
         statement: &SpanStatement,
-        relations: &StatementInputRelations,
+        relations: &UniversalRelations,
     ) -> SecureField {
         statement_words(statement)
             .expect("empty statement width is canonical")
@@ -169,9 +169,7 @@ mod tests {
         let statement = valid_empty_statement();
         let reference = zero_circuit();
         let witness = valid_empty_circuit(&statement);
-        let relations = RecursionRelations::draw(&mut channel);
-        let statement_relations = StatementInputRelations::draw(&mut channel);
-        let vm_relations = prover::relations::Relations::draw(&mut channel);
+        let relations = UniversalRelations::draw(&mut channel);
 
         let input_preprocessing = StatementSemanticsInputPreprocessed::new(&reference, CIRCUIT_ID)
             .expect("reference circuit has canonical input ownership");
@@ -196,15 +194,13 @@ mod tests {
         let (_, range_sum) =
             prover::components::lookups::range_check_8_8::witness::gen_interaction_trace(
                 &range_trace,
-                &vm_relations,
+                &relations,
             );
         let (_, input_sum) = gen_input_interaction_trace(
             &input_trace,
             &input_preprocessed,
             ProofKind::EmptyLeaf,
-            &statement_relations,
             &relations,
-            &vm_relations,
         );
 
         let mut traces = CircuitTraces::default();
@@ -231,7 +227,7 @@ mod tests {
             + mul_sum
             + linear_sum
             + public_sum
-            + parent_statement_terms(&statement, &statement_relations)
+            + parent_statement_terms(&statement, &relations)
             + range_sum
     }
 
@@ -321,7 +317,7 @@ mod tests {
                     right: &zero_words(),
                     parent: &zero_words(),
                 }),
-                &RecursionRelations::dummy(),
+                &UniversalRelations::dummy(),
             ),
             Err(StatementSemanticsLoweringError::ReferenceOutputIsNonzero)
         );

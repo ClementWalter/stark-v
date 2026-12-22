@@ -6,7 +6,7 @@
 //! every input node.
 
 use crate::circuit::CircuitTraces;
-use crate::relations::RecursionRelations;
+use crate::universal_relations::UniversalRelations;
 pub use crate::verifier_circuit::LoweringError as VmPublicLogupLoweringError;
 use crate::vm_public_logup_circuit::VmPublicLogupCircuit;
 use stwo::core::fields::qm31::SecureField;
@@ -35,7 +35,7 @@ pub fn lower_vm_public_logup_circuit(
 pub fn public_vm_public_logup_terms(
     circuit_id: u32,
     reference: &VmPublicLogupCircuit,
-    relations: &RecursionRelations,
+    relations: &UniversalRelations,
 ) -> Result<SecureField, VmPublicLogupLoweringError> {
     reference.public_terms(circuit_id, &relations.wire)
 }
@@ -52,12 +52,10 @@ mod tests {
 
     use super::*;
     use crate::control_air::SEGMENT_VERIFIER_ID;
-    use crate::relation_challenge_air::{
-        RelationChallengeRelations, VM_PUBLIC_LOGUP_CHALLENGE_SCOPE,
-    };
-    use crate::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
+    use crate::relation_challenge_air::VM_PUBLIC_LOGUP_CHALLENGE_SCOPE;
+    use crate::transcript_payload_air::VerifierInputKind;
     use crate::vm_public_claim::{canonical_vm_public_claim_words, tests as claim_tests};
-    use crate::vm_public_claim_input_air::{VM_PUBLIC_LOGUP_SCOPE, VmPublicClaimInputRelations};
+    use crate::vm_public_claim_input_air::VM_PUBLIC_LOGUP_SCOPE;
     use crate::vm_public_logup_circuit::{
         VmPublicLogupChallengeWords, VmPublicLogupInputSource, VmPublicLogupWitness,
         build_vm_public_logup_circuit, build_vm_public_logup_reference,
@@ -97,10 +95,7 @@ mod tests {
 
     fn circuit_relation_sum(mut channel: Poseidon2M31Channel) -> SecureField {
         let (reference, witness) = circuits(SecureField::zero());
-        let circuit_relations = RecursionRelations::draw(&mut channel);
-        let claim_relations = VmPublicClaimInputRelations::draw(&mut channel);
-        let challenge_relations = RelationChallengeRelations::draw(&mut channel);
-        let verifier_input_relations = VerifierInputRelations::draw(&mut channel);
+        let relations = UniversalRelations::draw(&mut channel);
         let input_preprocessing = VmPublicLogupInputPreprocessed::new(&reference, CIRCUIT_ID)
             .expect("reference input ownership is canonical");
         let mut input_table = VmPublicLogupInputTable::new();
@@ -116,18 +111,10 @@ mod tests {
             &input_table.into_witness(),
             &input_preprocessing.gen_columns(),
             ProofKind::SegmentLeaf,
-            &claim_relations,
-            &challenge_relations,
-            &verifier_input_relations,
-            &circuit_relations,
+            &relations,
         );
 
-        let source_sum = input_source_terms(
-            &witness,
-            &claim_relations,
-            &challenge_relations,
-            &verifier_input_relations,
-        );
+        let source_sum = input_source_terms(&witness, &relations);
         let mut traces = CircuitTraces::default();
         lower_vm_public_logup_circuit(&mut traces, CIRCUIT_ID, &reference, &witness)
             .expect("valid public LogUp circuit lowers");
@@ -138,30 +125,28 @@ mod tests {
             &traces.qm31_mul,
             &traces.qm31_mul_preprocessed,
             ProofKind::SegmentLeaf,
-            &circuit_relations,
+            &relations,
         );
         let (_, inv_sum) = qm31_inv::gen_interaction_trace(
             &traces.qm31_inv,
             &traces.qm31_inv_preprocessed,
             ProofKind::SegmentLeaf,
-            &circuit_relations,
+            &relations,
         );
         let (_, linear_sum) = linear_ops::gen_interaction_trace(
             &traces.linear_ops,
             &traces.linear_ops_preprocessed,
             ProofKind::SegmentLeaf,
-            &circuit_relations,
+            &relations,
         );
-        let public_sum = public_vm_public_logup_terms(CIRCUIT_ID, &reference, &circuit_relations)
+        let public_sum = public_vm_public_logup_terms(CIRCUIT_ID, &reference, &relations)
             .expect("reference has a zero global output");
         input_sum + source_sum + mul_sum + inv_sum + linear_sum + public_sum
     }
 
     fn input_source_terms(
         circuit: &VmPublicLogupCircuit,
-        claim_relations: &VmPublicClaimInputRelations,
-        challenge_relations: &RelationChallengeRelations,
-        verifier_input_relations: &VerifierInputRelations,
+        relations: &UniversalRelations,
     ) -> SecureField {
         let arena = circuit.circuit().arena();
         circuit
@@ -170,13 +155,13 @@ mod tests {
             .filter_map(|binding| {
                 let value = arena.nodes[binding.node_id as usize].value.to_m31_array()[0];
                 let denominator: SecureField = match binding.source {
-                    VmPublicLogupInputSource::ClaimWord { index } => claim_relations
-                        .claim_word
+                    VmPublicLogupInputSource::ClaimWord { index } => relations
+                        .vm_public_claim_word
                         .combine(&[M31::from(VM_PUBLIC_LOGUP_SCOPE), M31::from(index), value]),
                     VmPublicLogupInputSource::ClaimByte {
                         word_index,
                         byte_index,
-                    } => claim_relations.claim_byte.combine(&[
+                    } => relations.vm_public_claim_byte.combine(&[
                         M31::from(word_index),
                         M31::from(byte_index),
                         value,
@@ -184,7 +169,7 @@ mod tests {
                     VmPublicLogupInputSource::RelationChallengeWord {
                         challenge,
                         word_index,
-                    } => challenge_relations.word.combine(&[
+                    } => relations.relation_challenge_word.combine(&[
                         M31::from(SEGMENT_VERIFIER_ID),
                         M31::from(VM_PUBLIC_LOGUP_CHALLENGE_SCOPE),
                         M31::from(challenge),
@@ -194,7 +179,7 @@ mod tests {
                     VmPublicLogupInputSource::ClaimedSumWord {
                         item_index,
                         limb_index,
-                    } => verifier_input_relations.input_word.combine(&[
+                    } => relations.verifier_input_word.combine(&[
                         M31::from(SEGMENT_VERIFIER_ID),
                         M31::from(VerifierInputKind::ClaimedSum.as_u32()),
                         M31::from(item_index),
@@ -202,7 +187,7 @@ mod tests {
                         value,
                     ]),
                     VmPublicLogupInputSource::SharedRelationSumWord { limb_index } => {
-                        verifier_input_relations.input_word.combine(&[
+                        relations.verifier_input_word.combine(&[
                             M31::from(SEGMENT_VERIFIER_ID),
                             M31::from(VerifierInputKind::SharedRelationSum.as_u32()),
                             M31::zero(),

@@ -7,18 +7,15 @@
 
 use air::poseidon2::{T, poseidon2_traced_state};
 use air::trace::Poseidon2Table;
-use prover::relations::Relations;
-use stwo::core::fields::qm31::QM31;
-
-use crate::relations::{RecursionRelations, SharedPrimitiveRelations};
 
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
-    embedded_relations: crate::relations::SharedPrimitiveRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_dynamic_component: true,
+    embedded_proof_kind: crate::wire::ProofKind,
 
     relation poseidon2_io(32);
     relation merkle_node(11);
@@ -158,53 +155,29 @@ pub fn push_path_step(
     parent
 }
 
-/// Generate the interaction trace from the macro-defined relation entries.
-pub fn gen_interaction_trace(
-    trace: &[stwo::prover::poly::circle::CircleEvaluation<
-        stwo::prover::backend::simd::SimdBackend,
-        stwo::core::fields::m31::BaseField,
-        stwo::prover::poly::BitReversedOrder,
-    >],
-    relations: &Relations,
-    recursion_relations: &RecursionRelations,
-) -> (
-    stwo::core::ColumnVec<
-        stwo::prover::poly::circle::CircleEvaluation<
-            stwo::prover::backend::simd::SimdBackend,
-            stwo::core::fields::m31::BaseField,
-            stwo::prover::poly::BitReversedOrder,
-        >,
-    >,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        &SharedPrimitiveRelations::for_merkle(relations, recursion_relations),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::universal_relations::UniversalRelations;
+    use crate::wire::ProofKind;
     use stwo::core::pcs::TreeVec;
     use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
 
     fn assert_table_satisfies_constraints(table: MerklePathTable) {
-        let vm_relations = Relations::dummy();
-        let recursion_relations = RecursionRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let trace = table.into_witness();
         let log_size = trace
             .first()
             .map(|column| column.domain.log_size())
             .expect("Merkle path trace has committed columns");
         let (interaction, claimed_sum) =
-            gen_interaction_trace(&trace, &vm_relations, &recursion_relations);
+            gen_interaction_trace(&trace, &[], ProofKind::SegmentLeaf, &relations);
         let traces = TreeVec::new(vec![vec![], trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
         let eval = Eval {
             log_size,
-            relations: SharedPrimitiveRelations::for_merkle(&vm_relations, &recursion_relations),
+            relations: relations.clone(),
         };
         assert_constraints_on_polys(
             &trace_polys,

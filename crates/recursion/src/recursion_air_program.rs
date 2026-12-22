@@ -66,7 +66,8 @@ use super::air_program::{
 };
 use super::oods_circuit::OodsPointCircuit;
 use super::roster::{
-    PerComponent, UNIVERSAL_COMPONENT_COUNT, UNIVERSAL_COMPONENT_NAMES, UniversalComponentLogSizes,
+    PerComponent, RosterVisitor, UNIVERSAL_COMPONENT_COUNT, UNIVERSAL_COMPONENT_NAMES,
+    UniversalComponentLogSizes, visit_universal_components,
 };
 use super::universal_relations::UniversalRelations;
 use super::wire::ProofKind;
@@ -84,8 +85,7 @@ pub fn universal_preprocessed_column_ids(
 ) -> Vec<PreProcessedColumnId> {
     let relations = UniversalRelations::dummy();
     let mut allocator = TraceLocationAllocator::default();
-    let mut collector = RosterCollector::default();
-    collector.push_all(
+    RosterCollector::collect(
         &mut allocator,
         &relations,
         ProofKind::SegmentLeaf,
@@ -119,8 +119,7 @@ pub fn assert_universal_constraints(
             .collect(),
     );
     let mut allocator = TraceLocationAllocator::new_with_preprocessed_columns(preprocessing_ids);
-    let mut collector = RosterCollector::default();
-    collector.push_all(
+    let collector = RosterCollector::collect(
         &mut allocator,
         relations,
         proof_kind,
@@ -172,8 +171,7 @@ pub(crate) fn universal_components(
     claimed_sums: &PerComponent<SecureField>,
 ) -> UniversalComponents {
     let mut allocator = TraceLocationAllocator::new_with_preprocessed_columns(preprocessing_ids);
-    let mut collector = RosterCollector::default();
-    collector.push_all(
+    let collector = RosterCollector::collect(
         &mut allocator,
         relations,
         proof_kind,
@@ -265,8 +263,7 @@ impl RecursionAirProgram {
         )?;
         let relations = UniversalRelations::dummy();
         let mut allocator = TraceLocationAllocator::new_with_preprocessed_columns(preprocessed_ids);
-        let mut collector = RosterCollector::default();
-        collector.push_all(
+        let collector = RosterCollector::collect(
             &mut allocator,
             &relations,
             proof_kind,
@@ -408,8 +405,8 @@ fn expression_inputs(
     }
 }
 
-#[derive(Default)]
-struct RosterCollector {
+struct RosterCollector<'a> {
+    allocator: &'a mut TraceLocationAllocator,
     components: Vec<ComponentProgram<SampleCoordinate>>,
     evaluations: Vec<ComponentEvaluation>,
     component_refs: Vec<Box<dyn UniversalComponent>>,
@@ -464,7 +461,34 @@ impl<E: FrameworkEval + Sync> UniversalConstraintChecker for FrameworkConstraint
     }
 }
 
-impl RosterCollector {
+impl<'a> RosterCollector<'a> {
+    /// Builds every universal component against one allocator. The proof kind
+    /// only enters expressions as a public constant, so the compiled structure
+    /// is identical for every mode.
+    fn collect(
+        allocator: &'a mut TraceLocationAllocator,
+        relations: &UniversalRelations,
+        proof_kind: ProofKind,
+        log_sizes: &UniversalComponentLogSizes,
+        claimed_sums: &PerComponent<SecureField>,
+    ) -> Self {
+        let mut collector = Self {
+            allocator,
+            components: Vec::new(),
+            evaluations: Vec::new(),
+            component_refs: Vec::new(),
+            constraint_checkers: Vec::new(),
+        };
+        visit_universal_components(
+            &mut collector,
+            log_sizes,
+            proof_kind,
+            relations,
+            *claimed_sums,
+        );
+        collector
+    }
+
     fn compile<E: FrameworkEval + Clone + Sync + 'static>(
         &mut self,
         name: &'static str,
@@ -487,16 +511,17 @@ impl RosterCollector {
             }));
         self.component_refs.push(Box::new(component));
     }
+}
 
-    fn push<E: FrameworkEval + Clone + Sync + 'static>(
+impl RosterVisitor<SecureField> for RosterCollector<'_> {
+    fn component<E: FrameworkEval + Clone + Sync + 'static>(
         &mut self,
-        allocator: &mut TraceLocationAllocator,
         name: &'static str,
         claimed_sum: SecureField,
         eval: E,
     ) {
         let checker_eval = eval.clone();
-        let component = FrameworkComponent::new(allocator, eval, claimed_sum);
+        let component = FrameworkComponent::new(self.allocator, eval, claimed_sum);
         let recorder = (*component).evaluate(MaskConsumptionRecorder::default());
         let expressions = (*component).evaluate(ExprEvaluator::new());
         let max_degree = constraint_degree_bounds_with_preprocessed(
@@ -540,16 +565,15 @@ impl RosterCollector {
     /// The poseidon2 permutation skips the formal-forest compilation (see
     /// [`ComponentEvaluation`]); its dynamic-relation evaluator consumes the
     /// same masks in the same order at circuit-evaluation time.
-    fn push_poseidon2(
+    fn dynamic_component(
         &mut self,
-        allocator: &mut TraceLocationAllocator,
         name: &'static str,
         claimed_sum: SecureField,
         eval: air::poseidon2::component::air::Eval,
     ) {
         let checker_eval = eval.clone();
         let stored_eval = Box::new(eval.clone());
-        let component = FrameworkComponent::new(allocator, eval, claimed_sum);
+        let component = FrameworkComponent::new(self.allocator, eval, claimed_sum);
         let recorder = (*component).evaluate(MaskConsumptionRecorder::default());
         self.compile(
             name,
@@ -558,315 +582,6 @@ impl RosterCollector {
             recorder,
             checker_eval,
         );
-    }
-
-    /// Builds every universal component in canonical order against one
-    /// allocator. The proof kind only enters expressions as a public
-    /// constant, so the compiled structure is identical for every mode.
-    fn push_all(
-        &mut self,
-        allocator: &mut TraceLocationAllocator,
-        relations: &UniversalRelations,
-        proof_kind: ProofKind,
-        log_sizes: &UniversalComponentLogSizes,
-        claimed_sums: &PerComponent<SecureField>,
-    ) {
-        let kind = proof_kind;
-        // Field access ties a component's name, claimed sum, and table size
-        // together; `component_order_is_the_canonical_roster` checks call order.
-        macro_rules! push {
-            ($method:ident, $name:ident, |$log_size:ident| $eval:expr) => {{
-                let $log_size = log_sizes.$name;
-                self.$method(allocator, stringify!($name), claimed_sums.$name, $eval)
-            }};
-        }
-        push!(push, control, |log_size| {
-            super::control_air::eval_for_proof_kind(log_size, kind, relations.control.clone())
-        });
-        push!(push, transcript_air, |log_size| {
-            super::transcript_air::Eval {
-                log_size,
-                relations: super::transcript_air::TranscriptHashCallRelations::new(
-                    &relations.vm,
-                    &relations.transcript,
-                ),
-            }
-        });
-        push!(push, transcript_binding, |log_size| {
-            super::transcript_binding_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.control,
-                &relations.transcript,
-                &relations.transcript_binding,
-            )
-        });
-        push!(push, transcript_state, |log_size| {
-            super::transcript_state_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.transcript_binding,
-                &relations.transcript_state,
-            )
-        });
-        push!(push, transcript_word, |log_size| {
-            super::transcript_word_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.transcript_binding,
-                &relations.transcript_word,
-            )
-        });
-        push!(push, transcript_payload, |log_size| {
-            super::transcript_payload_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.transcript_word,
-                &relations.verifier_input,
-            )
-        });
-        push!(push, pow_check, |log_size| {
-            super::pow::Eval {
-                log_size,
-                relations: relations.pow.clone(),
-            }
-        });
-        push!(push, pow_frame, |log_size| {
-            super::pow::frame_eval(log_size, &relations.pow, &relations.transcript_binding)
-        });
-        push!(push, relation_challenge, |log_size| {
-            super::relation_challenge_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.transcript_state,
-                &relations.relation_challenge,
-            )
-        });
-        push!(push, verifier_randomness, |log_size| {
-            super::verifier_randomness_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.transcript_state,
-                &relations.verifier_randomness,
-            )
-        });
-        push!(push, statement_input, |log_size| {
-            super::statement_input_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.verifier_input,
-                &relations.statement_input,
-            )
-        });
-        push!(push, statement_semantics_input, |log_size| {
-            super::statement_semantics_input_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.statement_input,
-                &relations.recursion,
-                &relations.vm,
-            )
-        });
-        push!(push, vm_public_claim_input, |log_size| {
-            super::vm_public_claim_input_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.vm_public_claim_input,
-                &relations.vm,
-            )
-        });
-        push!(push, vm_public_claim_hash, |log_size| {
-            super::vm_public_claim_hash_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.vm,
-                &relations.vm_public_claim_input,
-                &relations.vm_public_claim_hash,
-                &relations.verifier_input,
-            )
-        });
-        push!(push, vm_public_io_hash, |log_size| {
-            super::vm_public_io_hash_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.vm,
-                &relations.vm_public_claim_input,
-                &relations.vm_public_io_hash,
-            )
-        });
-        push!(push, vm_public_claim_semantics_input, |log_size| {
-            super::vm_public_claim_semantics_input_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.vm_public_claim_input,
-                &relations.statement_input,
-                &relations.recursion,
-                &relations.vm_public_io_hash,
-            )
-        });
-        push!(push, vm_public_logup_input, |log_size| {
-            super::vm_public_logup_input_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.vm_public_claim_input,
-                &relations.relation_challenge,
-                &relations.verifier_input,
-                &relations.recursion,
-            )
-        });
-        push!(push, vm_public_logup_control, |log_size| {
-            super::vm_public_logup_control_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.control,
-                &relations.verifier_input,
-                &relations.verifier_randomness,
-            )
-        });
-        push!(push, vm_air_composition_input, |log_size| {
-            super::vm_air_composition_input_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.relation_challenge,
-                &relations.verifier_input,
-                &relations.verifier_randomness,
-                &relations.statement_input,
-                &relations.recursion,
-            )
-        });
-        push!(push, vm_air_composition_control, |log_size| {
-            super::vm_air_composition_control_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                relations.control.clone(),
-            )
-        });
-        push!(push, query_bits, |log_size| {
-            super::query_position_air::bits_eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.verifier_randomness,
-                &relations.query_position,
-            )
-        });
-        push!(push, query_mapping, |log_size| {
-            super::query_position_air::mapping_eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.query_position,
-            )
-        });
-        push!(push, merkle_root, |log_size| {
-            super::merkle_root_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.verifier_input,
-                &relations.recursion,
-            )
-        });
-        push!(push, trace_merkle, |log_size| {
-            super::trace_merkle_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.vm,
-                &relations.control,
-                &relations.query_position,
-                &relations.trace_merkle,
-                &relations.recursion,
-            )
-        });
-        push!(push, pcs_deep_input, |log_size| {
-            super::pcs_deep_input_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.verifier_input,
-                &relations.trace_merkle,
-                &relations.verifier_randomness,
-                &relations.query_position,
-                &relations.pcs_deep,
-                &relations.recursion,
-            )
-        });
-        push!(push, fri_merkle_leaf, |log_size| {
-            super::fri_merkle_air::leaf_eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.vm,
-                &relations.fri_merkle,
-                &relations.recursion,
-            )
-        });
-        push!(push, fri_merkle_node, |log_size| {
-            super::fri_merkle_air::node_eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.vm,
-                &relations.fri_merkle,
-                &relations.recursion,
-            )
-        });
-        push!(push, fri_merkle_anchor, |log_size| {
-            super::fri_merkle_air::anchor_eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.control,
-                &relations.query_position,
-                &relations.fri_merkle,
-                &relations.recursion,
-            )
-        });
-        push!(push, fri_verifier_control, |log_size| {
-            super::fri_verifier_control_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.control,
-                &relations.query_position,
-                &relations.fri_verifier_route,
-            )
-        });
-        push!(push, fri_verifier_input, |log_size| {
-            super::fri_verifier_input_air::eval_for_proof_kind(
-                log_size,
-                kind,
-                &relations.verifier_input,
-                &relations.verifier_randomness,
-                &relations.query_position,
-                &relations.pcs_deep,
-                &relations.fri_merkle,
-                &relations.fri_verifier_route,
-                &relations.recursion,
-            )
-        });
-        push!(push, qm31_mul, |log_size| {
-            crate::qm31_mul::eval_for_proof_kind(log_size, kind, &relations.recursion)
-        });
-        push!(push, qm31_inv, |log_size| {
-            crate::qm31_inv::eval_for_proof_kind(log_size, kind, &relations.recursion)
-        });
-        push!(push, linear_ops, |log_size| {
-            crate::linear_ops::eval_for_proof_kind(log_size, kind, &relations.recursion)
-        });
-        push!(push, merkle_path, |log_size| {
-            crate::merkle_path::Eval {
-                log_size,
-                relations: crate::relations::SharedPrimitiveRelations::for_merkle(
-                    &relations.vm,
-                    &relations.recursion,
-                ),
-            }
-        });
-        push!(push_poseidon2, poseidon2, |log_size| {
-            air::poseidon2::component::air::Eval {
-                log_size,
-                relations: relations.vm.clone(),
-            }
-        });
-        push!(push, range_check_8_8, |log_size| {
-            prover::components::lookups::range_check_8_8::air::Eval {
-                log_size,
-                relations: relations.vm.clone(),
-            }
-        });
     }
 }
 
@@ -882,7 +597,6 @@ mod tests {
     use crate::oods_circuit::oods_point_from_seed;
     use crate::recorder::CircuitBuilder;
     use crate::test_fixtures::inflate_samples;
-    use crate::universal_relations::universal_relation_descriptors;
 
     const LOG_SIZE: u32 = 5;
 
@@ -961,8 +675,7 @@ mod tests {
         let claimed_sums = PerComponent::default();
         let mut allocator =
             TraceLocationAllocator::new_with_preprocessed_columns(&preprocessed_ids());
-        let mut collector = RosterCollector::default();
-        collector.push_all(
+        let collector = RosterCollector::collect(
             &mut allocator,
             &relations,
             ProofKind::SegmentLeaf,
@@ -1062,7 +775,7 @@ mod tests {
             .evaluate(
                 &sampled_inputs,
                 &claimed_sum_inputs,
-                &drawn_relation_parameters(&universal_relation_descriptors()),
+                &drawn_relation_parameters(&UniversalRelations::DESCRIPTORS),
                 random_input,
                 &oods,
             )

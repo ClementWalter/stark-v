@@ -10,22 +10,19 @@ use core::fmt;
 use air::digest::M31Word;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::circuit::use_counts_for_outputs;
-use crate::relations::RecursionRelations;
 
 use super::fixed_columns::fixed_columns;
-use super::statement_input_air::{StatementInputRelations, VM_CLAIM_STATEMENT_SCOPE};
-use super::vm_public_claim_input_air::{VM_CLAIM_SEMANTICS_SCOPE, VmPublicClaimInputRelations};
+use super::statement_input_air::VM_CLAIM_STATEMENT_SCOPE;
+use super::vm_public_claim_input_air::VM_CLAIM_SEMANTICS_SCOPE;
 use super::vm_public_claim_semantics_circuit::{
     VmClaimCircuitInputSource, VmPublicClaimSemanticsCircuit,
 };
-use super::vm_public_io_hash_air::VmPublicIoHashRelations;
 use super::wire::ProofKind;
 
 const MIN_LOG_SIZE: u32 = 4;
@@ -105,39 +102,12 @@ impl VmPublicClaimSemanticsInputPreprocessed {
     }
 }
 
-/// Relations used by the macro-generated semantic-circuit input component.
-#[derive(Clone)]
-pub struct VmPublicClaimSemanticsInputComponentRelations {
-    pub claim_word: super::vm_public_claim_input_air::VmPublicClaimWordRelation,
-    pub statement_word: super::statement_input_air::StatementWordRelation,
-    pub digest: super::vm_public_io_hash_air::VmPublicIoDigestRelation,
-    pub wire: crate::relations::WireRelation,
-}
-
-impl VmPublicClaimSemanticsInputComponentRelations {
-    /// Combine each input owner with the shared arithmetic wire relation.
-    pub fn new(
-        claim_relations: &VmPublicClaimInputRelations,
-        statement_relations: &StatementInputRelations,
-        circuit_relations: &RecursionRelations,
-        io_hash_relations: &VmPublicIoHashRelations,
-    ) -> Self {
-        Self {
-            claim_word: claim_relations.claim_word.clone(),
-            statement_word: statement_relations.statement_word.clone(),
-            digest: io_hash_relations.digest.clone(),
-            wire: circuit_relations.wire.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations:
-        crate::vm_public_claim_semantics_input_air::VmPublicClaimSemanticsInputComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_vm_claim_semantics_input_row_mask",
@@ -152,11 +122,16 @@ stwo_macros::define_air_fns! {
         use_count: "recursion_vm_claim_semantics_input_use_count",
         word_index: "recursion_vm_claim_semantics_input_word_index",
     },
-    embedded_params: [segment_active, claim_scope, statement_scope],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        claim_scope: VM_CLAIM_SEMANTICS_SCOPE,
+        statement_scope: VM_CLAIM_STATEMENT_SCOPE,
+    },
 
-    relation claim_word(3);
+    relation vm_public_claim_word(3);
     relation statement_word(3);
-    relation digest(3);
+    relation vm_public_io_digest(3);
     relation wire(6);
 
     fn vm_public_claim_semantics_input(
@@ -171,11 +146,11 @@ stwo_macros::define_air_fns! {
         constrain witness_mask * (1 - segment_active) * value;
         constrain selector_mask * (value - segment_active);
 
-        consume(segment_active * claim_mask) claim_word(claim_scope, word_index, value);
+        consume(segment_active * claim_mask) vm_public_claim_word(claim_scope, word_index, value);
         consume(segment_active * statement_mask) statement_word(
             statement_scope, word_index, value,
         );
-        consume(segment_active * io_digest_mask) digest(io_kind, word_index, value);
+        consume(segment_active * io_digest_mask) vm_public_io_digest(io_kind, word_index, value);
         emit(segment_active * row_mask * use_count) wire(
             circuit_id, node_id, value, 0, 0, 0,
         );
@@ -185,57 +160,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator for the selected universal proof kind.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    claim_relations: &VmPublicClaimInputRelations,
-    statement_relations: &StatementInputRelations,
-    circuit_relations: &RecursionRelations,
-    io_hash_relations: &VmPublicIoHashRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        claim_scope: BaseField::from(VM_CLAIM_SEMANTICS_SCOPE),
-        statement_scope: BaseField::from(VM_CLAIM_STATEMENT_SCOPE),
-        relations: VmPublicClaimSemanticsInputComponentRelations::new(
-            claim_relations,
-            statement_relations,
-            circuit_relations,
-            io_hash_relations,
-        ),
-    }
-}
-
-/// Generate claim, statement, digest, and circuit-wire interaction fractions.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    claim_relations: &VmPublicClaimInputRelations,
-    statement_relations: &StatementInputRelations,
-    circuit_relations: &RecursionRelations,
-    io_hash_relations: &VmPublicIoHashRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(VM_CLAIM_SEMANTICS_SCOPE),
-        BaseField::from(VM_CLAIM_STATEMENT_SCOPE),
-        &VmPublicClaimSemanticsInputComponentRelations::new(
-            claim_relations,
-            statement_relations,
-            circuit_relations,
-            io_hash_relations,
-        ),
-    )
-}
 
 /// Materializes input-node values after verifying the reference structure.
 pub fn push_vm_public_claim_semantics_inputs(
@@ -381,6 +305,7 @@ impl std::error::Error for VmPublicClaimSemanticsInputError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use rstest::rstest;
     use stwo::core::pcs::TreeVec;
     use stwo::core::poly::circle::CanonicCoset;
@@ -444,31 +369,14 @@ mod tests {
         if tamper {
             table.value[1] += 1;
         }
-        let claim_relations = VmPublicClaimInputRelations::dummy();
-        let statement_relations = StatementInputRelations::dummy();
-        let circuit_relations = RecursionRelations::dummy();
-        let io_hash_relations = VmPublicIoHashRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &claim_relations,
-            &statement_relations,
-            &circuit_relations,
-            &io_hash_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &claim_relations,
-            &statement_relations,
-            &circuit_relations,
-            &io_hash_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),

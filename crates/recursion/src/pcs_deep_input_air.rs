@@ -12,13 +12,11 @@ use std::collections::HashSet;
 use air::digest::M31Word;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
@@ -26,41 +24,16 @@ use super::control_air::{
 };
 use super::fixed_columns::fixed_columns;
 use super::pcs_deep_circuit::{PcsDeepCircuit, PcsDeepInputSource};
-use super::query_position_air::{QueryPositionKind, QueryPositionRelations};
-use super::trace_merkle_air::TraceMerkleRelations;
-use super::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
-use super::verifier_randomness_air::{VerifierRandomnessKind, VerifierRandomnessRelations};
+use super::query_position_air::QueryPositionKind;
+use super::transcript_payload_air::VerifierInputKind;
+use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::wire::ProofKind;
 use crate::circuit::use_counts_for_outputs;
 use crate::recorder::Op;
-use crate::relations::RecursionRelations;
 
 const MIN_LOG_SIZE: u32 = 4;
 const SECURE_WORD_COUNT: usize = 4;
 const M31_BITS: usize = 31;
-
-// The first FRI layer consumes each secure DEEP answer through four typed words.
-relation!(PcsDeepAnswerWordRelation, 4);
-
-/// Relations exported by the DEEP input and output boundary.
-#[derive(Clone)]
-pub struct PcsDeepRelations {
-    pub answer_word: PcsDeepAnswerWordRelation,
-}
-
-impl PcsDeepRelations {
-    pub fn dummy() -> Self {
-        Self {
-            answer_word: PcsDeepAnswerWordRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl stwo::core::channel::Channel) -> Self {
-        Self {
-            answer_word: PcsDeepAnswerWordRelation::draw(channel),
-        }
-    }
-}
 
 /// One fixed verifier lane and its circuit namespace.
 #[derive(Clone, Copy)]
@@ -354,47 +327,12 @@ fn expected_input_count(circuit: &PcsDeepCircuit) -> Result<usize, PcsDeepInputE
         .ok_or(PcsDeepInputError::RowCountOverflow)
 }
 
-/// Relations used by the macro-generated PCS DEEP boundary component.
-#[derive(Clone)]
-pub struct PcsDeepInputComponentRelations {
-    pub verifier_input_word: super::transcript_payload_air::VerifierInputWordRelation,
-    pub trace_value: super::trace_merkle_air::TraceQueryValueRelation,
-    pub randomness_word: super::verifier_randomness_air::VerifierRandomnessWordRelation,
-    pub query_bit_value: super::query_position_air::QueryBitValueRelation,
-    pub query_position: super::query_position_air::QueryPositionRelation,
-    pub answer_word: PcsDeepAnswerWordRelation,
-    pub wire: crate::relations::WireRelation,
-}
-
-impl PcsDeepInputComponentRelations {
-    /// Combine every authenticated source, answer export, and circuit wire.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        verifier_input_relations: &VerifierInputRelations,
-        trace_relations: &TraceMerkleRelations,
-        randomness_relations: &VerifierRandomnessRelations,
-        query_relations: &QueryPositionRelations,
-        deep_relations: &PcsDeepRelations,
-        circuit_relations: &RecursionRelations,
-    ) -> Self {
-        Self {
-            verifier_input_word: verifier_input_relations.input_word.clone(),
-            trace_value: trace_relations.value.clone(),
-            randomness_word: randomness_relations.word.clone(),
-            query_bit_value: query_relations.bit_value.clone(),
-            query_position: query_relations.position.clone(),
-            answer_word: deep_relations.answer_word.clone(),
-            wire: circuit_relations.wire.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations: crate::pcs_deep_input_air::PcsDeepInputComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_pcs_deep_input_row_mask",
@@ -414,17 +352,22 @@ stwo_macros::define_air_fns! {
         use_count: "recursion_pcs_deep_input_use_count",
         source_index: ["recursion_pcs_deep_input_source_index_{}"; 3],
     },
-    embedded_params: [
-        segment_active, binary_active, sampled_value_kind, oods_point_kind,
-        deep_randomness_kind, deep_position_kind,
-    ],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        sampled_value_kind: VerifierInputKind::SampledValue.as_u32(),
+        oods_point_kind: VerifierRandomnessKind::OodsPoint.as_u32(),
+        deep_randomness_kind: VerifierRandomnessKind::DeepRandomness.as_u32(),
+        deep_position_kind: QueryPositionKind::Deep.as_u32(),
+    },
 
     relation verifier_input_word(5);
-    relation trace_value(5);
-    relation randomness_word(5);
+    relation trace_query_value(5);
+    relation verifier_randomness_word(5);
     relation query_bit_value(4);
     relation query_position(6);
-    relation answer_word(4);
+    relation pcs_deep_answer_word(4);
     relation wire(6);
 
     fn pcs_deep_input(
@@ -446,13 +389,13 @@ stwo_macros::define_air_fns! {
         consume(active * sampled_value_mask) verifier_input_word(
             verifier_id, sampled_value_kind, source_index_0, source_index_1, value,
         );
-        consume(active * queried_value_mask) trace_value(
+        consume(active * queried_value_mask) trace_query_value(
             verifier_id, source_index_0, source_index_1, source_index_2, value,
         );
-        consume(active * oods_seed_mask) randomness_word(
+        consume(active * oods_seed_mask) verifier_randomness_word(
             verifier_id, oods_point_kind, source_index_0, source_index_1, value,
         );
-        consume(active * deep_randomness_mask) randomness_word(
+        consume(active * deep_randomness_mask) verifier_randomness_word(
             verifier_id, deep_randomness_kind, source_index_0, source_index_1, value,
         );
         consume(active * query_bit_mask) query_bit_value(
@@ -461,7 +404,7 @@ stwo_macros::define_air_fns! {
         consume(active * query_position_mask) query_position(
             verifier_id, deep_position_kind, 0, source_index_0, value, 0,
         );
-        emit(active * answer_mask) answer_word(
+        emit(active * answer_mask) pcs_deep_answer_word(
             verifier_id, source_index_0, source_index_1, value,
         );
         emit(active * use_count) wire(circuit_id, node_id, value, 0, 0, 0);
@@ -471,73 +414,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated DEEP boundary evaluator for the selected proof kind.
-#[allow(clippy::too_many_arguments)]
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    verifier_input_relations: &VerifierInputRelations,
-    trace_relations: &TraceMerkleRelations,
-    randomness_relations: &VerifierRandomnessRelations,
-    query_relations: &QueryPositionRelations,
-    deep_relations: &PcsDeepRelations,
-    circuit_relations: &RecursionRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        sampled_value_kind: BaseField::from(VerifierInputKind::SampledValue.as_u32()),
-        oods_point_kind: BaseField::from(VerifierRandomnessKind::OodsPoint.as_u32()),
-        deep_randomness_kind: BaseField::from(VerifierRandomnessKind::DeepRandomness.as_u32()),
-        deep_position_kind: BaseField::from(QueryPositionKind::Deep.as_u32()),
-        relations: PcsDeepInputComponentRelations::new(
-            verifier_input_relations,
-            trace_relations,
-            randomness_relations,
-            query_relations,
-            deep_relations,
-            circuit_relations,
-        ),
-    }
-}
-
-/// Generate semantic source consumers, answer producers, and circuit wires.
-#[allow(clippy::too_many_arguments)]
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    verifier_input_relations: &VerifierInputRelations,
-    trace_relations: &TraceMerkleRelations,
-    randomness_relations: &VerifierRandomnessRelations,
-    query_relations: &QueryPositionRelations,
-    deep_relations: &PcsDeepRelations,
-    circuit_relations: &RecursionRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(VerifierInputKind::SampledValue.as_u32()),
-        BaseField::from(VerifierRandomnessKind::OodsPoint.as_u32()),
-        BaseField::from(VerifierRandomnessKind::DeepRandomness.as_u32()),
-        BaseField::from(QueryPositionKind::Deep.as_u32()),
-        &PcsDeepInputComponentRelations::new(
-            verifier_input_relations,
-            trace_relations,
-            randomness_relations,
-            query_relations,
-            deep_relations,
-            circuit_relations,
-        ),
-    )
-}
 
 /// Materializes every lane after checking fixed circuit and mode assignments.
 pub fn push_pcs_deep_inputs(
@@ -737,6 +613,7 @@ impl std::error::Error for PcsDeepInputError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use rstest::rstest;
     use stwo::core::circle::CirclePointIndex;
@@ -874,35 +751,12 @@ mod tests {
         .expect("fixture mode assignment is valid");
         let trace = table.into_witness();
         let preprocessed = preprocessing.gen_columns();
-        let verifier_input_relations = VerifierInputRelations::dummy();
-        let trace_relations = TraceMerkleRelations::dummy();
-        let randomness_relations = VerifierRandomnessRelations::dummy();
-        let query_relations = QueryPositionRelations::dummy();
-        let deep_relations = PcsDeepRelations::dummy();
-        let circuit_relations = RecursionRelations::dummy();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &verifier_input_relations,
-            &trace_relations,
-            &randomness_relations,
-            &query_relations,
-            &deep_relations,
-            &circuit_relations,
-        );
+        let relations = UniversalRelations::dummy();
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &verifier_input_relations,
-            &trace_relations,
-            &randomness_relations,
-            &query_relations,
-            &deep_relations,
-            &circuit_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &polys,
             CanonicCoset::new(preprocessing.log_size()),

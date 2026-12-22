@@ -9,10 +9,8 @@
 use core::fmt;
 
 use air::digest::M31Word;
-use prover::relations::Relations;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
@@ -22,7 +20,6 @@ use crate::circuit::use_counts_for_outputs;
 
 use super::fixed_columns::fixed_columns;
 use super::statement::canonical_layout;
-use super::statement_input_air::StatementInputRelations;
 use super::statement_semantics_circuit::{
     ProofKindSet, StatementCircuitInputSource, StatementSemanticsCircuit,
 };
@@ -113,36 +110,12 @@ impl StatementSemanticsInputPreprocessed {
     }
 }
 
-/// Relation instances used by the macro-generated semantics-input component.
-#[derive(Clone)]
-pub struct StatementSemanticsInputRelations {
-    pub statement_word: super::statement_input_air::StatementWordRelation,
-    pub wire: crate::relations::WireRelation,
-    pub range_check_8_8: air::relations::relation_types::range_check_8_8,
-}
-
-impl StatementSemanticsInputRelations {
-    /// Combine statement, recursion-circuit, and VM range relation instances.
-    pub fn new(
-        statement_relations: &StatementInputRelations,
-        circuit_relations: &crate::relations::RecursionRelations,
-        vm_relations: &Relations,
-    ) -> Self {
-        Self {
-            statement_word: statement_relations.statement_word.clone(),
-            wire: circuit_relations.wire.clone(),
-            range_check_8_8: vm_relations.range_check_8_8.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations:
-        crate::statement_semantics_input_air::StatementSemanticsInputRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_statement_semantics_input_row_mask",
@@ -159,7 +132,13 @@ stwo_macros::define_air_fns! {
         statement_scope: "recursion_statement_semantics_input_scope",
         word_index: "recursion_statement_semantics_input_word_index",
     },
-    embedded_params: [segment_active, binary_active, empty_active, zero],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        empty_active: u32::from(proof_kind == ProofKind::EmptyLeaf),
+        zero: 0,
+    },
 
     relation statement_word(3);
     relation wire(6);
@@ -198,55 +177,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator with verifier-owned proof-kind selectors.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    statement_relations: &StatementInputRelations,
-    circuit_relations: &crate::relations::RecursionRelations,
-    vm_relations: &Relations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        empty_active: BaseField::from(u32::from(proof_kind == ProofKind::EmptyLeaf)),
-        zero: BaseField::from(0),
-        relations: StatementSemanticsInputRelations::new(
-            statement_relations,
-            circuit_relations,
-            vm_relations,
-        ),
-    }
-}
-
-/// Generate statement, circuit-wire, and byte-range interaction fractions.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    statement_relations: &StatementInputRelations,
-    circuit_relations: &crate::relations::RecursionRelations,
-    vm_relations: &Relations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(u32::from(proof_kind == ProofKind::EmptyLeaf)),
-        BaseField::from(0),
-        &StatementSemanticsInputRelations::new(
-            statement_relations,
-            circuit_relations,
-            vm_relations,
-        ),
-    )
-}
 
 /// Registers the byte-pair consumers in the standard VM range table.
 pub fn register_range_check_multiplicities(
@@ -525,18 +455,20 @@ impl std::error::Error for StatementSemanticsInputError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::StatementWordRelation;
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
     use stwo::core::channel::Channel;
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
+    use stwo::core::fields::qm31::QM31;
     use stwo::core::pcs::TreeVec;
     use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
 
     use super::*;
-    use crate::relations::RecursionRelations;
     use crate::statement::SPAN_STATEMENT_CANONICAL_WORDS;
     use crate::statement_semantics_circuit::{
         StatementSemanticsCircuitWitness, StatementWords, build_statement_semantics_circuit,
@@ -576,28 +508,14 @@ mod tests {
         if let Some(index) = tamper {
             table.value[index] += 1;
         }
-        let statement_relations = StatementInputRelations::dummy();
-        let circuit_relations = RecursionRelations::dummy();
-        let vm_relations = Relations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &statement_relations,
-            &circuit_relations,
-            &vm_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &statement_relations,
-            &circuit_relations,
-            &vm_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -608,11 +526,7 @@ mod tests {
         );
     }
 
-    fn manual_statement_terms(
-        kind: ProofKind,
-        relations: &StatementInputRelations,
-        value: M31,
-    ) -> QM31 {
+    fn manual_statement_terms(kind: ProofKind, relations: &UniversalRelations, value: M31) -> QM31 {
         let mut total = QM31::zero();
         let scopes: &[u32] = match kind {
             ProofKind::SegmentLeaf => &[
@@ -645,16 +559,18 @@ mod tests {
         let mut table = StatementSemanticsInputTable::new();
         push_statement_semantics_inputs(&mut table, &preprocessing, &circuit, kind)
             .expect("fixture circuit inputs are generated");
-        let statement_relations = StatementInputRelations::draw(&mut channel);
+        // Only the relation under test moves with the channel.
+        let relations = UniversalRelations {
+            statement_word: StatementWordRelation::draw(&mut channel),
+            ..UniversalRelations::dummy()
+        };
         let (_, claimed_sum) = gen_interaction_trace(
             &table.into_witness(),
             &preprocessing.gen_columns(),
             kind,
-            &statement_relations,
-            &RecursionRelations::dummy(),
-            &Relations::dummy(),
+            &relations,
         );
-        claimed_sum + manual_statement_terms(kind, &statement_relations, M31::from(0))
+        claimed_sum + manual_statement_terms(kind, &relations, M31::from(0))
     }
 
     #[rstest]
@@ -774,13 +690,7 @@ mod tests {
     fn semantics_input_constraint_profile_stays_cubic() {
         use stwo_constraint_framework::expr::ExprEvaluator;
 
-        let eval = eval_for_proof_kind(
-            4,
-            ProofKind::BinaryNode,
-            &StatementInputRelations::dummy(),
-            &RecursionRelations::dummy(),
-            &Relations::dummy(),
-        );
+        let eval = eval(4, ProofKind::BinaryNode, &UniversalRelations::dummy());
         let degrees = eval
             .evaluate(ExprEvaluator::new())
             .constraint_degree_bounds();

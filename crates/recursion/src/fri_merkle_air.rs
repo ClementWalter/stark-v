@@ -13,21 +13,18 @@ use std::collections::BTreeMap;
 use air::digest::{Digest8, M31Word};
 use air::poseidon2::{T, poseidon2_traced_state};
 use air::trace::Poseidon2Table;
-use prover::relations::Relations;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::{BaseField, P};
-use stwo::core::fields::qm31::QM31;
 use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 use stwo::core::vcs_lifted::verifier::PACKED_LEAF_SIZE;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::control_air::{
-    ControlRelations, LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID,
-    RIGHT_RECURSION_VERIFIER_ID, SEGMENT_VERIFIER_ID,
+    LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
+    SEGMENT_VERIFIER_ID,
 };
 use super::fixed_columns::fixed_columns;
 use fri_merkle_anchor_dsl::FriMerkleAnchorFixedRow;
@@ -37,58 +34,17 @@ use fri_merkle_node_dsl::FriMerkleNodeFixedRow;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::merkle_root_air::{MerkleRootError, fri_tree_id};
 use super::protocol::{FixedProofShape, PcsParameterError, ProofShapeError, fri_query_path_depth};
-use super::query_position_air::{
-    QueryPositionError, QueryPositionKind, QueryPositionPreprocessed, QueryPositionRelations,
-};
+use super::query_position_air::{QueryPositionError, QueryPositionKind, QueryPositionPreprocessed};
 use super::wire::ProofKind;
 use super::wire::{FriLayerWire, Qm31Wire};
 use crate::MerklePathTable;
 use crate::merkle_path::{PathStep, push_path_step};
-use crate::relations::RecursionRelations;
 
 const RATE: usize = T / 2;
 const DIGEST_WORDS: usize = RATE;
 const SECURE_WORDS: usize = 4;
 const LEAF_TAG: u32 = 1;
 const MIN_LOG_SIZE: u32 = 4;
-
-// One chained leaf sponge state: verifier, layer, query, packed leaf, step, state.
-relation!(FriMerkleLeafStateRelation, 21);
-// One authenticated secure word: verifier, layer, query, offset, limb, value.
-relation!(FriMerkleValueWordRelation, 6);
-// One routed local-subtree root: verifier, layer, query, root position.
-relation!(FriMerkleRouteRelation, 4);
-// The external path's exact endpoint, separated from internal node claims.
-relation!(FriMerkleLocalRootRelation, 11);
-
-/// Relations exported by authenticated FRI fold subsets.
-#[derive(Clone)]
-pub struct FriMerkleRelations {
-    pub state: FriMerkleLeafStateRelation,
-    pub value_word: FriMerkleValueWordRelation,
-    pub route: FriMerkleRouteRelation,
-    pub local_root: FriMerkleLocalRootRelation,
-}
-
-impl FriMerkleRelations {
-    pub fn dummy() -> Self {
-        Self {
-            state: FriMerkleLeafStateRelation::dummy(),
-            value_word: FriMerkleValueWordRelation::dummy(),
-            route: FriMerkleRouteRelation::dummy(),
-            local_root: FriMerkleLocalRootRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl stwo::core::channel::Channel) -> Self {
-        Self {
-            state: FriMerkleLeafStateRelation::draw(channel),
-            value_word: FriMerkleValueWordRelation::draw(channel),
-            route: FriMerkleRouteRelation::draw(channel),
-            local_root: FriMerkleLocalRootRelation::draw(channel),
-        }
-    }
-}
 
 /// One local-subtree node and the opening coordinates of its children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -513,42 +469,15 @@ fn canonical_usize(field: &'static str, value: usize) -> Result<u32, FriMerkleEr
         .map_err(|_| FriMerkleError::IndexNotCanonical { field, value })
 }
 
-/// Relations used by the macro-generated FRI leaf component.
-#[derive(Clone)]
-pub struct FriMerkleLeafComponentRelations {
-    pub poseidon2_io: air::relations::relation_types::poseidon2_io,
-    pub value_word: FriMerkleValueWordRelation,
-    pub state: FriMerkleLeafStateRelation,
-    pub route: FriMerkleRouteRelation,
-    pub merkle_node: crate::relations::MerkleNodeRelation,
-    pub local_root: FriMerkleLocalRootRelation,
-}
+pub mod fri_merkle_leaf_dsl {
+    use super::{LEAF_TAG, ProofKind};
 
-impl FriMerkleLeafComponentRelations {
-    /// Combine leaf hashing, authenticated values, routing, and Merkle ownership.
-    pub fn new(
-        vm_relations: &Relations,
-        fri_relations: &FriMerkleRelations,
-        recursion_relations: &RecursionRelations,
-    ) -> Self {
-        Self {
-            poseidon2_io: vm_relations.poseidon2_io.clone(),
-            value_word: fri_relations.value_word.clone(),
-            state: fri_relations.state.clone(),
-            route: fri_relations.route.clone(),
-            merkle_node: recursion_relations.merkle_node.clone(),
-            local_root: fri_relations.local_root.clone(),
-        }
-    }
-}
-
-mod fri_merkle_leaf_dsl {
     stwo_macros::define_air_fns! {
         max_degree: 3,
         embedded: [],
         embedded_component: true,
         embedded_enabler_boolean: false,
-        embedded_relations: crate::fri_merkle_air::FriMerkleLeafComponentRelations,
+        embedded_relations: crate::universal_relations::UniversalRelations,
         logup_batch: 2,
         logup_unbatched_tail: 2,
         embedded_preprocessed: {
@@ -575,14 +504,19 @@ mod fri_merkle_leaf_dsl {
             merkle_endpoint_mask: "recursion_fri_merkle_leaf_merkle_endpoint_mask",
             local_root_endpoint_mask: "recursion_fri_merkle_leaf_local_root_endpoint_mask",
         },
-        embedded_params: [segment_active, binary_active, leaf_tag],
+        embedded_proof_kind: crate::wire::ProofKind,
+        embedded_params: {
+            segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+            binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+            leaf_tag: LEAF_TAG,
+        },
 
         relation poseidon2_io(32);
-        relation value_word(6);
-        relation state(21);
-        relation route(4);
+        relation fri_merkle_value_word(6);
+        relation fri_merkle_leaf_state(21);
+        relation fri_merkle_route(4);
         relation merkle_node(11);
-        relation local_root(11);
+        relation fri_merkle_local_root(11);
 
         fn fri_merkle_leaf(
             position,
@@ -694,51 +628,51 @@ mod fri_merkle_leaf_dsl {
                 output_8, output_9, output_10, output_11,
                 output_12, output_13, output_14, output_15,
             );
-            emit(active * chunk_0_source_mask) value_word(
+            emit(active * chunk_0_source_mask) fri_merkle_value_word(
                 verifier_id, layer, query, chunk_0_offset, chunk_0_word, chunk_0,
             );
-            emit(active * chunk_1_source_mask) value_word(
+            emit(active * chunk_1_source_mask) fri_merkle_value_word(
                 verifier_id, layer, query, chunk_1_offset, chunk_1_word, chunk_1,
             );
-            emit(active * chunk_2_source_mask) value_word(
+            emit(active * chunk_2_source_mask) fri_merkle_value_word(
                 verifier_id, layer, query, chunk_2_offset, chunk_2_word, chunk_2,
             );
-            emit(active * chunk_3_source_mask) value_word(
+            emit(active * chunk_3_source_mask) fri_merkle_value_word(
                 verifier_id, layer, query, chunk_3_offset, chunk_3_word, chunk_3,
             );
-            emit(active * chunk_4_source_mask) value_word(
+            emit(active * chunk_4_source_mask) fri_merkle_value_word(
                 verifier_id, layer, query, chunk_4_offset, chunk_4_word, chunk_4,
             );
-            emit(active * chunk_5_source_mask) value_word(
+            emit(active * chunk_5_source_mask) fri_merkle_value_word(
                 verifier_id, layer, query, chunk_5_offset, chunk_5_word, chunk_5,
             );
-            emit(active * chunk_6_source_mask) value_word(
+            emit(active * chunk_6_source_mask) fri_merkle_value_word(
                 verifier_id, layer, query, chunk_6_offset, chunk_6_word, chunk_6,
             );
-            emit(active * chunk_7_source_mask) value_word(
+            emit(active * chunk_7_source_mask) fri_merkle_value_word(
                 verifier_id, layer, query, chunk_7_offset, chunk_7_word, chunk_7,
             );
-            consume(active * (1 - first_mask)) state(
+            consume(active * (1 - first_mask)) fri_merkle_leaf_state(
                 verifier_id, layer, query, packed_index, step,
                 previous_0, previous_1, previous_2, previous_3,
                 previous_4, previous_5, previous_6, previous_7,
                 previous_8, previous_9, previous_10, previous_11,
                 previous_12, previous_13, previous_14, previous_15,
             );
-            emit(active * (1 - last_mask)) state(
+            emit(active * (1 - last_mask)) fri_merkle_leaf_state(
                 verifier_id, layer, query, packed_index, step + 1,
                 output_0, output_1, output_2, output_3,
                 output_4, output_5, output_6, output_7,
                 output_8, output_9, output_10, output_11,
                 output_12, output_13, output_14, output_15,
             );
-            consume(final_active) route(verifier_id, layer, query, position);
+            consume(final_active) fri_merkle_route(verifier_id, layer, query, position);
             consume(active * merkle_endpoint_mask) merkle_node(
                 tree_id, tree_height, leaf_index,
                 output_0, output_1, output_2, output_3,
                 output_4, output_5, output_6, output_7,
             );
-            consume(active * local_root_endpoint_mask) local_root(
+            consume(active * local_root_endpoint_mask) fri_merkle_local_root(
                 tree_id, tree_height, leaf_index,
                 output_0, output_1, output_2, output_3,
                 output_4, output_5, output_6, output_7,
@@ -752,36 +686,15 @@ mod fri_merkle_leaf_dsl {
     }
 }
 
-/// Relations used by the macro-generated FRI internal-node component.
-#[derive(Clone)]
-pub struct FriMerkleNodeComponentRelations {
-    pub poseidon2_io: air::relations::relation_types::poseidon2_io,
-    pub merkle_node: crate::relations::MerkleNodeRelation,
-    pub local_root: FriMerkleLocalRootRelation,
-}
+pub mod fri_merkle_node_dsl {
+    use super::ProofKind;
 
-impl FriMerkleNodeComponentRelations {
-    /// Combine node hashing with internal and local-root Merkle ownership.
-    pub fn new(
-        vm_relations: &Relations,
-        fri_relations: &FriMerkleRelations,
-        recursion_relations: &RecursionRelations,
-    ) -> Self {
-        Self {
-            poseidon2_io: vm_relations.poseidon2_io.clone(),
-            merkle_node: recursion_relations.merkle_node.clone(),
-            local_root: fri_relations.local_root.clone(),
-        }
-    }
-}
-
-mod fri_merkle_node_dsl {
     stwo_macros::define_air_fns! {
         max_degree: 3,
         embedded: [],
         embedded_component: true,
         embedded_enabler_boolean: false,
-        embedded_relations: crate::fri_merkle_air::FriMerkleNodeComponentRelations,
+        embedded_relations: crate::universal_relations::UniversalRelations,
         logup_batch: 2,
         embedded_preprocessed: {
             row_mask: "recursion_fri_merkle_node_row_mask",
@@ -791,11 +704,15 @@ mod fri_merkle_node_dsl {
             depth: "recursion_fri_merkle_node_depth",
             local_root_mask: "recursion_fri_merkle_node_local_root_mask",
         },
-        embedded_params: [segment_active, binary_active],
+        embedded_proof_kind: crate::wire::ProofKind,
+        embedded_params: {
+            segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+            binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        },
 
         relation poseidon2_io(32);
         relation merkle_node(11);
-        relation local_root(11);
+        relation fri_merkle_local_root(11);
 
         fn fri_merkle_node(
             index,
@@ -865,7 +782,7 @@ mod fri_merkle_node_dsl {
                 parent_0, parent_1, parent_2, parent_3,
                 parent_4, parent_5, parent_6, parent_7,
             );
-            consume(active * local_root_mask) local_root(
+            consume(active * local_root_mask) fri_merkle_local_root(
                 tree_id, depth, index,
                 parent_0, parent_1, parent_2, parent_3,
                 parent_4, parent_5, parent_6, parent_7,
@@ -889,41 +806,15 @@ mod fri_merkle_node_dsl {
     }
 }
 
-/// Relations used by the macro-generated FRI path-anchor component.
-#[derive(Clone)]
-pub struct FriMerkleAnchorComponentRelations {
-    pub query_position: super::query_position_air::QueryPositionRelation,
-    pub merkle_node: crate::relations::MerkleNodeRelation,
-    pub local_root: FriMerkleLocalRootRelation,
-    pub route: FriMerkleRouteRelation,
-    pub control_step: super::control_air::VerifierStepRelation,
-}
+pub mod fri_merkle_anchor_dsl {
+    use super::{ProofKind, QueryPositionKind};
 
-impl FriMerkleAnchorComponentRelations {
-    /// Combine query routing, path ownership, local roots, and verifier control.
-    pub fn new(
-        control_relations: &ControlRelations,
-        query_relations: &QueryPositionRelations,
-        fri_relations: &FriMerkleRelations,
-        recursion_relations: &RecursionRelations,
-    ) -> Self {
-        Self {
-            query_position: query_relations.position.clone(),
-            merkle_node: recursion_relations.merkle_node.clone(),
-            local_root: fri_relations.local_root.clone(),
-            route: fri_relations.route.clone(),
-            control_step: control_relations.step.clone(),
-        }
-    }
-}
-
-mod fri_merkle_anchor_dsl {
     stwo_macros::define_air_fns! {
         max_degree: 3,
         embedded: [],
         embedded_component: true,
         embedded_enabler_boolean: false,
-        embedded_relations: crate::fri_merkle_air::FriMerkleAnchorComponentRelations,
+        embedded_relations: crate::universal_relations::UniversalRelations,
         logup_batch: 2,
         embedded_preprocessed: {
             row_mask: "recursion_fri_merkle_anchor_row_mask",
@@ -939,13 +830,18 @@ mod fri_merkle_anchor_dsl {
             control_tag: "recursion_fri_merkle_anchor_control_tag",
             control_arg: ["recursion_fri_merkle_anchor_control_arg_{}"; 4],
         },
-        embedded_params: [segment_active, binary_active, fri_merkle_kind],
+        embedded_proof_kind: crate::wire::ProofKind,
+        embedded_params: {
+            segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+            binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+            fri_merkle_kind: QueryPositionKind::FriMerkle.as_u32(),
+        },
 
         relation query_position(6);
         relation merkle_node(11);
-        relation local_root(11);
-        relation route(4);
-        relation control_step(7);
+        relation fri_merkle_local_root(11);
+        relation fri_merkle_route(4);
+        relation verifier_step(7);
 
         fn fri_merkle_anchor(
             position,
@@ -978,13 +874,13 @@ mod fri_merkle_anchor_dsl {
                 digest_0, digest_1, digest_2, digest_3,
                 digest_4, digest_5, digest_6, digest_7,
             );
-            emit(active) local_root(
+            emit(active) fri_merkle_local_root(
                 tree_id, path_depth, position,
                 digest_0, digest_1, digest_2, digest_3,
                 digest_4, digest_5, digest_6, digest_7,
             );
-            emit(active * leaf_count) route(verifier_id, layer, query, position);
-            consume(active) control_step(
+            emit(active * leaf_count) fri_merkle_route(verifier_id, layer, query, position);
+            consume(active) verifier_step(
                 verifier_id, control_sequence, control_tag,
                 control_arg_0, control_arg_1, control_arg_2, control_arg_3,
             );
@@ -1003,142 +899,6 @@ pub use fri_merkle_leaf_dsl::FriMerkleLeafTable;
 pub use fri_merkle_leaf_dsl::component::air::{Component as LeafComponent, Eval as LeafEval};
 pub use fri_merkle_node_dsl::FriMerkleNodeTable;
 pub use fri_merkle_node_dsl::component::air::{Component as NodeComponent, Eval as NodeEval};
-
-/// Construct the generated FRI leaf evaluator for the selected proof kind.
-pub fn leaf_eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    vm_relations: &Relations,
-    fri_relations: &FriMerkleRelations,
-    recursion_relations: &RecursionRelations,
-) -> LeafEval {
-    LeafEval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        leaf_tag: BaseField::from(LEAF_TAG),
-        relations: FriMerkleLeafComponentRelations::new(
-            vm_relations,
-            fri_relations,
-            recursion_relations,
-        ),
-    }
-}
-
-/// Construct the generated FRI internal-node evaluator for the selected proof kind.
-pub fn node_eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    vm_relations: &Relations,
-    fri_relations: &FriMerkleRelations,
-    recursion_relations: &RecursionRelations,
-) -> NodeEval {
-    NodeEval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        relations: FriMerkleNodeComponentRelations::new(
-            vm_relations,
-            fri_relations,
-            recursion_relations,
-        ),
-    }
-}
-
-/// Construct the generated FRI path-anchor evaluator for the selected proof kind.
-pub fn anchor_eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    control_relations: &ControlRelations,
-    query_relations: &QueryPositionRelations,
-    fri_relations: &FriMerkleRelations,
-    recursion_relations: &RecursionRelations,
-) -> AnchorEval {
-    AnchorEval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        fri_merkle_kind: BaseField::from(QueryPositionKind::FriMerkle.as_u32()),
-        relations: FriMerkleAnchorComponentRelations::new(
-            control_relations,
-            query_relations,
-            fri_relations,
-            recursion_relations,
-        ),
-    }
-}
-
-/// Generate leaf hash, value, state, route, and endpoint interactions.
-pub fn gen_leaf_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    vm_relations: &Relations,
-    fri_relations: &FriMerkleRelations,
-    recursion_relations: &RecursionRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    fri_merkle_leaf_dsl::component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(LEAF_TAG),
-        &FriMerkleLeafComponentRelations::new(vm_relations, fri_relations, recursion_relations),
-    )
-}
-
-/// Generate internal-node hash and binary-subtree interactions.
-pub fn gen_node_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    vm_relations: &Relations,
-    fri_relations: &FriMerkleRelations,
-    recursion_relations: &RecursionRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    fri_merkle_node_dsl::component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        &FriMerkleNodeComponentRelations::new(vm_relations, fri_relations, recursion_relations),
-    )
-}
-
-/// Generate query, external-path, local-root, route, and control interactions.
-#[allow(clippy::too_many_arguments)]
-pub fn gen_anchor_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    control_relations: &ControlRelations,
-    query_relations: &QueryPositionRelations,
-    fri_relations: &FriMerkleRelations,
-    recursion_relations: &RecursionRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    fri_merkle_anchor_dsl::component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(QueryPositionKind::FriMerkle.as_u32()),
-        &FriMerkleAnchorComponentRelations::new(
-            control_relations,
-            query_relations,
-            fri_relations,
-            recursion_relations,
-        ),
-    )
-}
 
 /// One raw-query opening of a complete FRI fold subset.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -1953,6 +1713,7 @@ impl std::error::Error for FriMerkleError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use prover::poseidon2_channel::{
         Poseidon2M31Channel, Poseidon2M31Hash, Poseidon2M31MerkleHasher,
@@ -1961,6 +1722,7 @@ mod tests {
     use stwo::core::channel::Blake2sChannel;
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
+    use stwo::core::fields::qm31::QM31;
     use stwo::core::pcs::{CommitmentSchemeVerifier, PcsConfig, TreeVec};
     use stwo::core::vcs_lifted::blake2_merkle::Blake2sMerkleChannel;
     use stwo::core::vcs_lifted::merkle_hasher::MerkleHasherLifted;
@@ -2049,26 +1811,16 @@ mod tests {
 
     #[test]
     fn leaf_component_uses_the_declared_constraint_degree_domain() {
-        let eval = leaf_eval_for_proof_kind(
-            16,
-            ProofKind::SegmentLeaf,
-            &Relations::dummy(),
-            &FriMerkleRelations::dummy(),
-            &RecursionRelations::dummy(),
-        );
+        let eval =
+            fri_merkle_leaf_dsl::eval(16, ProofKind::SegmentLeaf, &UniversalRelations::dummy());
 
         assert_eq!(eval.max_constraint_log_degree_bound(), 17);
     }
 
     #[test]
     fn leaf_component_degree_includes_preprocessed_endpoint_products() {
-        let eval = leaf_eval_for_proof_kind(
-            16,
-            ProofKind::SegmentLeaf,
-            &Relations::dummy(),
-            &FriMerkleRelations::dummy(),
-            &RecursionRelations::dummy(),
-        );
+        let eval =
+            fri_merkle_leaf_dsl::eval(16, ProofKind::SegmentLeaf, &UniversalRelations::dummy());
         let expressions = eval.evaluate(stwo_constraint_framework::expr::ExprEvaluator::new());
         let max_degree = crate::recursion_air_program::constraint_degree_bounds_with_preprocessed(
             &expressions,
@@ -2105,16 +1857,12 @@ mod tests {
         let mut tree_builder = commitment_scheme.tree_builder();
         tree_builder.extend_evals(trace.clone());
         tree_builder.commit(&mut prover_channel);
-        let vm_relations = Relations::draw(&mut prover_channel);
-        let fri_relations = FriMerkleRelations::draw(&mut prover_channel);
-        let recursion_relations = RecursionRelations::draw(&mut prover_channel);
-        let (interaction, claimed_sum) = gen_leaf_interaction_trace(
+        let relations = UniversalRelations::draw(&mut prover_channel);
+        let (interaction, claimed_sum) = fri_merkle_leaf_dsl::gen_interaction_trace(
             &trace,
             &preprocessed,
             ProofKind::SegmentLeaf,
-            &vm_relations,
-            &fri_relations,
-            &recursion_relations,
+            &relations,
         );
         let interaction_log_sizes = interaction
             .iter()
@@ -2127,13 +1875,7 @@ mod tests {
         let mut allocator = TraceLocationAllocator::new_with_preprocessed_columns(&ids);
         let component = LeafComponent::new(
             &mut allocator,
-            leaf_eval_for_proof_kind(
-                log_size,
-                ProofKind::SegmentLeaf,
-                &vm_relations,
-                &fri_relations,
-                &recursion_relations,
-            ),
+            fri_merkle_leaf_dsl::eval(log_size, ProofKind::SegmentLeaf, &relations),
             claimed_sum,
         );
         let proof = stwo::prover::prove(
@@ -2163,9 +1905,7 @@ mod tests {
             &trace_log_sizes,
             &mut verifier_channel,
         );
-        let vm_relations = Relations::draw(&mut verifier_channel);
-        let fri_relations = FriMerkleRelations::draw(&mut verifier_channel);
-        let recursion_relations = RecursionRelations::draw(&mut verifier_channel);
+        let relations = UniversalRelations::draw(&mut verifier_channel);
         verifier_scheme.commit(
             proof.commitments[2],
             &interaction_log_sizes,
@@ -2174,13 +1914,7 @@ mod tests {
         let mut allocator = TraceLocationAllocator::new_with_preprocessed_columns(&ids);
         let verifier_component = LeafComponent::new(
             &mut allocator,
-            leaf_eval_for_proof_kind(
-                log_size,
-                ProofKind::SegmentLeaf,
-                &vm_relations,
-                &fri_relations,
-                &recursion_relations,
-            ),
+            fri_merkle_leaf_dsl::eval(log_size, ProofKind::SegmentLeaf, &relations),
             claimed_sum,
         );
 
@@ -2371,28 +2105,15 @@ mod tests {
 
     fn assert_leaf_constraints(kind: ProofKind) {
         let materialized = materialize(kind);
-        let vm_relations = Relations::dummy();
-        let fri_relations = FriMerkleRelations::dummy();
-        let recursion_relations = RecursionRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = materialized.preprocessing.gen_leaf_columns();
         let trace = materialized.leaf.into_witness();
-        let (interaction, claimed_sum) = gen_leaf_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &vm_relations,
-            &fri_relations,
-            &recursion_relations,
-        );
+        let (interaction, claimed_sum) =
+            fri_merkle_leaf_dsl::gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let polys = traces.map_cols(|column| column.interpolate());
-        let eval = leaf_eval_for_proof_kind(
-            materialized.preprocessing.leaf_log_size(),
-            kind,
-            &vm_relations,
-            &fri_relations,
-            &recursion_relations,
-        );
+        let eval =
+            fri_merkle_leaf_dsl::eval(materialized.preprocessing.leaf_log_size(), kind, &relations);
         assert_constraints_on_polys(
             &polys,
             CanonicCoset::new(materialized.preprocessing.leaf_log_size()),
@@ -2405,28 +2126,15 @@ mod tests {
 
     fn assert_node_constraints(kind: ProofKind) {
         let materialized = materialize(kind);
-        let vm_relations = Relations::dummy();
-        let fri_relations = FriMerkleRelations::dummy();
-        let recursion_relations = RecursionRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = materialized.preprocessing.gen_node_columns();
         let trace = materialized.node.into_witness();
-        let (interaction, claimed_sum) = gen_node_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &vm_relations,
-            &fri_relations,
-            &recursion_relations,
-        );
+        let (interaction, claimed_sum) =
+            fri_merkle_node_dsl::gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let polys = traces.map_cols(|column| column.interpolate());
-        let eval = node_eval_for_proof_kind(
-            materialized.preprocessing.node_log_size(),
-            kind,
-            &vm_relations,
-            &fri_relations,
-            &recursion_relations,
-        );
+        let eval =
+            fri_merkle_node_dsl::eval(materialized.preprocessing.node_log_size(), kind, &relations);
         assert_constraints_on_polys(
             &polys,
             CanonicCoset::new(materialized.preprocessing.node_log_size()),
@@ -2439,30 +2147,17 @@ mod tests {
 
     fn assert_anchor_constraints(kind: ProofKind) {
         let materialized = materialize(kind);
-        let control_relations = ControlRelations::dummy();
-        let query_relations = QueryPositionRelations::dummy();
-        let fri_relations = FriMerkleRelations::dummy();
-        let recursion_relations = RecursionRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = materialized.preprocessing.gen_anchor_columns();
         let trace = materialized.anchor.into_witness();
-        let (interaction, claimed_sum) = gen_anchor_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &control_relations,
-            &query_relations,
-            &fri_relations,
-            &recursion_relations,
-        );
+        let (interaction, claimed_sum) =
+            fri_merkle_anchor_dsl::gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let polys = traces.map_cols(|column| column.interpolate());
-        let eval = anchor_eval_for_proof_kind(
+        let eval = fri_merkle_anchor_dsl::eval(
             materialized.preprocessing.anchor_log_size(),
             kind,
-            &control_relations,
-            &query_relations,
-            &fri_relations,
-            &recursion_relations,
+            &relations,
         );
         assert_constraints_on_polys(
             &polys,
@@ -2767,44 +2462,34 @@ mod tests {
 
     fn relation_sum(kind: ProofKind, materialized: Materialized) -> QM31 {
         let mut channel = Poseidon2M31Channel::default();
-        let vm_relations = Relations::draw(&mut channel);
-        let control_relations = ControlRelations::draw(&mut channel);
-        let query_relations = QueryPositionRelations::draw(&mut channel);
-        let fri_relations = FriMerkleRelations::draw(&mut channel);
-        let recursion_relations = RecursionRelations::draw(&mut channel);
-        let (_, leaf_sum) = gen_leaf_interaction_trace(
+        let relations = UniversalRelations::draw(&mut channel);
+        let (_, leaf_sum) = fri_merkle_leaf_dsl::gen_interaction_trace(
             &materialized.leaf.into_witness(),
             &materialized.preprocessing.gen_leaf_columns(),
             kind,
-            &vm_relations,
-            &fri_relations,
-            &recursion_relations,
+            &relations,
         );
-        let (_, node_sum) = gen_node_interaction_trace(
+        let (_, node_sum) = fri_merkle_node_dsl::gen_interaction_trace(
             &materialized.node.into_witness(),
             &materialized.preprocessing.gen_node_columns(),
             kind,
-            &vm_relations,
-            &fri_relations,
-            &recursion_relations,
+            &relations,
         );
-        let (_, anchor_sum) = gen_anchor_interaction_trace(
+        let (_, anchor_sum) = fri_merkle_anchor_dsl::gen_interaction_trace(
             &materialized.anchor.into_witness(),
             &materialized.preprocessing.gen_anchor_columns(),
             kind,
-            &control_relations,
-            &query_relations,
-            &fri_relations,
-            &recursion_relations,
+            &relations,
         );
         let (_, path_sum) = merkle_path::gen_interaction_trace(
             &materialized.path.into_witness(),
-            &vm_relations,
-            &recursion_relations,
+            &[],
+            kind,
+            &relations,
         );
         let (_, poseidon_sum) = air::poseidon2::component::witness::gen_interaction_trace(
             &materialized.poseidon2.into_witness(),
-            &vm_relations,
+            &relations,
         );
         let openings = match kind {
             ProofKind::SegmentLeaf => vec![
@@ -2825,10 +2510,7 @@ mod tests {
                     &materialized.query_preprocessing,
                     opening,
                     verifier_id,
-                    &control_relations,
-                    &query_relations,
-                    &fri_relations,
-                    &recursion_relations,
+                    &relations,
                 )
             })
             .sum::<QM31>();
@@ -2841,10 +2523,7 @@ mod tests {
         query_preprocessing: &QueryPositionPreprocessed,
         opening: &FriMerkleOpeningSet,
         verifier_id: u32,
-        control_relations: &ControlRelations,
-        query_relations: &QueryPositionRelations,
-        fri_relations: &FriMerkleRelations,
-        recursion_relations: &RecursionRelations,
+        relations: &UniversalRelations,
     ) -> QM31 {
         let values =
             opening
@@ -2866,7 +2545,7 @@ mod tests {
                                         sum,
                                         |sum, (word, value)| {
                                             let denominator: QM31 =
-                                                fri_relations.value_word.combine(&[
+                                                relations.fri_merkle_value_word.combine(&[
                                                     M31::from(verifier_id),
                                                     M31::from(layer as u32),
                                                     M31::from(query as u32),
@@ -2895,7 +2574,7 @@ mod tests {
                         raw,
                     )
                     .expect("fixture route exists");
-                let query_denominator: QM31 = query_relations.position.combine(&[
+                let query_denominator: QM31 = relations.query_position.combine(&[
                     M31::from(row.verifier_id),
                     M31::from(QueryPositionKind::FriMerkle.as_u32()),
                     M31::from(row.layer),
@@ -2903,7 +2582,7 @@ mod tests {
                     M31::from(position),
                     M31::from(offset),
                 ]);
-                let control_denominator: QM31 = control_relations.step.combine(&[
+                let control_denominator: QM31 = relations.verifier_step.combine(&[
                     M31::from(row.verifier_id),
                     M31::from(row.control_sequence),
                     M31::from(row.control_tag),
@@ -2915,7 +2594,7 @@ mod tests {
                 let commitment = opening.layers[row.layer as usize].commitment;
                 let mut root_tuple = vec![M31::from(row.tree_id), M31::from(0), M31::from(0)];
                 root_tuple.extend(commitment.words().map(|word| M31::from(word.as_u32())));
-                let root_denominator: QM31 = recursion_relations.merkle_node.combine(&root_tuple);
+                let root_denominator: QM31 = relations.merkle_node.combine(&root_tuple);
                 sum + query_denominator.inverse()
                     + control_denominator.inverse()
                     + root_denominator.inverse()

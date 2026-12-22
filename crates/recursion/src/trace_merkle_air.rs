@@ -12,65 +12,31 @@ use core::fmt;
 use air::digest::{Digest8, M31Word};
 use air::poseidon2::{T, poseidon2_traced_state};
 use air::trace::Poseidon2Table;
-use prover::relations::Relations;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::{BaseField, P};
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::control_air::{
-    ControlRelations, LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID,
-    RIGHT_RECURSION_VERIFIER_ID, SEGMENT_VERIFIER_ID,
+    LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
+    SEGMENT_VERIFIER_ID,
 };
 use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::merkle_root_air::{MerkleRootError, trace_tree_id};
 use super::protocol::{FixedProofShape, PcsParameterError, ProofShapeError};
-use super::query_position_air::{
-    QueryPositionError, QueryPositionKind, QueryPositionPreprocessed, QueryPositionRelations,
-};
+use super::query_position_air::{QueryPositionError, QueryPositionKind, QueryPositionPreprocessed};
 use super::wire::MerklePathWire;
 use super::wire::ProofKind;
 use crate::MerklePathTable;
 use crate::merkle_path::{PathStep, push_path_step};
-use crate::relations::RecursionRelations;
 
 const RATE: usize = T / 2;
 const LEAF_TAG: u32 = 1;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-// verifier, tree, query, step, and the complete Poseidon2 state.
-relation!(TraceLeafHashStateRelation, 20);
-// verifier, tree, original column, raw query, and authenticated value.
-relation!(TraceQueryValueRelation, 5);
-
-/// Relations connecting trace leaf hashes to DEEP and their internal sponge.
-#[derive(Clone)]
-pub struct TraceMerkleRelations {
-    pub state: TraceLeafHashStateRelation,
-    pub value: TraceQueryValueRelation,
-}
-
-impl TraceMerkleRelations {
-    pub fn dummy() -> Self {
-        Self {
-            state: TraceLeafHashStateRelation::dummy(),
-            value: TraceQueryValueRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl stwo::core::channel::Channel) -> Self {
-        Self {
-            state: TraceLeafHashStateRelation::draw(channel),
-            value: TraceQueryValueRelation::draw(channel),
-        }
-    }
-}
 
 /// One leaf-hash step and the queried-value index absorbed by each sourced chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -439,43 +405,12 @@ fn canonical_usize(field: &'static str, value: usize) -> Result<u32, TraceMerkle
         .map_err(|_| TraceMerkleError::IndexNotCanonical { field, value })
 }
 
-/// Relations used by the macro-generated trace-leaf hash component.
-#[derive(Clone)]
-pub struct TraceMerkleLeafComponentRelations {
-    pub poseidon2_io: air::relations::relation_types::poseidon2_io,
-    pub control_step: super::control_air::VerifierStepRelation,
-    pub query_position: super::query_position_air::QueryPositionRelation,
-    pub state: TraceLeafHashStateRelation,
-    pub value: TraceQueryValueRelation,
-    pub merkle_node: crate::relations::MerkleNodeRelation,
-}
-
-impl TraceMerkleLeafComponentRelations {
-    /// Combine leaf hashing, routed positions, control, and path ownership.
-    pub fn new(
-        vm_relations: &Relations,
-        control_relations: &ControlRelations,
-        query_relations: &QueryPositionRelations,
-        trace_relations: &TraceMerkleRelations,
-        recursion_relations: &RecursionRelations,
-    ) -> Self {
-        Self {
-            poseidon2_io: vm_relations.poseidon2_io.clone(),
-            control_step: control_relations.step.clone(),
-            query_position: query_relations.position.clone(),
-            state: trace_relations.state.clone(),
-            value: trace_relations.value.clone(),
-            merkle_node: recursion_relations.merkle_node.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations: crate::trace_merkle_air::TraceMerkleLeafComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_trace_leaf_row_mask",
@@ -498,15 +433,19 @@ stwo_macros::define_air_fns! {
             constant: "recursion_trace_leaf_chunk_{}_constant",
         }; 8],
     },
-    embedded_params: [
-        segment_active, binary_active, leaf_tag, trace_position_kind,
-    ],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        leaf_tag: LEAF_TAG,
+        trace_position_kind: QueryPositionKind::TraceTree.as_u32(),
+    },
 
     relation poseidon2_io(32);
-    relation control_step(7);
+    relation verifier_step(7);
     relation query_position(6);
-    relation state(20);
-    relation value(5);
+    relation trace_leaf_hash_state(20);
+    relation trace_query_value(5);
     relation merkle_node(11);
 
     fn trace_merkle_leaf(
@@ -605,38 +544,38 @@ stwo_macros::define_air_fns! {
             output_8, output_9, output_10, output_11,
             output_12, output_13, output_14, output_15,
         );
-        emit(active * chunk_0_source_mask) value(
+        emit(active * chunk_0_source_mask) trace_query_value(
             verifier_id, tree, chunk_0_column, query, chunk_0,
         );
-        emit(active * chunk_1_source_mask) value(
+        emit(active * chunk_1_source_mask) trace_query_value(
             verifier_id, tree, chunk_1_column, query, chunk_1,
         );
-        emit(active * chunk_2_source_mask) value(
+        emit(active * chunk_2_source_mask) trace_query_value(
             verifier_id, tree, chunk_2_column, query, chunk_2,
         );
-        emit(active * chunk_3_source_mask) value(
+        emit(active * chunk_3_source_mask) trace_query_value(
             verifier_id, tree, chunk_3_column, query, chunk_3,
         );
-        emit(active * chunk_4_source_mask) value(
+        emit(active * chunk_4_source_mask) trace_query_value(
             verifier_id, tree, chunk_4_column, query, chunk_4,
         );
-        emit(active * chunk_5_source_mask) value(
+        emit(active * chunk_5_source_mask) trace_query_value(
             verifier_id, tree, chunk_5_column, query, chunk_5,
         );
-        emit(active * chunk_6_source_mask) value(
+        emit(active * chunk_6_source_mask) trace_query_value(
             verifier_id, tree, chunk_6_column, query, chunk_6,
         );
-        emit(active * chunk_7_source_mask) value(
+        emit(active * chunk_7_source_mask) trace_query_value(
             verifier_id, tree, chunk_7_column, query, chunk_7,
         );
-        consume(active * (1 - first)) state(
+        consume(active * (1 - first)) trace_leaf_hash_state(
             verifier_id, tree, query, step,
             previous_0, previous_1, previous_2, previous_3,
             previous_4, previous_5, previous_6, previous_7,
             previous_8, previous_9, previous_10, previous_11,
             previous_12, previous_13, previous_14, previous_15,
         );
-        emit(active * (1 - last)) state(
+        emit(active * (1 - last)) trace_leaf_hash_state(
             verifier_id, tree, query, step + 1,
             output_0, output_1, output_2, output_3,
             output_4, output_5, output_6, output_7,
@@ -651,7 +590,7 @@ stwo_macros::define_air_fns! {
             output_0, output_1, output_2, output_3,
             output_4, output_5, output_6, output_7,
         );
-        consume(final_active) control_step(
+        consume(final_active) verifier_step(
             verifier_id, control_sequence, control_tag,
             control_arg_0, control_arg_1, control_arg_2, control_arg_3,
         );
@@ -664,65 +603,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated leaf evaluator for the selected proof kind.
-#[allow(clippy::too_many_arguments)]
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    vm_relations: &Relations,
-    control_relations: &ControlRelations,
-    query_relations: &QueryPositionRelations,
-    trace_relations: &TraceMerkleRelations,
-    recursion_relations: &RecursionRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        leaf_tag: BaseField::from(LEAF_TAG),
-        trace_position_kind: BaseField::from(QueryPositionKind::TraceTree.as_u32()),
-        relations: TraceMerkleLeafComponentRelations::new(
-            vm_relations,
-            control_relations,
-            query_relations,
-            trace_relations,
-            recursion_relations,
-        ),
-    }
-}
-
-/// Generate hash, value, state, position, leaf, and control interactions.
-#[allow(clippy::too_many_arguments)]
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    vm_relations: &Relations,
-    control_relations: &ControlRelations,
-    query_relations: &QueryPositionRelations,
-    trace_relations: &TraceMerkleRelations,
-    recursion_relations: &RecursionRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(LEAF_TAG),
-        BaseField::from(QueryPositionKind::TraceTree.as_u32()),
-        &TraceMerkleLeafComponentRelations::new(
-            vm_relations,
-            control_relations,
-            query_relations,
-            trace_relations,
-            recursion_relations,
-        ),
-    )
-}
 
 /// Queried values and raw transcript words for one inner proof lane.
 #[derive(Clone, Copy)]
@@ -1332,12 +1212,14 @@ impl std::error::Error for TraceMerkleError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use prover::poseidon2_channel::{Poseidon2M31Hash, Poseidon2M31MerkleHasher};
     use rstest::rstest;
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
+    use stwo::core::fields::qm31::QM31;
     use stwo::core::pcs::TreeVec;
     use stwo::core::poly::circle::CanonicCoset;
     use stwo::core::vcs_lifted::merkle_hasher::MerkleHasherLifted;
@@ -1500,34 +1382,14 @@ mod tests {
             Some(LeafTamper::InactiveState) => table.previous_0[0] = 1,
             None => {}
         }
-        let vm_relations = Relations::dummy();
-        let control_relations = ControlRelations::dummy();
-        let query_relations = QueryPositionRelations::dummy();
-        let trace_relations = TraceMerkleRelations::dummy();
-        let recursion_relations = RecursionRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &vm_relations,
-            &control_relations,
-            &query_relations,
-            &trace_relations,
-            &recursion_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &vm_relations,
-            &control_relations,
-            &query_relations,
-            &trace_relations,
-            &recursion_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -1616,31 +1478,25 @@ mod tests {
     fn trace_leaf_relations_close_exactly(#[case] kind: ProofKind) {
         let (preprocessing, _, table, poseidon2) = materialize(kind);
         let mut channel = Poseidon2M31Channel::default();
-        let vm_relations = Relations::draw(&mut channel);
-        let control_relations = ControlRelations::draw(&mut channel);
-        let query_relations = QueryPositionRelations::draw(&mut channel);
-        let trace_relations = TraceMerkleRelations::draw(&mut channel);
-        let recursion_relations = RecursionRelations::draw(&mut channel);
-        let external = preprocessing
-            .rows
-            .iter()
-            .enumerate()
-            .filter(|(_, row)| match kind {
-                ProofKind::SegmentLeaf => row.fixed.segment_mask == 1,
-                ProofKind::BinaryNode => row.fixed.binary_mask == 1,
-                ProofKind::EmptyLeaf => false,
-            })
-            .fold(QM31::zero(), |sum, (row_index, row)| {
-                let value_terms =
-                    row.fixed
-                        .chunk
-                        .iter()
-                        .enumerate()
-                        .fold(QM31::zero(), |sum, (slot, chunk)| {
+        let relations = UniversalRelations::draw(&mut channel);
+        let external =
+            preprocessing
+                .rows
+                .iter()
+                .enumerate()
+                .filter(|(_, row)| match kind {
+                    ProofKind::SegmentLeaf => row.fixed.segment_mask == 1,
+                    ProofKind::BinaryNode => row.fixed.binary_mask == 1,
+                    ProofKind::EmptyLeaf => false,
+                })
+                .fold(QM31::zero(), |sum, (row_index, row)| {
+                    let value_terms = row.fixed.chunk.iter().enumerate().fold(
+                        QM31::zero(),
+                        |sum, (slot, chunk)| {
                             if chunk.source_mask == 0 {
                                 return sum;
                             }
-                            let denominator: QM31 = trace_relations.value.combine(&[
+                            let denominator: QM31 = relations.trace_query_value.combine(&[
                                 M31::from(row.fixed.verifier_id),
                                 M31::from(row.fixed.tree),
                                 M31::from(chunk.column),
@@ -1648,57 +1504,48 @@ mod tests {
                                 M31::from(table_chunk(&table, slot, row_index)),
                             ]);
                             sum - denominator.inverse()
-                        });
-                if row.fixed.last == 0 {
-                    return sum + value_terms;
-                }
-                let position = table.position[row_index];
-                let query_denominator: QM31 = query_relations.position.combine(&[
-                    M31::from(row.fixed.verifier_id),
-                    M31::from(QueryPositionKind::TraceTree.as_u32()),
-                    M31::from(row.fixed.tree),
-                    M31::from(row.fixed.query),
-                    M31::from(position),
-                    M31::from(0),
-                ]);
-                let digest = table_digest(&table, row_index);
-                let mut leaf_tuple = vec![
-                    M31::from(row.fixed.tree_id),
-                    M31::from(row.fixed.tree_height),
-                    M31::from(position),
-                ];
-                leaf_tuple.extend(digest.map(M31::from));
-                let leaf_denominator: QM31 = recursion_relations.merkle_node.combine(&leaf_tuple);
-                let control_denominator: QM31 = control_relations.step.combine(&[
-                    M31::from(row.fixed.verifier_id),
-                    M31::from(row.fixed.control_sequence),
-                    M31::from(row.fixed.control_tag),
-                    M31::from(row.fixed.control_arg[0]),
-                    M31::from(row.fixed.control_arg[1]),
-                    M31::from(row.fixed.control_arg[2]),
-                    M31::from(row.fixed.control_arg[3]),
-                ]);
-                sum + value_terms
-                    + query_denominator.inverse()
-                    + leaf_denominator.inverse()
-                    + control_denominator.inverse()
-            });
+                        },
+                    );
+                    if row.fixed.last == 0 {
+                        return sum + value_terms;
+                    }
+                    let position = table.position[row_index];
+                    let query_denominator: QM31 = relations.query_position.combine(&[
+                        M31::from(row.fixed.verifier_id),
+                        M31::from(QueryPositionKind::TraceTree.as_u32()),
+                        M31::from(row.fixed.tree),
+                        M31::from(row.fixed.query),
+                        M31::from(position),
+                        M31::from(0),
+                    ]);
+                    let digest = table_digest(&table, row_index);
+                    let mut leaf_tuple = vec![
+                        M31::from(row.fixed.tree_id),
+                        M31::from(row.fixed.tree_height),
+                        M31::from(position),
+                    ];
+                    leaf_tuple.extend(digest.map(M31::from));
+                    let leaf_denominator: QM31 = relations.merkle_node.combine(&leaf_tuple);
+                    let control_denominator: QM31 = relations.verifier_step.combine(&[
+                        M31::from(row.fixed.verifier_id),
+                        M31::from(row.fixed.control_sequence),
+                        M31::from(row.fixed.control_tag),
+                        M31::from(row.fixed.control_arg[0]),
+                        M31::from(row.fixed.control_arg[1]),
+                        M31::from(row.fixed.control_arg[2]),
+                        M31::from(row.fixed.control_arg[3]),
+                    ]);
+                    sum + value_terms
+                        + query_denominator.inverse()
+                        + leaf_denominator.inverse()
+                        + control_denominator.inverse()
+                });
         let trace = table.into_witness();
-        let (_, leaf_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessing.gen_columns(),
-            kind,
-            &vm_relations,
-            &control_relations,
-            &query_relations,
-            &trace_relations,
-            &recursion_relations,
-        );
+        let (_, leaf_sum) =
+            gen_interaction_trace(&trace, &preprocessing.gen_columns(), kind, &relations);
         let poseidon_trace = poseidon2.into_witness();
-        let (_, poseidon_sum) = air::poseidon2::component::witness::gen_interaction_trace(
-            &poseidon_trace,
-            &vm_relations,
-        );
+        let (_, poseidon_sum) =
+            air::poseidon2::component::witness::gen_interaction_trace(&poseidon_trace, &relations);
         assert!((leaf_sum + poseidon_sum + external).is_zero());
     }
 

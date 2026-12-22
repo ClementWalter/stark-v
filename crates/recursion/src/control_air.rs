@@ -10,14 +10,11 @@
 use core::fmt;
 
 use stwo::core::ColumnVec;
-use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
@@ -30,27 +27,6 @@ pub const RIGHT_RECURSION_VERIFIER_ID: u32 = 3;
 
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-relation!(VerifierStepRelation, 7);
-
-#[derive(Clone)]
-pub struct ControlRelations {
-    pub step: VerifierStepRelation,
-}
-
-impl ControlRelations {
-    pub fn dummy() -> Self {
-        Self {
-            step: VerifierStepRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl Channel) -> Self {
-        Self {
-            step: VerifierStepRelation::draw(channel),
-        }
-    }
-}
 
 /// Preprocessed control columns derived only from the two trusted verifier plans.
 #[derive(Clone, Debug)]
@@ -180,7 +156,7 @@ stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
-    embedded_relations: crate::control_air::ControlRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     embedded_preprocessed: {
         segment_mask: "recursion_control_segment_mask",
         binary_mask: "recursion_control_binary_mask",
@@ -190,9 +166,13 @@ stwo_macros::define_air_fns! {
         arg: ["recursion_control_arg_{}"; 4],
         terminal_mask: "recursion_control_terminal_mask",
     },
-    embedded_params: [segment_active, binary_active],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+    },
 
-    relation step(7);
+    relation verifier_step(7);
 
     fn control(
         segment_mask,
@@ -209,7 +189,7 @@ stwo_macros::define_air_fns! {
         binary_active,
     ) {
         let active = segment_mask * segment_active + binary_mask * binary_active;
-        emit(active) step(
+        emit(active) verifier_step(
             verifier_id,
             sequence,
             tag,
@@ -218,7 +198,7 @@ stwo_macros::define_air_fns! {
             arg_2,
             arg_3,
         );
-        consume(active * terminal_mask) step(
+        consume(active * terminal_mask) verifier_step(
             verifier_id,
             sequence,
             tag,
@@ -232,39 +212,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator with verifier-owned mode selectors.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    relations: ControlRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        relations,
-    }
-}
-
-/// Generates the interaction trace for the proof-kind-selected control lanes.
-pub fn gen_interaction_trace(
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    relations: &ControlRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    let segment_active = BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf));
-    let binary_active = BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode));
-    component::witness::gen_interaction_trace(
-        preprocessed,
-        segment_active,
-        binary_active,
-        relations,
-    )
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ControlLayoutError {
@@ -309,6 +256,7 @@ impl std::error::Error for ControlLayoutError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use air::digest::M31Word;
     use rstest::rstest;
     use stwo::core::pcs::TreeVec;
@@ -368,12 +316,13 @@ mod tests {
 
     fn assert_control_constraints(kind: ProofKind) {
         let preprocessing = preprocessing();
-        let relations = ControlRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
-        let (interaction, claimed_sum) = gen_interaction_trace(&preprocessed, kind, &relations);
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&[], &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, vec![], interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(preprocessing.log_size(), kind, relations);
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),

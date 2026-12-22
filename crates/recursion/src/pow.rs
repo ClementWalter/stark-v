@@ -9,21 +9,9 @@
 
 use core::fmt;
 
-use stwo::core::ColumnVec;
-use stwo::core::channel::Channel;
-use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
-use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::poly::BitReversedOrder;
-use stwo::prover::poly::circle::CircleEvaluation;
-use stwo_constraint_framework::relation;
-
 use super::transcript::PowCheck;
-use super::transcript_binding_air::TranscriptBindingRelations;
 
 const M31_BITS: usize = 31;
-
-relation!(PowCheckRelation, 5);
 
 /// Domain tag for the two proof-of-work rounds in one verifier transcript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,35 +27,16 @@ impl PowKind {
     }
 }
 
-/// current protocol relations used to connect arithmetic checks to transcript frames.
-#[derive(Clone)]
-pub struct PowRelations {
-    pub check: PowCheckRelation,
-}
-
-impl PowRelations {
-    pub fn dummy() -> Self {
-        Self {
-            check: PowCheckRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl Channel) -> Self {
-        Self {
-            check: PowCheckRelation::draw(channel),
-        }
-    }
-}
-
-mod pow_check_dsl {
+pub mod pow_check_dsl {
     stwo_macros::define_air_fns! {
         max_degree: 3,
         embedded: [],
         embedded_component: true,
-        embedded_relations: crate::pow::PowRelations,
+        embedded_relations: crate::universal_relations::UniversalRelations,
         logup_batch: 1,
+        embedded_proof_kind: crate::wire::ProofKind,
 
-        relation check(5);
+        relation pow_check(5);
 
         fn pow_check(
             verifier_id, pow_kind, call_id, bits, word,
@@ -99,43 +68,24 @@ mod pow_check_dsl {
             );
             constrain bits - sum(bit, 0..31, active[bit]);
 
-            consume(enabler) check(verifier_id, pow_kind, call_id, bits, word);
+            consume(enabler) pow_check(verifier_id, pow_kind, call_id, bits, word);
 
             return word;
         }
     }
 }
 
-/// Relation instances shared by the transcript-frame and arithmetic PoW AIRs.
-#[derive(Clone)]
-pub struct PowFrameRelations {
-    pub check: PowCheckRelation,
-    pub pow_frame: super::transcript_binding_air::TranscriptPowFrameRelation,
-}
-
-impl PowFrameRelations {
-    /// Combine the PoW predicate and transcript-frame relation instances.
-    pub fn new(
-        pow_relations: &PowRelations,
-        binding_relations: &TranscriptBindingRelations,
-    ) -> Self {
-        Self {
-            check: pow_relations.check.clone(),
-            pow_frame: binding_relations.pow_frame.clone(),
-        }
-    }
-}
-
-mod pow_frame_dsl {
+pub mod pow_frame_dsl {
     stwo_macros::define_air_fns! {
         max_degree: 3,
         embedded: [],
         embedded_component: true,
-        embedded_relations: crate::pow::PowFrameRelations,
+        embedded_relations: crate::universal_relations::UniversalRelations,
         logup_batch: 2,
+        embedded_proof_kind: crate::wire::ProofKind,
 
-        relation pow_frame(14);
-        relation check(5);
+        relation transcript_pow_frame(14);
+        relation pow_check(5);
 
         fn pow_frame(
             verifier_id, sequence, pow_kind, hash_id, call_id, bits,
@@ -146,12 +96,12 @@ mod pow_frame_dsl {
 
             constrain enabler * (pow_kind - 1) * (pow_kind - 2);
 
-            consume(enabler) pow_frame(
+            consume(enabler) transcript_pow_frame(
                 verifier_id, sequence, pow_tag, hash_id, call_id, bits,
                 word_0, word_1, word_2, word_3,
                 word_4, word_5, word_6, word_7,
             );
-            emit(enabler) check(verifier_id, pow_kind, call_id, bits, word_0);
+            emit(enabler) pow_check(verifier_id, pow_kind, call_id, bits, word_0);
 
             return word_0;
         }
@@ -162,44 +112,6 @@ pub use pow_check_dsl::PowCheckTable;
 pub use pow_check_dsl::component::air::{Component, Eval};
 pub use pow_frame_dsl::PowFrameTable;
 pub use pow_frame_dsl::component::air::{Component as FrameComponent, Eval as FrameEval};
-
-/// Construct the frame evaluator with both shared relation bundles.
-pub fn frame_eval(
-    log_size: u32,
-    pow_relations: &PowRelations,
-    binding_relations: &TranscriptBindingRelations,
-) -> FrameEval {
-    FrameEval {
-        log_size,
-        relations: PowFrameRelations::new(pow_relations, binding_relations),
-    }
-}
-
-/// Generates the consumer-side LogUp trace for proof-of-work checks.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    relations: &PowRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    pow_check_dsl::component::witness::gen_interaction_trace(trace, relations)
-}
-
-/// Generates the transcript-frame/check binding interaction trace.
-pub fn gen_frame_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    pow_relations: &PowRelations,
-    binding_relations: &TranscriptBindingRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    pow_frame_dsl::component::witness::gen_interaction_trace(
-        trace,
-        &PowFrameRelations::new(pow_relations, binding_relations),
-    )
-}
 
 /// Records one arithmetic PoW check for a fixed verifier invocation.
 /// Records one arithmetic PoW check for a fixed verifier invocation.
@@ -374,6 +286,8 @@ impl std::error::Error for PowFrameError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
+    use crate::wire::ProofKind;
     use air::digest::M31Word;
     use rstest::rstest;
     use stwo::core::channel::Channel;
@@ -400,13 +314,14 @@ mod tests {
     }
 
     fn assert_table_satisfies_constraints(table: PowCheckTable) {
-        let relations = PowRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let trace = table.into_witness();
         let log_size = trace
             .first()
             .map(|column| column.domain.log_size())
             .expect("generated table has columns");
-        let (interaction, claimed_sum) = gen_interaction_trace(&trace, &relations);
+        let (interaction, claimed_sum) =
+            pow_check_dsl::gen_interaction_trace(&trace, &[], ProofKind::SegmentLeaf, &relations);
         let traces = TreeVec::new(vec![vec![], trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
         let eval = Eval {
@@ -478,18 +393,17 @@ mod tests {
     }
 
     fn assert_frame_table_satisfies_constraints(table: PowFrameTable) {
-        let pow_relations = PowRelations::dummy();
-        let binding_relations = TranscriptBindingRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let trace = table.into_witness();
         let log_size = trace
             .first()
             .map(|column| column.domain.log_size())
             .expect("generated table has columns");
         let (interaction, claimed_sum) =
-            gen_frame_interaction_trace(&trace, &pow_relations, &binding_relations);
+            pow_frame_dsl::gen_interaction_trace(&trace, &[], ProofKind::SegmentLeaf, &relations);
         let traces = TreeVec::new(vec![vec![], trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = frame_eval(log_size, &pow_relations, &binding_relations);
+        let eval = pow_frame_dsl::eval(log_size, ProofKind::SegmentLeaf, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(log_size),
@@ -552,7 +466,7 @@ mod tests {
 
         let eval = Eval {
             log_size: 4,
-            relations: PowRelations::dummy(),
+            relations: UniversalRelations::dummy(),
         };
         let degrees = eval
             .evaluate(ExprEvaluator::new())
@@ -612,11 +526,7 @@ mod tests {
     fn pow_frame_constraint_profile_stays_cubic() {
         use stwo_constraint_framework::expr::ExprEvaluator;
 
-        let eval = frame_eval(
-            4,
-            &PowRelations::dummy(),
-            &TranscriptBindingRelations::dummy(),
-        );
+        let eval = pow_frame_dsl::eval(4, ProofKind::SegmentLeaf, &UniversalRelations::dummy());
         let degrees = eval
             .evaluate(ExprEvaluator::new())
             .constraint_degree_bounds();

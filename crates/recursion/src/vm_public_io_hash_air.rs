@@ -11,16 +11,12 @@ use air::digest::M31Word;
 use air::poseidon2::{T, poseidon2_traced_state};
 use air::trace::Poseidon2Table;
 use prover::public_data::PublicData;
-use prover::relations::Relations;
 use stwo::core::ColumnVec;
-use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::fixed_columns::fixed_columns;
 use super::vm_public_claim::{
@@ -33,9 +29,7 @@ use super::vm_public_claim::{
     canonical_public_input_words, canonical_public_output_words, public_input_digest,
     public_output_digest,
 };
-use super::vm_public_claim_input_air::{
-    VM_PUBLIC_INPUT_KIND, VM_PUBLIC_OUTPUT_KIND, VmPublicClaimInputRelations,
-};
+use super::vm_public_claim_input_air::{VM_PUBLIC_INPUT_KIND, VM_PUBLIC_OUTPUT_KIND};
 use super::wire::ProofKind;
 
 const RATE: usize = T / 2;
@@ -43,34 +37,6 @@ const PUBLIC_INPUT_HASH_DOMAIN: u32 = 0x5649;
 const PUBLIC_OUTPUT_HASH_DOMAIN: u32 = 0x564f;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-// Internal state tuple: IO kind, fixed step, and the complete state.
-relation!(VmPublicIoHashStateRelation, 18);
-// Final application digest tuple: IO kind, limb, and digest word.
-relation!(VmPublicIoDigestRelation, 3);
-
-/// State and final digest relations for both fixed IO hash lanes.
-#[derive(Clone)]
-pub struct VmPublicIoHashRelations {
-    pub state: VmPublicIoHashStateRelation,
-    pub digest: VmPublicIoDigestRelation,
-}
-
-impl VmPublicIoHashRelations {
-    pub fn dummy() -> Self {
-        Self {
-            state: VmPublicIoHashStateRelation::dummy(),
-            digest: VmPublicIoDigestRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl Channel) -> Self {
-        Self {
-            state: VmPublicIoHashStateRelation::draw(channel),
-            digest: VmPublicIoDigestRelation::draw(channel),
-        }
-    }
-}
 
 /// Trusted two-lane sponge schedule for one claim capacity.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -209,38 +175,12 @@ fn io_prefix_word(
     })
 }
 
-/// Relation instances used by the macro-generated public-IO hash component.
-#[derive(Clone)]
-pub struct VmPublicIoHashComponentRelations {
-    pub poseidon2_io: air::relations::relation_types::poseidon2_io,
-    pub io_word: super::vm_public_claim_input_air::VmPublicIoWordRelation,
-    pub state: VmPublicIoHashStateRelation,
-    pub digest: VmPublicIoDigestRelation,
-}
-
-impl VmPublicIoHashComponentRelations {
-    /// Combine the VM-wide and recursion-local relations touched by both lanes.
-    pub fn new(
-        vm_relations: &Relations,
-        claim_relations: &VmPublicClaimInputRelations,
-        io_hash_relations: &VmPublicIoHashRelations,
-    ) -> Self {
-        Self {
-            poseidon2_io: vm_relations.poseidon2_io.clone(),
-            io_word: claim_relations.io_word.clone(),
-            state: io_hash_relations.state.clone(),
-            digest: io_hash_relations.digest.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations:
-        crate::vm_public_io_hash_air::VmPublicIoHashComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_vm_io_hash_row_mask",
@@ -255,12 +195,15 @@ stwo_macros::define_air_fns! {
             constant: "recursion_vm_io_hash_chunk_{}_constant",
         }; 8],
     },
-    embedded_params: [segment_active],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+    },
 
     relation poseidon2_io(32);
-    relation io_word(3);
-    relation state(18);
-    relation digest(3);
+    relation vm_public_io_word(3);
+    relation vm_public_io_hash_state(18);
+    relation vm_public_io_digest(3);
 
     fn vm_public_io_hash(
         previous_0, previous_1, previous_2, previous_3,
@@ -372,52 +315,52 @@ stwo_macros::define_air_fns! {
             output_8, output_9, output_10, output_11,
             output_12, output_13, output_14, output_15,
         );
-        consume(segment_active * chunk_0_source_mask) io_word(
+        consume(segment_active * chunk_0_source_mask) vm_public_io_word(
             io_kind, chunk_0_word_index, chunk_0,
         );
-        consume(segment_active * chunk_1_source_mask) io_word(
+        consume(segment_active * chunk_1_source_mask) vm_public_io_word(
             io_kind, chunk_1_word_index, chunk_1,
         );
-        consume(segment_active * chunk_2_source_mask) io_word(
+        consume(segment_active * chunk_2_source_mask) vm_public_io_word(
             io_kind, chunk_2_word_index, chunk_2,
         );
-        consume(segment_active * chunk_3_source_mask) io_word(
+        consume(segment_active * chunk_3_source_mask) vm_public_io_word(
             io_kind, chunk_3_word_index, chunk_3,
         );
-        consume(segment_active * chunk_4_source_mask) io_word(
+        consume(segment_active * chunk_4_source_mask) vm_public_io_word(
             io_kind, chunk_4_word_index, chunk_4,
         );
-        consume(segment_active * chunk_5_source_mask) io_word(
+        consume(segment_active * chunk_5_source_mask) vm_public_io_word(
             io_kind, chunk_5_word_index, chunk_5,
         );
-        consume(segment_active * chunk_6_source_mask) io_word(
+        consume(segment_active * chunk_6_source_mask) vm_public_io_word(
             io_kind, chunk_6_word_index, chunk_6,
         );
-        consume(segment_active * chunk_7_source_mask) io_word(
+        consume(segment_active * chunk_7_source_mask) vm_public_io_word(
             io_kind, chunk_7_word_index, chunk_7,
         );
-        consume(segment_active * (row_mask - first)) state(
+        consume(segment_active * (row_mask - first)) vm_public_io_hash_state(
             io_kind, step,
             previous_0, previous_1, previous_2, previous_3,
             previous_4, previous_5, previous_6, previous_7,
             previous_8, previous_9, previous_10, previous_11,
             previous_12, previous_13, previous_14, previous_15,
         );
-        emit(segment_active * (row_mask - last)) state(
+        emit(segment_active * (row_mask - last)) vm_public_io_hash_state(
             io_kind, step + 1,
             output_0, output_1, output_2, output_3,
             output_4, output_5, output_6, output_7,
             output_8, output_9, output_10, output_11,
             output_12, output_13, output_14, output_15,
         );
-        emit(segment_active * last) digest(io_kind, 0, output_0);
-        emit(segment_active * last) digest(io_kind, 1, output_1);
-        emit(segment_active * last) digest(io_kind, 2, output_2);
-        emit(segment_active * last) digest(io_kind, 3, output_3);
-        emit(segment_active * last) digest(io_kind, 4, output_4);
-        emit(segment_active * last) digest(io_kind, 5, output_5);
-        emit(segment_active * last) digest(io_kind, 6, output_6);
-        emit(segment_active * last) digest(io_kind, 7, output_7);
+        emit(segment_active * last) vm_public_io_digest(io_kind, 0, output_0);
+        emit(segment_active * last) vm_public_io_digest(io_kind, 1, output_1);
+        emit(segment_active * last) vm_public_io_digest(io_kind, 2, output_2);
+        emit(segment_active * last) vm_public_io_digest(io_kind, 3, output_3);
+        emit(segment_active * last) vm_public_io_digest(io_kind, 4, output_4);
+        emit(segment_active * last) vm_public_io_digest(io_kind, 5, output_5);
+        emit(segment_active * last) vm_public_io_digest(io_kind, 6, output_6);
+        emit(segment_active * last) vm_public_io_digest(io_kind, 7, output_7);
 
         return (
             output_0, output_1, output_2, output_3,
@@ -427,45 +370,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator for the selected universal proof kind.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    vm_relations: &Relations,
-    claim_relations: &VmPublicClaimInputRelations,
-    io_hash_relations: &VmPublicIoHashRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        relations: VmPublicIoHashComponentRelations::new(
-            vm_relations,
-            claim_relations,
-            io_hash_relations,
-        ),
-    }
-}
-
-/// Generate Poseidon, IO-word, state, and final-digest interaction fractions.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    vm_relations: &Relations,
-    claim_relations: &VmPublicClaimInputRelations,
-    io_hash_relations: &VmPublicIoHashRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        &VmPublicIoHashComponentRelations::new(vm_relations, claim_relations, io_hash_relations),
-    )
-}
 
 /// Records both semantic IO hashes and their reused Poseidon2 rows.
 pub fn push_vm_public_io_hashes(
@@ -603,11 +507,13 @@ impl std::error::Error for VmPublicIoHashError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
+    use stwo::core::fields::qm31::QM31;
     use stwo::core::pcs::TreeVec;
     use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
@@ -656,28 +562,14 @@ mod tests {
             Some(HashTamper::InactiveState) => table.previous_0[0] = 1,
             None => {}
         }
-        let vm_relations = Relations::dummy();
-        let claim_relations = VmPublicClaimInputRelations::dummy();
-        let io_hash_relations = VmPublicIoHashRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &vm_relations,
-            &claim_relations,
-            &io_hash_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &vm_relations,
-            &claim_relations,
-            &io_hash_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -708,33 +600,27 @@ mod tests {
         }
 
         let mut channel = Poseidon2M31Channel::default();
-        let vm_relations = Relations::draw(&mut channel);
-        let claim_relations = VmPublicClaimInputRelations::draw(&mut channel);
-        let io_hash_relations = VmPublicIoHashRelations::draw(&mut channel);
+        let relations = UniversalRelations::draw(&mut channel);
         let trace = table.into_witness();
         let (_, hash_sum) = gen_interaction_trace(
             &trace,
             &preprocessing.gen_columns(),
             ProofKind::SegmentLeaf,
-            &vm_relations,
-            &claim_relations,
-            &io_hash_relations,
+            &relations,
         );
         let poseidon_trace = poseidon2.into_witness();
-        let (_, poseidon_sum) = air::poseidon2::component::witness::gen_interaction_trace(
-            &poseidon_trace,
-            &vm_relations,
-        );
+        let (_, poseidon_sum) =
+            air::poseidon2::component::witness::gen_interaction_trace(&poseidon_trace, &relations);
         hash_sum
             + poseidon_sum
-            + io_word_source_terms(&claim, shape, &claim_relations)
-            + digest_consumer_terms(&claim, shape, &io_hash_relations, swap_digest_kinds)
+            + io_word_source_terms(&claim, shape, &relations)
+            + digest_consumer_terms(&claim, shape, &relations, swap_digest_kinds)
     }
 
     fn io_word_source_terms(
         claim: &PublicData,
         shape: VmPublicClaimShape,
-        relations: &VmPublicClaimInputRelations,
+        relations: &UniversalRelations,
     ) -> QM31 {
         [
             canonical_public_input_words(&claim.io_entries, shape)
@@ -750,7 +636,7 @@ mod tests {
                 .enumerate()
                 .skip(3)
                 .map(move |(index, word)| {
-                    let denominator: QM31 = relations.io_word.combine(&[
+                    let denominator: QM31 = relations.vm_public_io_word.combine(&[
                         M31::from(u32::try_from(io_kind).expect("IO kind fits u32")),
                         M31::from(u32::try_from(index).expect("IO word index fits u32")),
                         M31::from(word.as_u32()),
@@ -764,7 +650,7 @@ mod tests {
     fn digest_consumer_terms(
         claim: &PublicData,
         shape: VmPublicClaimShape,
-        relations: &VmPublicIoHashRelations,
+        relations: &UniversalRelations,
         swap_kinds: bool,
     ) -> QM31 {
         let digests = [
@@ -783,7 +669,7 @@ mod tests {
             .flat_map(|(io_kind, digest)| {
                 digest.into_iter().enumerate().map(move |(limb, word)| {
                     let io_kind = if swap_kinds { 1 - io_kind } else { io_kind };
-                    let denominator: QM31 = relations.digest.combine(&[
+                    let denominator: QM31 = relations.vm_public_io_digest.combine(&[
                         M31::from(u32::try_from(io_kind).expect("IO kind fits u32")),
                         M31::from(u32::try_from(limb).expect("digest limb fits u32")),
                         M31::from(word.as_u32()),

@@ -17,16 +17,11 @@ use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
-use super::control_air::{
-    ControlRelations, POSEIDON2_VERIFIER_ID, SEGMENT_VERIFIER_ID, VerifierStepRelation,
-};
+use super::control_air::{POSEIDON2_VERIFIER_ID, SEGMENT_VERIFIER_ID};
 use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
-use super::transcript_payload_air::VerifierInputWordRelation;
-use super::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
-use super::verifier_randomness_air::{
-    VerifierRandomnessKind, VerifierRandomnessRelations, VerifierRandomnessWordRelation,
-};
+use super::transcript_payload_air::VerifierInputKind;
+use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::wire::ProofKind;
 
 const MIN_LOG_SIZE: u32 = 4;
@@ -291,34 +286,12 @@ fn encoded_row(
     })
 }
 
-/// Relations shared by the public-LogUp control and segment binder rows.
-#[derive(Clone)]
-pub struct VmPublicLogupControlRelations {
-    pub step: VerifierStepRelation,
-    pub verifier_input_word: VerifierInputWordRelation,
-    pub randomness_word: VerifierRandomnessWordRelation,
-}
-
-impl VmPublicLogupControlRelations {
-    pub fn new(
-        control_relations: &ControlRelations,
-        input_relations: &VerifierInputRelations,
-        randomness_relations: &VerifierRandomnessRelations,
-    ) -> Self {
-        Self {
-            step: control_relations.step.clone(),
-            verifier_input_word: input_relations.input_word.clone(),
-            randomness_word: randomness_relations.word.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations: crate::vm_public_logup_control_air::VmPublicLogupControlRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_vm_public_logup_control_row_mask",
@@ -334,15 +307,22 @@ stwo_macros::define_air_fns! {
         item_index: "recursion_vm_public_logup_control_item_index",
         limb_index: "recursion_vm_public_logup_control_limb_index",
     },
-    embedded_params: [
-        segment_active, binary_active, vm_id, poseidon2_id, joint_seed_kind,
-        interaction_nonce_kind, shared_sum_kind, claimed_sum_kind,
-        interaction_seed_kind,
-    ],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        vm_id: SEGMENT_VERIFIER_ID,
+        poseidon2_id: POSEIDON2_VERIFIER_ID,
+        joint_seed_kind: VerifierInputKind::JointInteractionSeed.as_u32(),
+        interaction_nonce_kind: VerifierInputKind::InteractionPowNonce.as_u32(),
+        shared_sum_kind: VerifierInputKind::SharedRelationSum.as_u32(),
+        claimed_sum_kind: VerifierInputKind::ClaimedSum.as_u32(),
+        interaction_seed_kind: VerifierRandomnessKind::InteractionSeed.as_u32(),
+    },
 
-    relation step(7);
+    relation verifier_step(7);
     relation verifier_input_word(5);
-    relation randomness_word(5);
+    relation verifier_randomness_word(5);
 
     fn vm_public_logup_control(
         value_a,
@@ -383,7 +363,7 @@ stwo_macros::define_air_fns! {
         constrain (1 - binder_active) * value_b;
         constrain segment_active * cancellation_mask * (value_a + value_b);
 
-        consume(control_active) step(
+        consume(control_active) verifier_step(
             verifier_id,
             sequence,
             tag,
@@ -392,7 +372,7 @@ stwo_macros::define_air_fns! {
             arg_2,
             arg_3,
         );
-        consume(segment_active * seed_mask) randomness_word(
+        consume(segment_active * seed_mask) verifier_randomness_word(
             item_index, interaction_seed_kind, 0, limb_index, value_a,
         );
         consume(segment_active * seed_mask) verifier_input_word(
@@ -418,65 +398,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated consumer with verifier-owned proof-kind selectors.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    control_relations: &ControlRelations,
-    input_relations: &VerifierInputRelations,
-    randomness_relations: &VerifierRandomnessRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        vm_id: BaseField::from(SEGMENT_VERIFIER_ID),
-        poseidon2_id: BaseField::from(POSEIDON2_VERIFIER_ID),
-        joint_seed_kind: BaseField::from(VerifierInputKind::JointInteractionSeed.as_u32()),
-        interaction_nonce_kind: BaseField::from(VerifierInputKind::InteractionPowNonce.as_u32()),
-        shared_sum_kind: BaseField::from(VerifierInputKind::SharedRelationSum.as_u32()),
-        claimed_sum_kind: BaseField::from(VerifierInputKind::ClaimedSum.as_u32()),
-        interaction_seed_kind: BaseField::from(VerifierRandomnessKind::InteractionSeed.as_u32()),
-        relations: VmPublicLogupControlRelations::new(
-            control_relations,
-            input_relations,
-            randomness_relations,
-        ),
-    }
-}
-
-/// Generates the active control and joint segment-binding fractions.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    control_relations: &ControlRelations,
-    input_relations: &VerifierInputRelations,
-    randomness_relations: &VerifierRandomnessRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(SEGMENT_VERIFIER_ID),
-        BaseField::from(POSEIDON2_VERIFIER_ID),
-        BaseField::from(VerifierInputKind::JointInteractionSeed.as_u32()),
-        BaseField::from(VerifierInputKind::InteractionPowNonce.as_u32()),
-        BaseField::from(VerifierInputKind::SharedRelationSum.as_u32()),
-        BaseField::from(VerifierInputKind::ClaimedSum.as_u32()),
-        BaseField::from(VerifierRandomnessKind::InteractionSeed.as_u32()),
-        &VmPublicLogupControlRelations::new(
-            control_relations,
-            input_relations,
-            randomness_relations,
-        ),
-    )
-}
 
 /// Segment-only values that tie the VM and Poseidon2 proof transcripts together.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -580,6 +501,7 @@ impl std::error::Error for VmPublicLogupControlError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
@@ -654,31 +576,17 @@ mod tests {
         segment_binding: Option<SegmentJointBindingWitness>,
     ) {
         let preprocessing = preprocessing();
-        let control_relations = ControlRelations::dummy();
-        let input_relations = VerifierInputRelations::dummy();
-        let randomness_relations = VerifierRandomnessRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let mut table = VmPublicLogupControlTable::new();
         push_vm_public_logup_control(&mut table, &preprocessing, kind, segment_binding)
             .expect("fixture control and binder values match their mode");
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &control_relations,
-            &input_relations,
-            &randomness_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &control_relations,
-            &input_relations,
-            &randomness_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -704,21 +612,13 @@ mod tests {
     fn relation_sum(kind: ProofKind, segment_binding: Option<SegmentJointBindingWitness>) -> QM31 {
         let preprocessing = preprocessing();
         let mut channel = Poseidon2M31Channel::default();
-        let control_relations = ControlRelations::draw(&mut channel);
-        let input_relations = VerifierInputRelations::draw(&mut channel);
-        let randomness_relations = VerifierRandomnessRelations::draw(&mut channel);
+        let relations = UniversalRelations::draw(&mut channel);
         let mut table = VmPublicLogupControlTable::new();
         push_vm_public_logup_control(&mut table, &preprocessing, kind, segment_binding)
             .expect("fixture control and binder values match their mode");
         let trace = table.into_witness();
-        let (_, consumer_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessing.gen_columns(),
-            kind,
-            &control_relations,
-            &input_relations,
-            &randomness_relations,
-        );
+        let (_, consumer_sum) =
+            gen_interaction_trace(&trace, &preprocessing.gen_columns(), kind, &relations);
         let control_sum = preprocessing
             .rows
             .iter()
@@ -730,7 +630,7 @@ mod tests {
                 _ => false,
             })
             .fold(consumer_sum, |sum, row| {
-                let denominator: QM31 = control_relations.step.combine(&[
+                let denominator: QM31 = relations.verifier_step.combine(&[
                     M31::from(row.verifier_id),
                     M31::from(row.sequence),
                     M31::from(row.tag),
@@ -767,7 +667,7 @@ mod tests {
             };
             match BinderKind::of(row) {
                 BinderKind::Seed => {
-                    let randomness: QM31 = randomness_relations.word.combine(&[
+                    let randomness: QM31 = relations.verifier_randomness_word.combine(&[
                         M31::from(row.item_index),
                         M31::from(VerifierRandomnessKind::InteractionSeed.as_u32()),
                         M31::zero(),
@@ -777,7 +677,7 @@ mod tests {
                     [SEGMENT_VERIFIER_ID, POSEIDON2_VERIFIER_ID]
                         .into_iter()
                         .fold(sum + randomness.inverse(), |sum, verifier_id| {
-                            let input: QM31 = input_relations.input_word.combine(&[
+                            let input: QM31 = relations.verifier_input_word.combine(&[
                                 M31::from(verifier_id),
                                 M31::from(VerifierInputKind::JointInteractionSeed.as_u32()),
                                 M31::from(row.item_index),
@@ -790,7 +690,7 @@ mod tests {
                 BinderKind::Nonce => [SEGMENT_VERIFIER_ID, POSEIDON2_VERIFIER_ID]
                     .into_iter()
                     .fold(sum, |sum, verifier_id| {
-                        let input: QM31 = input_relations.input_word.combine(&[
+                        let input: QM31 = relations.verifier_input_word.combine(&[
                             M31::from(verifier_id),
                             M31::from(VerifierInputKind::InteractionPowNonce.as_u32()),
                             M31::zero(),
@@ -813,7 +713,7 @@ mod tests {
                 ]
                 .into_iter()
                 .fold(sum, |sum, (verifier_id, kind, value)| {
-                    let input: QM31 = input_relations.input_word.combine(&[
+                    let input: QM31 = relations.verifier_input_word.combine(&[
                         M31::from(verifier_id),
                         M31::from(kind.as_u32()),
                         M31::zero(),

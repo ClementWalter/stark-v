@@ -12,56 +12,29 @@ use air::digest::M31Word;
 use air::poseidon2::{T, poseidon2_traced_state};
 use air::trace::Poseidon2Table;
 use prover::public_data::PublicData;
-use prover::relations::Relations;
 use stwo::core::ColumnVec;
-use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::control_air::SEGMENT_VERIFIER_ID;
 use super::fixed_columns::fixed_columns;
-use super::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
+use super::transcript_payload_air::VerifierInputKind;
 #[cfg(test)]
 use super::vm_public_claim::vm_public_claim_digest;
 use super::vm_public_claim::{
     VmPublicClaimError, VmPublicClaimShape, canonical_vm_public_claim_words,
     vm_public_claim_digest_from_words,
 };
-use super::vm_public_claim_input_air::{VM_CLAIM_HASH_SCOPE, VmPublicClaimInputRelations};
+use super::vm_public_claim_input_air::VM_CLAIM_HASH_SCOPE;
 use super::wire::ProofKind;
 
 const RATE: usize = T / 2;
 const VM_PUBLIC_CLAIM_HASH_DOMAIN: u32 = 0x5643;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-// Internal state tuple: fixed step and the complete 16-word state.
-relation!(VmPublicClaimHashStateRelation, 17);
-
-/// Relation used only to close consecutive fixed hash rows.
-#[derive(Clone)]
-pub struct VmPublicClaimHashRelations {
-    pub state: VmPublicClaimHashStateRelation,
-}
-
-impl VmPublicClaimHashRelations {
-    pub fn dummy() -> Self {
-        Self {
-            state: VmPublicClaimHashStateRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl Channel) -> Self {
-        Self {
-            state: VmPublicClaimHashStateRelation::draw(channel),
-        }
-    }
-}
 
 /// Fixed sponge schedule derived from the trusted claim shape.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -149,39 +122,12 @@ impl VmPublicClaimHashPreprocessed {
     }
 }
 
-/// Relation instances used by the macro-generated public-claim hash component.
-#[derive(Clone)]
-pub struct VmPublicClaimHashComponentRelations {
-    pub poseidon2_io: air::relations::relation_types::poseidon2_io,
-    pub claim_word: super::vm_public_claim_input_air::VmPublicClaimWordRelation,
-    pub state: VmPublicClaimHashStateRelation,
-    pub input_word: super::transcript_payload_air::VerifierInputWordRelation,
-}
-
-impl VmPublicClaimHashComponentRelations {
-    /// Combine the VM-wide and recursion-local relations touched by the hash.
-    pub fn new(
-        vm_relations: &Relations,
-        claim_input_relations: &VmPublicClaimInputRelations,
-        hash_relations: &VmPublicClaimHashRelations,
-        verifier_input_relations: &VerifierInputRelations,
-    ) -> Self {
-        Self {
-            poseidon2_io: vm_relations.poseidon2_io.clone(),
-            claim_word: claim_input_relations.claim_word.clone(),
-            state: hash_relations.state.clone(),
-            input_word: verifier_input_relations.input_word.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations:
-        crate::vm_public_claim_hash_air::VmPublicClaimHashComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_vm_claim_hash_row_mask",
@@ -194,14 +140,19 @@ stwo_macros::define_air_fns! {
             constant: "recursion_vm_claim_hash_chunk_{}_constant",
         }; 8],
     },
-    embedded_params: [
-        segment_active, hash_domain, hash_scope, verifier_id, verifier_input_kind,
-    ],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        hash_domain: VM_PUBLIC_CLAIM_HASH_DOMAIN,
+        hash_scope: VM_CLAIM_HASH_SCOPE,
+        verifier_id: SEGMENT_VERIFIER_ID,
+        verifier_input_kind: VerifierInputKind::VmPublicClaimDigest.as_u32(),
+    },
 
     relation poseidon2_io(32);
-    relation claim_word(3);
-    relation state(17);
-    relation input_word(5);
+    relation vm_public_claim_word(3);
+    relation vm_public_claim_hash_state(17);
+    relation verifier_input_word(5);
 
     fn vm_public_claim_hash(
         previous_0, previous_1, previous_2, previous_3,
@@ -313,66 +264,66 @@ stwo_macros::define_air_fns! {
             output_8, output_9, output_10, output_11,
             output_12, output_13, output_14, output_15,
         );
-        consume(segment_active * chunk_0_source_mask) claim_word(
+        consume(segment_active * chunk_0_source_mask) vm_public_claim_word(
             hash_scope, chunk_0_word_index, chunk_0,
         );
-        consume(segment_active * chunk_1_source_mask) claim_word(
+        consume(segment_active * chunk_1_source_mask) vm_public_claim_word(
             hash_scope, chunk_1_word_index, chunk_1,
         );
-        consume(segment_active * chunk_2_source_mask) claim_word(
+        consume(segment_active * chunk_2_source_mask) vm_public_claim_word(
             hash_scope, chunk_2_word_index, chunk_2,
         );
-        consume(segment_active * chunk_3_source_mask) claim_word(
+        consume(segment_active * chunk_3_source_mask) vm_public_claim_word(
             hash_scope, chunk_3_word_index, chunk_3,
         );
-        consume(segment_active * chunk_4_source_mask) claim_word(
+        consume(segment_active * chunk_4_source_mask) vm_public_claim_word(
             hash_scope, chunk_4_word_index, chunk_4,
         );
-        consume(segment_active * chunk_5_source_mask) claim_word(
+        consume(segment_active * chunk_5_source_mask) vm_public_claim_word(
             hash_scope, chunk_5_word_index, chunk_5,
         );
-        consume(segment_active * chunk_6_source_mask) claim_word(
+        consume(segment_active * chunk_6_source_mask) vm_public_claim_word(
             hash_scope, chunk_6_word_index, chunk_6,
         );
-        consume(segment_active * chunk_7_source_mask) claim_word(
+        consume(segment_active * chunk_7_source_mask) vm_public_claim_word(
             hash_scope, chunk_7_word_index, chunk_7,
         );
-        consume(segment_active * (row_mask - first)) state(
+        consume(segment_active * (row_mask - first)) vm_public_claim_hash_state(
             step,
             previous_0, previous_1, previous_2, previous_3,
             previous_4, previous_5, previous_6, previous_7,
             previous_8, previous_9, previous_10, previous_11,
             previous_12, previous_13, previous_14, previous_15,
         );
-        emit(segment_active * (row_mask - last)) state(
+        emit(segment_active * (row_mask - last)) vm_public_claim_hash_state(
             step + 1,
             output_0, output_1, output_2, output_3,
             output_4, output_5, output_6, output_7,
             output_8, output_9, output_10, output_11,
             output_12, output_13, output_14, output_15,
         );
-        consume(segment_active * last) input_word(
+        consume(segment_active * last) verifier_input_word(
             verifier_id, verifier_input_kind, 0, 0, output_0,
         );
-        consume(segment_active * last) input_word(
+        consume(segment_active * last) verifier_input_word(
             verifier_id, verifier_input_kind, 0, 1, output_1,
         );
-        consume(segment_active * last) input_word(
+        consume(segment_active * last) verifier_input_word(
             verifier_id, verifier_input_kind, 0, 2, output_2,
         );
-        consume(segment_active * last) input_word(
+        consume(segment_active * last) verifier_input_word(
             verifier_id, verifier_input_kind, 0, 3, output_3,
         );
-        consume(segment_active * last) input_word(
+        consume(segment_active * last) verifier_input_word(
             verifier_id, verifier_input_kind, 0, 4, output_4,
         );
-        consume(segment_active * last) input_word(
+        consume(segment_active * last) verifier_input_word(
             verifier_id, verifier_input_kind, 0, 5, output_5,
         );
-        consume(segment_active * last) input_word(
+        consume(segment_active * last) verifier_input_word(
             verifier_id, verifier_input_kind, 0, 6, output_6,
         );
-        consume(segment_active * last) input_word(
+        consume(segment_active * last) verifier_input_word(
             verifier_id, verifier_input_kind, 0, 7, output_7,
         );
 
@@ -384,62 +335,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator for the selected universal proof kind.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    vm_relations: &Relations,
-    claim_input_relations: &VmPublicClaimInputRelations,
-    hash_relations: &VmPublicClaimHashRelations,
-    verifier_input_relations: &VerifierInputRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        hash_domain: BaseField::from(VM_PUBLIC_CLAIM_HASH_DOMAIN),
-        hash_scope: BaseField::from(VM_CLAIM_HASH_SCOPE),
-        verifier_id: BaseField::from(SEGMENT_VERIFIER_ID),
-        verifier_input_kind: BaseField::from(VerifierInputKind::VmPublicClaimDigest.as_u32()),
-        relations: VmPublicClaimHashComponentRelations::new(
-            vm_relations,
-            claim_input_relations,
-            hash_relations,
-            verifier_input_relations,
-        ),
-    }
-}
-
-/// Generate hash, claim-word, state-chain, and transcript-digest fractions.
-#[allow(clippy::too_many_arguments)]
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    vm_relations: &Relations,
-    claim_input_relations: &VmPublicClaimInputRelations,
-    hash_relations: &VmPublicClaimHashRelations,
-    verifier_input_relations: &VerifierInputRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(VM_PUBLIC_CLAIM_HASH_DOMAIN),
-        BaseField::from(VM_CLAIM_HASH_SCOPE),
-        BaseField::from(SEGMENT_VERIFIER_ID),
-        BaseField::from(VerifierInputKind::VmPublicClaimDigest.as_u32()),
-        &VmPublicClaimHashComponentRelations::new(
-            vm_relations,
-            claim_input_relations,
-            hash_relations,
-            verifier_input_relations,
-        ),
-    )
-}
 
 /// Records the fixed claim sponge and every reused Poseidon2 permutation.
 pub fn push_vm_public_claim_hash(
@@ -566,11 +461,13 @@ impl std::error::Error for VmPublicClaimHashError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
+    use stwo::core::fields::qm31::QM31;
     use stwo::core::pcs::TreeVec;
     use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
@@ -619,31 +516,14 @@ mod tests {
             Some(HashTamper::InactiveState) => table.previous_0[0] = 1,
             None => {}
         }
-        let vm_relations = Relations::dummy();
-        let claim_input_relations = VmPublicClaimInputRelations::dummy();
-        let hash_relations = VmPublicClaimHashRelations::dummy();
-        let verifier_input_relations = VerifierInputRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &vm_relations,
-            &claim_input_relations,
-            &hash_relations,
-            &verifier_input_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &vm_relations,
-            &claim_input_relations,
-            &hash_relations,
-            &verifier_input_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -674,42 +554,34 @@ mod tests {
         }
 
         let mut channel = Poseidon2M31Channel::default();
-        let vm_relations = Relations::draw(&mut channel);
-        let claim_input_relations = VmPublicClaimInputRelations::draw(&mut channel);
-        let hash_relations = VmPublicClaimHashRelations::draw(&mut channel);
-        let verifier_input_relations = VerifierInputRelations::draw(&mut channel);
+        let relations = UniversalRelations::draw(&mut channel);
         let trace = table.into_witness();
         let (_, hash_sum) = gen_interaction_trace(
             &trace,
             &preprocessing.gen_columns(),
             ProofKind::SegmentLeaf,
-            &vm_relations,
-            &claim_input_relations,
-            &hash_relations,
-            &verifier_input_relations,
+            &relations,
         );
         let poseidon_trace = poseidon2.into_witness();
-        let (_, poseidon_sum) = air::poseidon2::component::witness::gen_interaction_trace(
-            &poseidon_trace,
-            &vm_relations,
-        );
+        let (_, poseidon_sum) =
+            air::poseidon2::component::witness::gen_interaction_trace(&poseidon_trace, &relations);
         hash_sum
             + poseidon_sum
-            + claim_hash_source_terms(&claim, shape, &claim_input_relations)
-            + digest_source_terms(&claim, shape, &verifier_input_relations)
+            + claim_hash_source_terms(&claim, shape, &relations)
+            + digest_source_terms(&claim, shape, &relations)
     }
 
     fn claim_hash_source_terms(
         claim: &PublicData,
         shape: VmPublicClaimShape,
-        relations: &VmPublicClaimInputRelations,
+        relations: &UniversalRelations,
     ) -> QM31 {
         canonical_vm_public_claim_words(claim, shape)
             .expect("fixture claim is canonical")
             .into_iter()
             .enumerate()
             .fold(QM31::zero(), |sum, (index, word)| {
-                let denominator: QM31 = relations.claim_word.combine(&[
+                let denominator: QM31 = relations.vm_public_claim_word.combine(&[
                     M31::from(VM_CLAIM_HASH_SCOPE),
                     M31::from(u32::try_from(index).expect("fixture word index fits u32")),
                     M31::from(word.as_u32()),
@@ -721,7 +593,7 @@ mod tests {
     fn digest_source_terms(
         claim: &PublicData,
         shape: VmPublicClaimShape,
-        relations: &VerifierInputRelations,
+        relations: &UniversalRelations,
     ) -> QM31 {
         vm_public_claim_digest(claim, shape)
             .expect("fixture claim is canonical")
@@ -731,7 +603,7 @@ mod tests {
             .copied()
             .enumerate()
             .fold(QM31::zero(), |sum, (limb, word)| {
-                let denominator: QM31 = relations.input_word.combine(&[
+                let denominator: QM31 = relations.verifier_input_word.combine(&[
                     M31::from(SEGMENT_VERIFIER_ID),
                     M31::from(VerifierInputKind::VmPublicClaimDigest.as_u32()),
                     M31::from(0),

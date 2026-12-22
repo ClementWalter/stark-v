@@ -11,14 +11,11 @@ use core::fmt;
 
 use air::digest::{M31Word, ProtocolId};
 use stwo::core::ColumnVec;
-use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
@@ -31,36 +28,12 @@ use super::transcript::{RecordingTranscriptBackend, TranscriptTrace};
 use super::transcript_binding_air::{TranscriptCallPreprocessed, UniversalTranscriptWitness};
 use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError, TranscriptWordSource};
 use super::transcript_program::VerifierTranscriptExecution;
-use super::transcript_word_air::TranscriptWordRelations;
 use super::wire::ProofKind;
 
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 const DIGEST_WORDS: usize = 8;
 const QM31_WORDS: u32 = 4;
-
-// One shared verifier input word: verifier, source, item, limb, and value.
-relation!(VerifierInputWordRelation, 5);
-
-/// Relation connecting transcript payloads to public and proof input tables.
-#[derive(Clone)]
-pub struct VerifierInputRelations {
-    pub input_word: VerifierInputWordRelation,
-}
-
-impl VerifierInputRelations {
-    pub fn dummy() -> Self {
-        Self {
-            input_word: VerifierInputWordRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl Channel) -> Self {
-        Self {
-            input_word: VerifierInputWordRelation::draw(channel),
-        }
-    }
-}
 
 /// Non-interchangeable source classes for transcript payload words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -549,32 +522,12 @@ fn require_payload_width(
     Ok(())
 }
 
-/// Relation instances used by the macro-generated payload component.
-#[derive(Clone)]
-pub struct TranscriptPayloadRelations {
-    pub payload_word: super::transcript_word_air::TranscriptPayloadWordRelation,
-    pub input_word: VerifierInputWordRelation,
-}
-
-impl TranscriptPayloadRelations {
-    /// Combine transcript-word and verifier-input relation instances.
-    pub fn new(
-        word_relations: &TranscriptWordRelations,
-        input_relations: &VerifierInputRelations,
-    ) -> Self {
-        Self {
-            payload_word: word_relations.payload_word.clone(),
-            input_word: input_relations.input_word.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations: crate::transcript_payload_air::TranscriptPayloadRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_transcript_payload_row_mask",
@@ -593,10 +546,15 @@ stwo_macros::define_air_fns! {
         constant_value: "recursion_transcript_payload_constant",
         vm_air_claimed_sum_mask: "recursion_transcript_payload_vm_air_claimed_sum_mask",
     },
-    embedded_params: [segment_active, binary_active, vm_air_claimed_sum_kind],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        vm_air_claimed_sum_kind: VerifierInputKind::AirClaimedSum.as_u32(),
+    },
 
-    relation payload_word(9);
-    relation input_word(5);
+    relation transcript_payload_word(9);
+    relation verifier_input_word(5);
 
     fn transcript_payload(
         value,
@@ -613,13 +571,13 @@ stwo_macros::define_air_fns! {
         constrain (row_mask - active) * value;
         constrain active * constant_mask * (value - constant_value);
 
-        emit(active) payload_word(
+        emit(active) transcript_payload_word(
             verifier_id, sequence, tag, arg_0, arg_1, arg_2, arg_3, payload_index, value,
         );
-        emit(shared_input) input_word(
+        emit(shared_input) verifier_input_word(
             verifier_id, source_kind, item_index, limb_index, value,
         );
-        emit(active * vm_air_claimed_sum_mask) input_word(
+        emit(active * vm_air_claimed_sum_mask) verifier_input_word(
             verifier_id, vm_air_claimed_sum_kind, item_index, limb_index, value,
         );
 
@@ -628,43 +586,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator with verifier-owned mode selectors.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    word_relations: &TranscriptWordRelations,
-    input_relations: &VerifierInputRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        vm_air_claimed_sum_kind: BaseField::from(VerifierInputKind::AirClaimedSum.as_u32()),
-        relations: TranscriptPayloadRelations::new(word_relations, input_relations),
-    }
-}
-
-/// Generate payload-word and verifier-input entries from the macro-defined frame.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    word_relations: &TranscriptWordRelations,
-    input_relations: &VerifierInputRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(VerifierInputKind::AirClaimedSum.as_u32()),
-        &TranscriptPayloadRelations::new(word_relations, input_relations),
-    )
-}
 
 /// Materializes active payload values from validated transcript executions.
 /// Materializes active payload values from validated transcript executions.

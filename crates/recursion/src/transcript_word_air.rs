@@ -9,14 +9,11 @@
 use core::fmt;
 
 use stwo::core::ColumnVec;
-use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
@@ -24,9 +21,7 @@ use super::control_air::{
 };
 use super::fixed_columns::fixed_columns;
 use super::transcript::{RecordingTranscriptBackend, TranscriptTrace};
-use super::transcript_binding_air::{
-    TranscriptBindingRelations, TranscriptCallPreprocessed, UniversalTranscriptWitness,
-};
+use super::transcript_binding_air::{TranscriptCallPreprocessed, UniversalTranscriptWitness};
 use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError, TranscriptWordSource};
 use super::transcript_program::VerifierTranscriptExecution;
 use super::wire::ProofKind;
@@ -34,29 +29,6 @@ use super::wire::ProofKind;
 const DIGEST_WORDS: usize = 8;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-// One typed payload word scoped by verifier and exact control coordinates.
-relation!(TranscriptPayloadWordRelation, 9);
-
-/// Relation connecting frame payload slots to semantic input tables.
-#[derive(Clone)]
-pub struct TranscriptWordRelations {
-    pub payload_word: TranscriptPayloadWordRelation,
-}
-
-impl TranscriptWordRelations {
-    pub fn dummy() -> Self {
-        Self {
-            payload_word: TranscriptPayloadWordRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl Channel) -> Self {
-        Self {
-            payload_word: TranscriptPayloadWordRelation::draw(channel),
-        }
-    }
-}
 
 /// Universal non-digest word layout derived from the exact call preprocessing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -269,29 +241,12 @@ fn append_layout_rows(
     Ok(())
 }
 
-/// Relation instances used by the macro-generated transcript-word component.
-#[derive(Clone)]
-pub struct TranscriptWordComponentRelations {
-    pub frame_word: super::transcript_binding_air::TranscriptFrameWordRelation,
-    pub payload_word: TranscriptPayloadWordRelation,
-}
-
-impl TranscriptWordComponentRelations {
-    /// Combine binding and payload-word relation instances.
-    pub fn new(binding: &TranscriptBindingRelations, word: &TranscriptWordRelations) -> Self {
-        Self {
-            frame_word: binding.frame_word.clone(),
-            payload_word: word.payload_word.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations: crate::transcript_word_air::TranscriptWordComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_transcript_word_row_mask",
@@ -307,10 +262,14 @@ stwo_macros::define_air_fns! {
         payload_index: "recursion_transcript_word_payload_index",
         constant_value: "recursion_transcript_word_constant",
     },
-    embedded_params: [segment_active, binary_active],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+    },
 
-    relation frame_word(4);
-    relation payload_word(9);
+    relation transcript_frame_word(4);
+    relation transcript_payload_word(9);
 
     fn transcript_word(
         value,
@@ -326,13 +285,13 @@ stwo_macros::define_air_fns! {
         constrain (row_mask - active) * value;
         constrain active * constant_mask * value;
 
-        emit(active) frame_word(
+        emit(active) transcript_frame_word(
             verifier_id,
             hash_id,
             word_index,
             value + constant_value,
         );
-        consume(active * is_payload) payload_word(
+        consume(active * is_payload) transcript_payload_word(
             verifier_id, sequence, tag, arg_0, arg_1, arg_2, arg_3, payload_index, value,
         );
 
@@ -341,41 +300,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator with verifier-owned mode selectors.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    binding_relations: &TranscriptBindingRelations,
-    word_relations: &TranscriptWordRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        relations: TranscriptWordComponentRelations::new(binding_relations, word_relations),
-    }
-}
-
-/// Generate fixed-word and payload-slot entries from the macro-defined frame.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    binding_relations: &TranscriptBindingRelations,
-    word_relations: &TranscriptWordRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        &TranscriptWordComponentRelations::new(binding_relations, word_relations),
-    )
-}
 
 /// Materializes only active payload words; fixed and inactive rows stay zero.
 pub fn push_transcript_words(

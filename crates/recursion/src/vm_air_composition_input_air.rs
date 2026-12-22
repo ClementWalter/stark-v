@@ -12,7 +12,6 @@ use std::collections::{HashMap, HashSet};
 use air::digest::M31Word;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
@@ -24,17 +23,15 @@ use super::fixed_columns::fixed_columns;
 use super::recursion_air_composition_circuit::{
     RecursionAirCompositionCircuit, RecursionAirCompositionInputSource,
 };
-use super::relation_challenge_air::{AIR_EVALUATION_CHALLENGE_SCOPE, RelationChallengeRelations};
-use super::statement_input_air::{StatementInputRelations, StatementWordRelation};
-use super::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
-use super::verifier_randomness_air::{VerifierRandomnessKind, VerifierRandomnessRelations};
+use super::relation_challenge_air::AIR_EVALUATION_CHALLENGE_SCOPE;
+use super::transcript_payload_air::VerifierInputKind;
+use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::vm_air_composition_circuit::{
     SECURE_VALUE_WORD_COUNT, VmAirCompositionCircuit, VmAirCompositionInputSource,
 };
 use super::wire::ProofKind;
 use crate::circuit::{limbs, use_counts_for_outputs};
 use crate::recorder::{ConstraintCircuit, Op};
-use crate::relations::RecursionRelations;
 
 const MIN_LOG_SIZE: u32 = 4;
 const RELATION_CHALLENGE_WORD_COUNT_U32: u32 = 8;
@@ -733,42 +730,12 @@ fn expected_input_count(
         .ok_or(VmAirCompositionInputError::RowCountOverflow)
 }
 
-/// Relations used by the macro-generated VM composition input component.
-#[derive(Clone)]
-pub struct VmAirCompositionInputComponentRelations {
-    pub verifier_input_word: super::transcript_payload_air::VerifierInputWordRelation,
-    pub challenge_word: super::relation_challenge_air::RelationChallengeWordRelation,
-    pub randomness_word: super::verifier_randomness_air::VerifierRandomnessWordRelation,
-    pub statement_word: StatementWordRelation,
-    pub wire: crate::relations::WireRelation,
-}
-
-impl VmAirCompositionInputComponentRelations {
-    /// Combine every transcript source with the shared arithmetic wire relation.
-    pub fn new(
-        challenge_relations: &RelationChallengeRelations,
-        verifier_input_relations: &VerifierInputRelations,
-        randomness_relations: &VerifierRandomnessRelations,
-        statement_relations: &StatementInputRelations,
-        circuit_relations: &RecursionRelations,
-    ) -> Self {
-        Self {
-            verifier_input_word: verifier_input_relations.input_word.clone(),
-            challenge_word: challenge_relations.word.clone(),
-            randomness_word: randomness_relations.word.clone(),
-            statement_word: statement_relations.statement_word.clone(),
-            wire: circuit_relations.wire.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations:
-        crate::vm_air_composition_input_air::VmAirCompositionInputComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_vm_air_composition_input_row_mask",
@@ -801,15 +768,22 @@ stwo_macros::define_air_fns! {
         recursion_claimed_sum_mask: "recursion_circuit_input_recursion_claimed_sum_mask",
         challenge_verifier_id: "recursion_circuit_input_challenge_verifier_id",
     },
-    embedded_params: [
-        segment_active, binary_active, empty_active,
-        sampled_value_kind, vm_claimed_sum_kind, recursion_claimed_sum_kind,
-        challenge_scope, composition_randomness_kind, oods_point_kind,
-    ],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        empty_active: u32::from(proof_kind == ProofKind::EmptyLeaf),
+        sampled_value_kind: VerifierInputKind::SampledValue.as_u32(),
+        vm_claimed_sum_kind: VerifierInputKind::AirClaimedSum.as_u32(),
+        recursion_claimed_sum_kind: VerifierInputKind::ClaimedSum.as_u32(),
+        challenge_scope: AIR_EVALUATION_CHALLENGE_SCOPE,
+        composition_randomness_kind: VerifierRandomnessKind::CompositionRandomness.as_u32(),
+        oods_point_kind: VerifierRandomnessKind::OodsPoint.as_u32(),
+    },
 
     relation verifier_input_word(5);
-    relation challenge_word(5);
-    relation randomness_word(5);
+    relation relation_challenge_word(5);
+    relation verifier_randomness_word(5);
     relation statement_word(3);
     relation wire(6);
 
@@ -860,13 +834,13 @@ stwo_macros::define_air_fns! {
         consume(input_active * recursion_claimed_sum_mask) verifier_input_word(
             verifier_id, recursion_claimed_sum_kind, source_index_0, source_index_1, value,
         );
-        consume(input_active * challenge_mask) challenge_word(
+        consume(input_active * challenge_mask) relation_challenge_word(
             challenge_verifier_id, challenge_scope, source_index_0, source_index_1, value,
         );
-        consume(input_active * composition_randomness_mask) randomness_word(
+        consume(input_active * composition_randomness_mask) verifier_randomness_word(
             verifier_id, composition_randomness_kind, source_index_0, source_index_1, value,
         );
-        consume(input_active * oods_point_mask) randomness_word(
+        consume(input_active * oods_point_mask) verifier_randomness_word(
             verifier_id, oods_point_kind, source_index_0, source_index_1, value,
         );
         consume(input_active * statement_word_mask) statement_word(
@@ -889,75 +863,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator for the selected universal proof kind.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    challenge_relations: &RelationChallengeRelations,
-    verifier_input_relations: &VerifierInputRelations,
-    randomness_relations: &VerifierRandomnessRelations,
-    statement_relations: &StatementInputRelations,
-    circuit_relations: &RecursionRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        empty_active: BaseField::from(u32::from(proof_kind == ProofKind::EmptyLeaf)),
-        sampled_value_kind: BaseField::from(VerifierInputKind::SampledValue.as_u32()),
-        vm_claimed_sum_kind: BaseField::from(VerifierInputKind::AirClaimedSum.as_u32()),
-        recursion_claimed_sum_kind: BaseField::from(VerifierInputKind::ClaimedSum.as_u32()),
-        challenge_scope: BaseField::from(AIR_EVALUATION_CHALLENGE_SCOPE),
-        composition_randomness_kind: BaseField::from(
-            VerifierRandomnessKind::CompositionRandomness.as_u32(),
-        ),
-        oods_point_kind: BaseField::from(VerifierRandomnessKind::OodsPoint.as_u32()),
-        relations: VmAirCompositionInputComponentRelations::new(
-            challenge_relations,
-            verifier_input_relations,
-            randomness_relations,
-            statement_relations,
-            circuit_relations,
-        ),
-    }
-}
-
-/// Generate source consumers and exact circuit-wire producers.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    challenge_relations: &RelationChallengeRelations,
-    verifier_input_relations: &VerifierInputRelations,
-    randomness_relations: &VerifierRandomnessRelations,
-    statement_relations: &StatementInputRelations,
-    circuit_relations: &RecursionRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(u32::from(proof_kind == ProofKind::EmptyLeaf)),
-        BaseField::from(VerifierInputKind::SampledValue.as_u32()),
-        BaseField::from(VerifierInputKind::AirClaimedSum.as_u32()),
-        BaseField::from(VerifierInputKind::ClaimedSum.as_u32()),
-        BaseField::from(AIR_EVALUATION_CHALLENGE_SCOPE),
-        BaseField::from(VerifierRandomnessKind::CompositionRandomness.as_u32()),
-        BaseField::from(VerifierRandomnessKind::OodsPoint.as_u32()),
-        &VmAirCompositionInputComponentRelations::new(
-            challenge_relations,
-            verifier_input_relations,
-            randomness_relations,
-            statement_relations,
-            circuit_relations,
-        ),
-    )
-}
 
 /// Materializes input values after checking the fixed circuit layout.
 pub fn push_vm_air_composition_inputs(
@@ -1361,6 +1266,7 @@ impl std::error::Error for VmAirCompositionInputError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use prover::components::{COMPONENT_COUNT, COMPONENT_NAMES};
     use prover::relations::Relations;
@@ -1424,32 +1330,12 @@ mod tests {
             .expect("mode assignment matches its selector");
         let trace = table.into_witness();
         let preprocessed = preprocessing.gen_columns();
-        let challenge_relations = RelationChallengeRelations::dummy();
-        let verifier_input_relations = VerifierInputRelations::dummy();
-        let randomness_relations = VerifierRandomnessRelations::dummy();
-        let statement_relations = StatementInputRelations::dummy();
-        let circuit_relations = RecursionRelations::dummy();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &challenge_relations,
-            &verifier_input_relations,
-            &randomness_relations,
-            &statement_relations,
-            &circuit_relations,
-        );
+        let relations = UniversalRelations::dummy();
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &challenge_relations,
-            &verifier_input_relations,
-            &randomness_relations,
-            &statement_relations,
-            &circuit_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),

@@ -11,7 +11,7 @@ use stwo_constraint_framework::Relation;
 
 use crate::circuit::{CircuitTraces, limbs, lower_arena_operations, use_counts_for_outputs};
 use crate::recorder::{CircuitBuilder, ConstraintCircuit, Op, Rec};
-use crate::relations::WireRelation;
+use crate::universal_relations::WireRelation;
 
 /// The input AIR owns each source at its exact node in the graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

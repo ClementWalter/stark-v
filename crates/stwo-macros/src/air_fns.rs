@@ -206,9 +206,14 @@ struct AirFnsInput {
     /// a generated embedded component. Each flattened name identifies a
     /// function parameter and each string is its framework column ID.
     embedded_preprocessed: FixedColumns,
+    /// Type of the per-proof `proof_kind` value. When set, the macro emits the
+    /// module-level `eval` and `gen_interaction_trace` with one signature for
+    /// every component, and checks relation arities against the registry.
+    embedded_proof_kind: Option<Path>,
     /// Per-proof field constants supplied to both the generated AIR and its
-    /// interaction witness. These parameters are not committed columns.
-    embedded_params: Vec<Ident>,
+    /// interaction witness. These parameters are not committed columns; each
+    /// value is an expression that may read `proof_kind`.
+    embedded_params: Vec<(Ident, Expr)>,
     /// Optional witness VM integration used by generated access statements.
     vm_access: Option<(Path, Path)>,
     /// Externally declared relations `relation name(arity);`, referenced by
@@ -364,6 +369,20 @@ impl Parse for AirFnsInput {
             FixedColumns::default()
         };
 
+        let embedded_proof_kind = if input
+            .cursor()
+            .ident()
+            .is_some_and(|(ident, _)| ident == "embedded_proof_kind")
+        {
+            input.parse::<Ident>()?;
+            input.parse::<Token![:]>()?;
+            let path = input.parse::<Path>()?;
+            input.parse::<Token![,]>()?;
+            Some(path)
+        } else {
+            None
+        };
+
         let embedded_params = if input
             .cursor()
             .ident()
@@ -372,11 +391,20 @@ impl Parse for AirFnsInput {
             input.parse::<Ident>()?;
             input.parse::<Token![:]>()?;
             let params_content;
-            bracketed!(params_content in input);
-            let params: Punctuated<Ident, Token![,]> =
-                params_content.parse_terminated(Ident::parse, Token![,])?;
+            braced!(params_content in input);
+            let params = params_content
+                .parse_terminated(
+                    |entry: ParseStream| {
+                        let name = entry.parse()?;
+                        entry.parse::<Token![:]>()?;
+                        Ok((name, entry.parse()?))
+                    },
+                    Token![,],
+                )?
+                .into_iter()
+                .collect();
             input.parse::<Token![,]>()?;
-            params.into_iter().collect()
+            params
         } else {
             Vec::new()
         };
@@ -445,6 +473,7 @@ impl Parse for AirFnsInput {
             logup_unbatched_tail,
             embedded_dynamic_component,
             embedded_preprocessed,
+            embedded_proof_kind,
             embedded_params,
             vm_access,
             relations,
@@ -3172,6 +3201,7 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
         logup_unbatched_tail,
         embedded_dynamic_component,
         embedded_preprocessed,
+        embedded_proof_kind,
         embedded_params,
         vm_access,
         relations: external_relations,
@@ -3210,8 +3240,20 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
     // Lower in declaration order: calls reference earlier functions, so
     // flattened arities accumulate as we go.
     let mut arities: HashMap<String, (usize, usize)> = HashMap::new();
+    if !embedded_params.is_empty() && embedded_proof_kind.is_none() {
+        return syn::Error::new(
+            proc_macro2::Span::call_site(),
+            "embedded_params requires embedded_proof_kind",
+        )
+        .to_compile_error()
+        .into();
+    }
+    let param_names: Vec<Ident> = embedded_params
+        .iter()
+        .map(|(name, _)| name.clone())
+        .collect();
     let fixed_params: std::collections::HashSet<String> =
-        embedded_params.iter().map(ToString::to_string).collect();
+        param_names.iter().map(ToString::to_string).collect();
     #[allow(unused_mut)]
     let mut lowered: Vec<LoweredFn> = Vec::new();
     for function in fns.iter().filter(|f| !f.inline) {
@@ -3238,6 +3280,17 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
     }
 
     if let Some(flags) = embedded {
+        let constructors = match (&embedded_proof_kind, lowered.as_slice()) {
+            (Some(proof_kind), [function]) => generate_uniform_constructors(
+                function,
+                proof_kind,
+                &embedded_relations,
+                &external_relations,
+                &embedded_preprocessed.flatten(),
+                &embedded_params,
+            ),
+            _ => quote! {},
+        };
         if !embedded_preprocessed.is_empty() {
             if vm_access.is_some() {
                 return syn::Error::new(
@@ -3263,22 +3316,24 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
                 .to_compile_error()
                 .into();
             }
-            return generate_embedded_preprocessed(
+            let mut component = generate_embedded_preprocessed(
                 &mut lowered,
                 &embedded_relations,
                 logup_batch,
                 embedded_enabler_boolean,
                 &embedded_preprocessed,
-                &embedded_params,
+                &param_names,
                 logup_unbatched_tail,
             );
+            component.extend(TokenStream::from(constructors));
+            return component;
         }
         // In embedded mode the declared relations are NOT given their own
         // generated types — `emit`/`consume` map onto the host
         // `crate::relations::Relations` (an opcode emitting `program_access`,
         // `memory_access`, range checks, …). The declarations only fix arity
         // for the parser.
-        return generate_embedded(
+        let mut component = generate_embedded(
             &mut lowered,
             &flags,
             EmbeddedOptions {
@@ -3290,6 +3345,8 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
                 vm_access: vm_access.as_ref(),
             },
         );
+        component.extend(TokenStream::from(constructors));
+        return component;
     }
 
     // Backend: tables, generic columns, exported lookup macros.
@@ -3465,6 +3522,92 @@ fn logup_finalize(
             .enumerate()
             .flat_map(|(batch, entries)| entries.iter().map(move |_| batch));
         quote! { eval.finalize_logup_batched(&vec![#(#assignments),*]); }
+    }
+}
+
+/// One constructor pair with the same signature for every component of a
+/// roster, whichever of trace, fixed columns, and parameters it uses.
+fn generate_uniform_constructors(
+    function: &LoweredFn,
+    proof_kind: &Path,
+    relations_path: &Path,
+    relations: &[(Ident, usize)],
+    preprocessed: &[(Ident, LitStr)],
+    params: &[(Ident, Expr)],
+) -> TokenStream2 {
+    let fixed: std::collections::HashSet<String> = preprocessed
+        .iter()
+        .map(|(name, _)| name.to_string())
+        .chain(params.iter().map(|(name, _)| name.to_string()))
+        .collect();
+    let has_committed = function
+        .table
+        .fields
+        .iter()
+        .any(|field| !fixed.contains(&field.to_string()));
+    let param_names: Vec<&Ident> = params.iter().map(|(name, _)| name).collect();
+    let param_values: Vec<TokenStream2> = params
+        .iter()
+        .map(|(_, value)| quote! { stwo::core::fields::m31::BaseField::from(#value) })
+        .collect();
+    let trace_argument = has_committed.then(|| quote! { trace, });
+    let fixed_argument = (!preprocessed.is_empty()).then(|| quote! { fixed, });
+    let relation_names = relations.iter().map(|(name, _)| name);
+    let relation_arities = relations.iter().map(|(_, arity)| arity);
+    quote! {
+        #(
+            const _: () = assert!(
+                <#relations_path>::arity(stringify!(#relation_names)) == #relation_arities,
+                concat!("arity of `", stringify!(#relation_names), "` differs from the registry"),
+            );
+        )*
+
+        /// AIR evaluator for one table size and proof kind.
+        #[allow(unused_variables)]
+        pub fn eval(
+            log_size: u32,
+            proof_kind: #proof_kind,
+            relations: &#relations_path,
+        ) -> component::air::Eval {
+            component::air::Eval {
+                log_size,
+                #(#param_names: #param_values,)*
+                relations: relations.clone(),
+            }
+        }
+
+        /// Interaction columns and claimed sum matching [`eval`].
+        #[allow(unused_variables)]
+        pub fn gen_interaction_trace(
+            trace: &[stwo::prover::poly::circle::CircleEvaluation<
+                stwo::prover::backend::simd::SimdBackend,
+                stwo::core::fields::m31::BaseField,
+                stwo::prover::poly::BitReversedOrder,
+            >],
+            fixed: &[stwo::prover::poly::circle::CircleEvaluation<
+                stwo::prover::backend::simd::SimdBackend,
+                stwo::core::fields::m31::BaseField,
+                stwo::prover::poly::BitReversedOrder,
+            >],
+            proof_kind: #proof_kind,
+            relations: &#relations_path,
+        ) -> (
+            stwo::core::ColumnVec<
+                stwo::prover::poly::circle::CircleEvaluation<
+                    stwo::prover::backend::simd::SimdBackend,
+                    stwo::core::fields::m31::BaseField,
+                    stwo::prover::poly::BitReversedOrder,
+                >,
+            >,
+            stwo::core::fields::qm31::QM31,
+        ) {
+            component::witness::gen_interaction_trace(
+                #trace_argument
+                #fixed_argument
+                #(#param_values,)*
+                relations,
+            )
+        }
     }
 }
 

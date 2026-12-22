@@ -4,8 +4,65 @@
 //! order of every recursion proof, so moving an entry changes the protocol.
 //! Code addresses components by field name and never by position.
 
+use stwo::core::fields::qm31::SecureField;
+use stwo_constraint_framework::FrameworkEval;
+
+use crate::universal_relations::UniversalRelations;
+use crate::universal_witness::UniversalTrace;
+use crate::wire::ProofKind;
+
+/// Consumer of the instantiated universal roster.
+pub(crate) trait RosterVisitor<D> {
+    fn component<E: FrameworkEval + Clone + Sync + 'static>(
+        &mut self,
+        name: &'static str,
+        data: D,
+        eval: E,
+    );
+
+    /// Receives the Poseidon2 permutation, whose nested rounds make a formal
+    /// expression forest exponential and need the dynamic-relation evaluator.
+    fn dynamic_component(
+        &mut self,
+        name: &'static str,
+        data: D,
+        eval: air::poseidon2::component::air::Eval,
+    );
+}
+
+/// `[]` components have the generated `eval`; `[vm]` and `[vm_dynamic]` ones
+/// are shared with the VM and take only its relation bundle.
+macro_rules! visit_component {
+    ([] $($module:ident)::+, $visitor:expr, $name:expr, $data:expr, $log_size:expr, $kind:expr, $relations:expr) => {
+        $visitor.component($name, $data, $($module)::+::eval($log_size, $kind, $relations))
+    };
+    ([vm] $($module:ident)::+, $visitor:expr, $name:expr, $data:expr, $log_size:expr, $kind:expr, $relations:expr) => {
+        $visitor.component(
+            $name,
+            $data,
+            $($module)::+::air::Eval { log_size: $log_size, relations: $relations.vm.clone() },
+        )
+    };
+    ([vm_dynamic] $($module:ident)::+, $visitor:expr, $name:expr, $data:expr, $log_size:expr, $kind:expr, $relations:expr) => {
+        $visitor.dynamic_component(
+            $name,
+            $data,
+            $($module)::+::air::Eval { log_size: $log_size, relations: $relations.vm.clone() },
+        )
+    };
+}
+
+macro_rules! component_interaction {
+    ([] $($module:ident)::+, $trace:expr, $fixed:expr, $kind:expr, $relations:expr) => {
+        $($module)::+::gen_interaction_trace($trace, $fixed, $kind, $relations)
+    };
+    ([$shared:ident] $($module:ident)::+, $trace:expr, $fixed:expr, $kind:expr, $relations:expr) => {
+        $($module)::+::witness::gen_interaction_trace($trace, &$relations.vm)
+    };
+}
+
 macro_rules! universal_roster {
-    ($($name:ident => $($module:ident)::+),+ $(,)?) => {
+    ($($(#[$kind:ident])? $name:ident => $($module:ident)::+),+ $(,)?) => {
         /// Canonical component order: commitment, interaction, and composition order.
         pub const UNIVERSAL_COMPONENT_NAMES: [&str; UNIVERSAL_COMPONENT_COUNT] =
             [$(stringify!($name)),+];
@@ -21,6 +78,39 @@ macro_rules! universal_roster {
         #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
         pub struct PerComponent<T> {
             $(pub $name: T),+
+        }
+
+        /// Builds every component in canonical order and hands each one to
+        /// `visitor` together with its entry of `data`.
+        pub(crate) fn visit_universal_components<D>(
+            visitor: &mut impl RosterVisitor<D>,
+            log_sizes: &UniversalComponentLogSizes,
+            proof_kind: ProofKind,
+            relations: &UniversalRelations,
+            data: PerComponent<D>,
+        ) {
+            $(visit_component!(
+                [$($kind)?] $($module)::+, visitor, stringify!($name), data.$name,
+                log_sizes.$name, proof_kind, relations
+            );)+
+        }
+
+        /// Generates every interaction trace and claimed sum from the
+        /// committed `original` and trusted `fixed` columns.
+        pub(crate) fn gen_universal_interactions(
+            original: &PerComponent<UniversalTrace>,
+            fixed: &PerComponent<UniversalTrace>,
+            proof_kind: ProofKind,
+            relations: &UniversalRelations,
+        ) -> (PerComponent<UniversalTrace>, PerComponent<SecureField>) {
+            $(let $name = component_interaction!(
+                [$($kind)?] $($module)::+,
+                &original.$name, &fixed.$name, proof_kind, relations
+            );)+
+            (
+                PerComponent { $($name: $name.0),+ },
+                PerComponent { $($name: $name.1),+ },
+            )
         }
 
         impl<T> PerComponent<T> {
@@ -51,8 +141,8 @@ universal_roster! {
     transcript_state => crate::transcript_state_air,
     transcript_word => crate::transcript_word_air,
     transcript_payload => crate::transcript_payload_air,
-    pow_check => crate::pow,
-    pow_frame => crate::pow,
+    pow_check => crate::pow::pow_check_dsl,
+    pow_frame => crate::pow::pow_frame_dsl,
     relation_challenge => crate::relation_challenge_air,
     verifier_randomness => crate::verifier_randomness_air,
     statement_input => crate::statement_input_air,
@@ -65,22 +155,24 @@ universal_roster! {
     vm_public_logup_control => crate::vm_public_logup_control_air,
     vm_air_composition_input => crate::vm_air_composition_input_air,
     vm_air_composition_control => crate::vm_air_composition_control_air,
-    query_bits => crate::query_position_air,
-    query_mapping => crate::query_position_air,
+    query_bits => crate::query_position_air::query_bits_dsl,
+    query_mapping => crate::query_position_air::query_mapping_dsl,
     merkle_root => crate::merkle_root_air,
     trace_merkle => crate::trace_merkle_air,
     pcs_deep_input => crate::pcs_deep_input_air,
-    fri_merkle_leaf => crate::fri_merkle_air,
-    fri_merkle_node => crate::fri_merkle_air,
-    fri_merkle_anchor => crate::fri_merkle_air,
+    fri_merkle_leaf => crate::fri_merkle_air::fri_merkle_leaf_dsl,
+    fri_merkle_node => crate::fri_merkle_air::fri_merkle_node_dsl,
+    fri_merkle_anchor => crate::fri_merkle_air::fri_merkle_anchor_dsl,
     fri_verifier_control => crate::fri_verifier_control_air,
     fri_verifier_input => crate::fri_verifier_input_air,
     qm31_mul => crate::qm31_mul,
     qm31_inv => crate::qm31_inv,
     linear_ops => crate::linear_ops,
     merkle_path => crate::merkle_path,
-    poseidon2 => air::poseidon2,
-    range_check_8_8 => air::schema,
+    #[vm_dynamic]
+    poseidon2 => air::poseidon2::component,
+    #[vm]
+    range_check_8_8 => prover::components::lookups::range_check_8_8,
 }
 
 /// Per-component table log sizes.

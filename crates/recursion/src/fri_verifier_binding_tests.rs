@@ -23,10 +23,9 @@ use stwo::core::utils::bit_reverse_index;
 use stwo_constraint_framework::Relation;
 
 use super::control_air::{
-    ControlRelations, LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID,
-    RIGHT_RECURSION_VERIFIER_ID, SEGMENT_VERIFIER_ID,
+    LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
+    SEGMENT_VERIFIER_ID,
 };
-use super::fri_merkle_air::FriMerkleRelations;
 use super::fri_verifier_circuit::{
     FriVerifierCircuit, FriVerifierInputSource, FriVerifierProfile, FriVerifierWitness,
     build_fri_verifier_circuit, build_fri_verifier_reference,
@@ -38,21 +37,17 @@ use super::fri_verifier_control_air::{
 };
 use super::fri_verifier_input_air::{
     FriVerifierCircuitLane, FriVerifierInputPreprocessed, FriVerifierInputTable,
-    FriVerifierRouteRelations, gen_interaction_trace as gen_input_interaction,
-    push_fri_verifier_inputs,
+    gen_interaction_trace as gen_input_interaction, push_fri_verifier_inputs,
 };
 use super::fri_verifier_lowering::{lower_fri_verifier_circuit, public_fri_verifier_terms};
 use super::kernel::{VerifierControlPlan, VerifierProgramSpec, VerifierSchema, VerifierStep};
-use super::pcs_deep_input_air::PcsDeepRelations;
 use super::protocol::{FixedProofShape, OptionalM31Word, PcsParameters};
-use super::query_position_air::{
-    QueryPositionKind, QueryPositionPreprocessed, QueryPositionRelations,
-};
-use super::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
-use super::verifier_randomness_air::{VerifierRandomnessKind, VerifierRandomnessRelations};
+use super::query_position_air::{QueryPositionKind, QueryPositionPreprocessed};
+use super::transcript_payload_air::VerifierInputKind;
+use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::wire::ProofKind;
 use crate::circuit::CircuitTraces;
-use crate::relations::RecursionRelations;
+use crate::universal_relations::UniversalRelations;
 use crate::{linear_ops, qm31_inv, qm31_mul};
 
 const CIRCUIT_IDS: [u32; 4] = [311, 312, 313, 314];
@@ -339,54 +334,24 @@ fn fri_route_bridge_closes_between_control_and_input_airs() {
     .expect("segment witness matches the universal input layout");
 
     let mut channel = Poseidon2M31Channel::default();
-    let control_relations = ControlRelations::draw(&mut channel);
-    let query_relations = QueryPositionRelations::draw(&mut channel);
-    let route_relations = FriVerifierRouteRelations::draw(&mut channel);
-    let verifier_input_relations = VerifierInputRelations::draw(&mut channel);
-    let randomness_relations = VerifierRandomnessRelations::draw(&mut channel);
-    let deep_relations = PcsDeepRelations::draw(&mut channel);
-    let fri_merkle_relations = FriMerkleRelations::draw(&mut channel);
-    let circuit_relations = RecursionRelations::draw(&mut channel);
+    let relations = UniversalRelations::draw(&mut channel);
 
     let (_, control_sum) = gen_control_interaction(
         &control_table.into_witness(),
         &control_preprocessing.gen_columns(),
         ProofKind::SegmentLeaf,
-        &control_relations,
-        &query_relations,
-        &route_relations,
+        &relations,
     );
     let (_, input_sum) = gen_input_interaction(
         &input_table.into_witness(),
         &input_preprocessing.gen_columns(),
         ProofKind::SegmentLeaf,
-        &verifier_input_relations,
-        &randomness_relations,
-        &query_relations,
-        &deep_relations,
-        &fri_merkle_relations,
-        &route_relations,
-        &circuit_relations,
+        &relations,
     );
 
-    let schedule_sum = control_schedule_terms(&fixture, &control_relations, &query_relations);
-    let semantic_sum = non_route_semantic_terms(
-        SEGMENT_VERIFIER_ID,
-        &witnesses[0],
-        &verifier_input_relations,
-        &randomness_relations,
-        &query_relations,
-        &deep_relations,
-        &fri_merkle_relations,
-    ) + non_route_semantic_terms(
-        POSEIDON2_VERIFIER_ID,
-        &witnesses[1],
-        &verifier_input_relations,
-        &randomness_relations,
-        &query_relations,
-        &deep_relations,
-        &fri_merkle_relations,
-    );
+    let schedule_sum = control_schedule_terms(&fixture, &relations);
+    let semantic_sum = non_route_semantic_terms(SEGMENT_VERIFIER_ID, &witnesses[0], &relations)
+        + non_route_semantic_terms(POSEIDON2_VERIFIER_ID, &witnesses[1], &relations);
 
     let mut traces = CircuitTraces::default();
     let segment_reference = circuit_lanes(&references)[0];
@@ -414,30 +379,30 @@ fn fri_route_bridge_closes_between_control_and_input_airs() {
         &traces.qm31_mul,
         &traces.qm31_mul_preprocessed,
         ProofKind::SegmentLeaf,
-        &circuit_relations,
+        &relations,
     );
     let (_, inverse_sum) = qm31_inv::gen_interaction_trace(
         &traces.qm31_inv,
         &traces.qm31_inv_preprocessed,
         ProofKind::SegmentLeaf,
-        &circuit_relations,
+        &relations,
     );
     let (_, linear_sum) = linear_ops::gen_interaction_trace(
         &traces.linear_ops,
         &traces.linear_ops_preprocessed,
         ProofKind::SegmentLeaf,
-        &circuit_relations,
+        &relations,
     );
     let public_sum = public_fri_verifier_terms(
         segment_reference.circuit_id,
         segment_reference.circuit,
-        &circuit_relations,
+        &relations,
     )
     .expect("segment reference outputs are zero")
         + public_fri_verifier_terms(
             poseidon2_reference.circuit_id,
             poseidon2_reference.circuit,
-            &circuit_relations,
+            &relations,
         )
         .expect("Poseidon2 reference outputs are zero");
 
@@ -456,32 +421,21 @@ fn fri_route_bridge_closes_between_control_and_input_airs() {
 
 /// Emulates the universal schedule and atomic query-route producers the FRI
 /// control adapter consumes for its active lane.
-fn control_schedule_terms(
-    fixture: &Fixture,
-    control_relations: &ControlRelations,
-    query_relations: &QueryPositionRelations,
-) -> SecureField {
-    lane_control_schedule_terms(
-        fixture,
-        &fixture.vm_plan,
-        SEGMENT_VERIFIER_ID,
-        control_relations,
-        query_relations,
-    ) + lane_control_schedule_terms(
-        fixture,
-        &fixture.poseidon2_plan,
-        POSEIDON2_VERIFIER_ID,
-        control_relations,
-        query_relations,
-    )
+fn control_schedule_terms(fixture: &Fixture, relations: &UniversalRelations) -> SecureField {
+    lane_control_schedule_terms(fixture, &fixture.vm_plan, SEGMENT_VERIFIER_ID, relations)
+        + lane_control_schedule_terms(
+            fixture,
+            &fixture.poseidon2_plan,
+            POSEIDON2_VERIFIER_ID,
+            relations,
+        )
 }
 
 fn lane_control_schedule_terms(
     fixture: &Fixture,
     plan: &VerifierControlPlan,
     verifier_id: u32,
-    control_relations: &ControlRelations,
-    query_relations: &QueryPositionRelations,
+    relations: &UniversalRelations,
 ) -> SecureField {
     let mut total = SecureField::zero();
     for (sequence, step) in plan.steps().iter().copied().enumerate() {
@@ -497,7 +451,7 @@ fn lane_control_schedule_terms(
         };
         let encoded = step.encode();
         total += inverse_term(
-            &control_relations.step,
+            &relations.verifier_step,
             &[
                 M31::from(verifier_id),
                 M31::from(u32::try_from(sequence).expect("fixture sequence fits u32")),
@@ -511,7 +465,7 @@ fn lane_control_schedule_terms(
         if let Some((kind, item, query)) = route {
             let (position, offset) = fixture.routed(kind, item);
             total += inverse_term(
-                &query_relations.position,
+                &relations.query_position,
                 &[
                     M31::from(verifier_id),
                     M31::from(kind.as_u32()),
@@ -530,11 +484,7 @@ fn lane_control_schedule_terms(
 fn non_route_semantic_terms(
     verifier_id: u32,
     circuit: &FriVerifierCircuit,
-    verifier_input_relations: &VerifierInputRelations,
-    randomness_relations: &VerifierRandomnessRelations,
-    query_relations: &QueryPositionRelations,
-    deep_relations: &PcsDeepRelations,
-    fri_merkle_relations: &FriMerkleRelations,
+    relations: &UniversalRelations,
 ) -> SecureField {
     let arena = circuit.circuit().arena();
     circuit
@@ -548,7 +498,7 @@ fn non_route_semantic_terms(
                 | FriVerifierInputSource::FriOffset { .. }
                 | FriVerifierInputSource::LastLayerPosition { .. } => return sum,
                 FriVerifierInputSource::DeepAnswerWord { query, word } => inverse_term(
-                    &deep_relations.answer_word,
+                    &relations.pcs_deep_answer_word,
                     &[
                         M31::from(verifier_id),
                         M31::from(query),
@@ -562,7 +512,7 @@ fn non_route_semantic_terms(
                     offset,
                     word,
                 } => inverse_term(
-                    &fri_merkle_relations.value_word,
+                    &relations.fri_merkle_value_word,
                     &[
                         M31::from(verifier_id),
                         M31::from(layer),
@@ -573,7 +523,7 @@ fn non_route_semantic_terms(
                     ],
                 ),
                 FriVerifierInputSource::FriAlphaWord { layer, word } => inverse_term(
-                    &randomness_relations.word,
+                    &relations.verifier_randomness_word,
                     &[
                         M31::from(verifier_id),
                         M31::from(VerifierRandomnessKind::FriAlpha.as_u32()),
@@ -583,7 +533,7 @@ fn non_route_semantic_terms(
                     ],
                 ),
                 FriVerifierInputSource::QueryBit { query, bit } => inverse_term(
-                    &query_relations.bit_value,
+                    &relations.query_bit_value,
                     &[
                         M31::from(verifier_id),
                         M31::from(query),
@@ -593,7 +543,7 @@ fn non_route_semantic_terms(
                 ),
                 FriVerifierInputSource::LastLayerCoefficientWord { coefficient, word } => {
                     inverse_term(
-                        &verifier_input_relations.input_word,
+                        &relations.verifier_input_word,
                         &[
                             M31::from(verifier_id),
                             M31::from(VerifierInputKind::LastLayerCoefficient.as_u32()),

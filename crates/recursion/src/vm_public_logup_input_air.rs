@@ -12,7 +12,6 @@ use air::digest::M31Word;
 use prover::public_boundary::PUBLIC_CHALLENGES;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
@@ -20,14 +19,13 @@ use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::circuit::use_counts_for_outputs;
 use crate::recorder::Op;
-use crate::relations::RecursionRelations;
 
 use super::control_air::SEGMENT_VERIFIER_ID;
 use super::fixed_columns::fixed_columns;
-use super::relation_challenge_air::{RelationChallengeRelations, VM_PUBLIC_LOGUP_CHALLENGE_SCOPE};
-use super::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
+use super::relation_challenge_air::VM_PUBLIC_LOGUP_CHALLENGE_SCOPE;
+use super::transcript_payload_air::VerifierInputKind;
 use super::vm_public_claim::{VmPublicClaimWordKind, canonical_vm_public_claim_word_kinds};
-use super::vm_public_claim_input_air::{VM_PUBLIC_LOGUP_SCOPE, VmPublicClaimInputRelations};
+use super::vm_public_claim_input_air::VM_PUBLIC_LOGUP_SCOPE;
 use super::vm_public_logup_circuit::{VmPublicLogupCircuit, VmPublicLogupInputSource};
 use super::wire::ProofKind;
 
@@ -268,41 +266,12 @@ fn expected_input_count(
         .ok_or(VmPublicLogupInputError::RowCountOverflow)
 }
 
-/// Relations used by the macro-generated public-LogUp input component.
-#[derive(Clone)]
-pub struct VmPublicLogupInputComponentRelations {
-    pub claim_word: super::vm_public_claim_input_air::VmPublicClaimWordRelation,
-    pub claim_byte: super::vm_public_claim_input_air::VmPublicClaimByteRelation,
-    pub challenge_word: super::relation_challenge_air::RelationChallengeWordRelation,
-    pub verifier_input_word: super::transcript_payload_air::VerifierInputWordRelation,
-    pub wire: crate::relations::WireRelation,
-}
-
-impl VmPublicLogupInputComponentRelations {
-    /// Combine every source owner with the shared arithmetic wire relation.
-    pub fn new(
-        claim_relations: &VmPublicClaimInputRelations,
-        challenge_relations: &RelationChallengeRelations,
-        verifier_input_relations: &VerifierInputRelations,
-        circuit_relations: &RecursionRelations,
-    ) -> Self {
-        Self {
-            claim_word: claim_relations.claim_word.clone(),
-            claim_byte: claim_relations.claim_byte.clone(),
-            challenge_word: challenge_relations.word.clone(),
-            verifier_input_word: verifier_input_relations.input_word.clone(),
-            wire: circuit_relations.wire.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations:
-        crate::vm_public_logup_input_air::VmPublicLogupInputComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_vm_public_logup_input_row_mask",
@@ -317,14 +286,19 @@ stwo_macros::define_air_fns! {
         source_index: ["recursion_vm_public_logup_input_source_index_{}"; 2],
         shared_relation_sum_mask: "recursion_vm_public_logup_input_shared_relation_sum_mask",
     },
-    embedded_params: [
-        segment_active, claim_scope, verifier_id, challenge_scope, claimed_sum_kind,
-        shared_relation_sum_kind,
-    ],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        claim_scope: VM_PUBLIC_LOGUP_SCOPE,
+        verifier_id: SEGMENT_VERIFIER_ID,
+        challenge_scope: VM_PUBLIC_LOGUP_CHALLENGE_SCOPE,
+        claimed_sum_kind: VerifierInputKind::ClaimedSum.as_u32(),
+        shared_relation_sum_kind: VerifierInputKind::SharedRelationSum.as_u32(),
+    },
 
-    relation claim_word(3);
-    relation claim_byte(3);
-    relation challenge_word(5);
+    relation vm_public_claim_word(3);
+    relation vm_public_claim_byte(3);
+    relation relation_challenge_word(5);
     relation verifier_input_word(5);
     relation wire(6);
 
@@ -342,13 +316,13 @@ stwo_macros::define_air_fns! {
         constrain witness_mask * (1 - segment_active) * value;
         constrain selector_mask * (value - segment_active);
 
-        consume(segment_active * claim_word_mask) claim_word(
+        consume(segment_active * claim_word_mask) vm_public_claim_word(
             claim_scope, source_index_0, value,
         );
-        consume(segment_active * claim_byte_mask) claim_byte(
+        consume(segment_active * claim_byte_mask) vm_public_claim_byte(
             source_index_0, source_index_1, value,
         );
-        consume(segment_active * challenge_mask) challenge_word(
+        consume(segment_active * challenge_mask) relation_challenge_word(
             verifier_id, challenge_scope, source_index_0, source_index_1, value,
         );
         consume(segment_active * claimed_sum_mask) verifier_input_word(
@@ -366,63 +340,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator for the selected universal proof kind.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    claim_relations: &VmPublicClaimInputRelations,
-    challenge_relations: &RelationChallengeRelations,
-    verifier_input_relations: &VerifierInputRelations,
-    circuit_relations: &RecursionRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        claim_scope: BaseField::from(VM_PUBLIC_LOGUP_SCOPE),
-        verifier_id: BaseField::from(SEGMENT_VERIFIER_ID),
-        challenge_scope: BaseField::from(VM_PUBLIC_LOGUP_CHALLENGE_SCOPE),
-        claimed_sum_kind: BaseField::from(VerifierInputKind::ClaimedSum.as_u32()),
-        shared_relation_sum_kind: BaseField::from(VerifierInputKind::SharedRelationSum.as_u32()),
-        relations: VmPublicLogupInputComponentRelations::new(
-            claim_relations,
-            challenge_relations,
-            verifier_input_relations,
-            circuit_relations,
-        ),
-    }
-}
-
-/// Generate source consumers and exact circuit-wire producers.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    claim_relations: &VmPublicClaimInputRelations,
-    challenge_relations: &RelationChallengeRelations,
-    verifier_input_relations: &VerifierInputRelations,
-    circuit_relations: &RecursionRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(VM_PUBLIC_LOGUP_SCOPE),
-        BaseField::from(SEGMENT_VERIFIER_ID),
-        BaseField::from(VM_PUBLIC_LOGUP_CHALLENGE_SCOPE),
-        BaseField::from(VerifierInputKind::ClaimedSum.as_u32()),
-        BaseField::from(VerifierInputKind::SharedRelationSum.as_u32()),
-        &VmPublicLogupInputComponentRelations::new(
-            claim_relations,
-            challenge_relations,
-            verifier_input_relations,
-            circuit_relations,
-        ),
-    )
-}
 
 /// Materializes input values after proving that witness structure is canonical.
 pub fn push_vm_public_logup_inputs(
@@ -571,6 +488,7 @@ impl std::error::Error for VmPublicLogupInputError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use prover::relations::Relations;
@@ -639,31 +557,14 @@ mod tests {
         let mut table = VmPublicLogupInputTable::new();
         push_vm_public_logup_inputs(&mut table, &preprocessing, &reference, &witness, kind)
             .expect("fixture input values match their mode");
-        let claim_relations = VmPublicClaimInputRelations::dummy();
-        let challenge_relations = RelationChallengeRelations::dummy();
-        let verifier_input_relations = VerifierInputRelations::dummy();
-        let circuit_relations = RecursionRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &claim_relations,
-            &challenge_relations,
-            &verifier_input_relations,
-            &circuit_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &claim_relations,
-            &challenge_relations,
-            &verifier_input_relations,
-            &circuit_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),

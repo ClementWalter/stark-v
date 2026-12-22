@@ -11,12 +11,10 @@ use core::fmt;
 use air::digest::M31Word;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
@@ -27,36 +25,12 @@ use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::transcript::RecordingTranscriptBackend;
 use super::transcript_binding_air::UniversalTranscriptWitness;
 use super::transcript_program::VerifierTranscriptExecution;
-use super::transcript_state_air::TranscriptStateRelations;
 use super::wire::ProofKind;
 
 const DRAW_WORDS: usize = 8;
 const SECURE_FIELD_WORDS: u32 = 4;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-// Typed word: verifier, semantic kind, item, word index, and value.
-relation!(VerifierRandomnessWordRelation, 5);
-
-/// Relation carrying transcript-derived randomness into verifier gadgets.
-#[derive(Clone)]
-pub struct VerifierRandomnessRelations {
-    pub word: VerifierRandomnessWordRelation,
-}
-
-impl VerifierRandomnessRelations {
-    pub fn dummy() -> Self {
-        Self {
-            word: VerifierRandomnessWordRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl stwo::core::channel::Channel) -> Self {
-        Self {
-            word: VerifierRandomnessWordRelation::draw(channel),
-        }
-    }
-}
 
 /// Non-interchangeable semantic classes for verifier transcript draws.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -307,33 +281,12 @@ fn draw_descriptor(step: VerifierStep) -> Result<Option<DrawDescriptor>, Verifie
     Ok(Some(descriptor))
 }
 
-/// Relation instances used by the macro-generated randomness component.
-#[derive(Clone)]
-pub struct VerifierRandomnessComponentRelations {
-    pub draw_output: super::transcript_state_air::TranscriptDrawOutputRelation,
-    pub word: VerifierRandomnessWordRelation,
-}
-
-impl VerifierRandomnessComponentRelations {
-    /// Combine transcript-draw and typed-randomness relation instances.
-    pub fn new(
-        transcript_relations: &TranscriptStateRelations,
-        randomness_relations: &VerifierRandomnessRelations,
-    ) -> Self {
-        Self {
-            draw_output: transcript_relations.draw_output.clone(),
-            word: randomness_relations.word.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations:
-        crate::verifier_randomness_air::VerifierRandomnessComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_verifier_randomness_row_mask",
@@ -348,10 +301,14 @@ stwo_macros::define_air_fns! {
         query_items: "recursion_verifier_randomness_query_items",
         word: [{ multiplicity: "recursion_verifier_randomness_word_{}_multiplicity" }; 8],
     },
-    embedded_params: [segment_active, binary_active],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+    },
 
-    relation draw_output(15);
-    relation word(5);
+    relation transcript_draw_output(15);
+    relation verifier_randomness_word(5);
 
     fn verifier_randomness(
         output_0, output_1, output_2, output_3,
@@ -379,33 +336,33 @@ stwo_macros::define_air_fns! {
         constrain inactive * output_6;
         constrain inactive * output_7;
 
-        consume(enabler) draw_output(
+        consume(enabler) transcript_draw_output(
             verifier_id, sequence, tag, arg_0, arg_1, arg_2, arg_3,
             output_0, output_1, output_2, output_3,
             output_4, output_5, output_6, output_7,
         );
-        emit(enabler * word_0_multiplicity) word(
+        emit(enabler * word_0_multiplicity) verifier_randomness_word(
             verifier_id, kind, item_base, 0, output_0,
         );
-        emit(enabler * word_1_multiplicity) word(
+        emit(enabler * word_1_multiplicity) verifier_randomness_word(
             verifier_id, kind, item_base + query_items, 1 - query_items, output_1,
         );
-        emit(enabler * word_2_multiplicity) word(
+        emit(enabler * word_2_multiplicity) verifier_randomness_word(
             verifier_id, kind, item_base + query_items * 2, (1 - query_items) * 2, output_2,
         );
-        emit(enabler * word_3_multiplicity) word(
+        emit(enabler * word_3_multiplicity) verifier_randomness_word(
             verifier_id, kind, item_base + query_items * 3, (1 - query_items) * 3, output_3,
         );
-        emit(enabler * word_4_multiplicity) word(
+        emit(enabler * word_4_multiplicity) verifier_randomness_word(
             verifier_id, kind, item_base + query_items * 4, (1 - query_items) * 4, output_4,
         );
-        emit(enabler * word_5_multiplicity) word(
+        emit(enabler * word_5_multiplicity) verifier_randomness_word(
             verifier_id, kind, item_base + query_items * 5, (1 - query_items) * 5, output_5,
         );
-        emit(enabler * word_6_multiplicity) word(
+        emit(enabler * word_6_multiplicity) verifier_randomness_word(
             verifier_id, kind, item_base + query_items * 6, (1 - query_items) * 6, output_6,
         );
-        emit(enabler * word_7_multiplicity) word(
+        emit(enabler * word_7_multiplicity) verifier_randomness_word(
             verifier_id, kind, item_base + query_items * 7, (1 - query_items) * 7, output_7,
         );
 
@@ -414,44 +371,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator with verifier-owned mode selectors.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    transcript_relations: &TranscriptStateRelations,
-    randomness_relations: &VerifierRandomnessRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        relations: VerifierRandomnessComponentRelations::new(
-            transcript_relations,
-            randomness_relations,
-        ),
-    }
-}
-
-/// Generate atomic draw consumers and typed randomness-word producers.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    transcript_relations: &TranscriptStateRelations,
-    randomness_relations: &VerifierRandomnessRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        &VerifierRandomnessComponentRelations::new(transcript_relations, randomness_relations),
-    )
-}
 
 /// Materializes the trusted non-relation draws for the selected verifier lanes.
 pub fn push_verifier_randomness(
@@ -580,11 +499,13 @@ impl std::error::Error for VerifierRandomnessError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
+    use stwo::core::fields::qm31::QM31;
     use stwo::core::pcs::TreeVec;
     use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
@@ -662,25 +583,14 @@ mod tests {
         if tamper_inactive {
             table.output_0[0] = 1;
         }
-        let transcript_relations = TranscriptStateRelations::dummy();
-        let randomness_relations = VerifierRandomnessRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &transcript_relations,
-            &randomness_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &transcript_relations,
-            &randomness_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -709,27 +619,20 @@ mod tests {
         .expect("fixture verifier draws materialize");
 
         let mut channel = Poseidon2M31Channel::default();
-        let transcript_relations = TranscriptStateRelations::draw(&mut channel);
-        let randomness_relations = VerifierRandomnessRelations::draw(&mut channel);
+        let relations = UniversalRelations::draw(&mut channel);
         let (_, component_sum) = gen_interaction_trace(
             &table.into_witness(),
             &preprocessing.gen_columns(),
             ProofKind::SegmentLeaf,
-            &transcript_relations,
-            &randomness_relations,
+            &relations,
         );
         component_sum
-            + transcript_source_terms(
-                &preprocessing,
-                &execution,
-                &poseidon2_execution,
-                &transcript_relations,
-            )
+            + transcript_source_terms(&preprocessing, &execution, &poseidon2_execution, &relations)
             + randomness_consumer_terms(
                 &preprocessing,
                 &execution,
                 &poseidon2_execution,
-                &randomness_relations,
+                &relations,
                 swap_verifier,
                 swap_kind,
             )
@@ -739,7 +642,7 @@ mod tests {
         preprocessing: &VerifierRandomnessPreprocessed,
         vm_execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
         poseidon2_execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
-        relations: &TranscriptStateRelations,
+        relations: &UniversalRelations,
     ) -> QM31 {
         preprocessing
             .rows
@@ -763,7 +666,7 @@ mod tests {
                     M31::from(row.fixed.arg[3]),
                 ];
                 tuple.extend(draw.map(|word| M31::from(word.as_u32())));
-                let denominator: QM31 = relations.draw_output.combine(&tuple);
+                let denominator: QM31 = relations.transcript_draw_output.combine(&tuple);
                 sum + denominator.inverse()
             })
     }
@@ -772,7 +675,7 @@ mod tests {
         preprocessing: &VerifierRandomnessPreprocessed,
         vm_execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
         poseidon2_execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
-        relations: &VerifierRandomnessRelations,
+        relations: &UniversalRelations,
         swap_verifier: bool,
         swap_kind: bool,
     ) -> QM31 {
@@ -820,7 +723,7 @@ mod tests {
                         } else {
                             (descriptor.item_base, word_index)
                         };
-                        let denominator: QM31 = relations.word.combine(&[
+                        let denominator: QM31 = relations.verifier_randomness_word.combine(&[
                             M31::from(verifier_id),
                             M31::from(kind.as_u32()),
                             M31::from(item),

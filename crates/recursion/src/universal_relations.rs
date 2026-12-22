@@ -1,304 +1,209 @@
 //! Canonical relation registry for the recursion universal AIR.
 //!
-//! Every universal component draws its LogUp relations from one bundle. The
-//! bundle fixes the draw order, and that order is load-bearing beyond the
+//! One list fixes the draw order, and that order is load-bearing beyond the
 //! proof itself: a recursion child's transcript replays one
 //! `DrawRelationChallenge` step per registry entry, so the recursion control
 //! plan's challenge count and the self-program's formal parameter binding are
 //! both indexed by this registry. Reordering or renaming an entry changes
-//! what every recursion verifier must replay, so the registry is defined from
-//! the drawn relation instances themselves rather than from strings.
+//! what every recursion verifier must replay.
 //!
-//! The VM relation registry comes first: the shared poseidon2, Merkle-path,
-//! and byte-range components consume the VM `Relations` bundle, whose draw
-//! order is fixed by the generated `Relations::DESCRIPTORS`. The recursion
-//! and current protocol-local structs follow in component-dependency order.
+//! The VM relations are drawn first as one bundle: the shared Poseidon2 and
+//! byte-range components take the whole VM `Relations`, whose order is fixed
+//! by `Relations::DESCRIPTORS`.
 
-use stwo::core::channel::Channel;
+use core::ops::Deref;
 
 use prover::relations::{RelationDescriptor, Relations};
+use stwo::core::channel::Channel;
+use stwo_constraint_framework::relation;
 
-use super::control_air::ControlRelations;
-use super::fri_merkle_air::FriMerkleRelations;
-use super::fri_verifier_input_air::FriVerifierRouteRelations;
-use super::pcs_deep_input_air::PcsDeepRelations;
-use super::pow::PowRelations;
-use super::query_position_air::QueryPositionRelations;
-use super::relation_challenge_air::RelationChallengeRelations;
-use super::statement_input_air::StatementInputRelations;
-use super::trace_merkle_air::TraceMerkleRelations;
-use super::transcript_air::TranscriptAirRelations;
-use super::transcript_binding_air::TranscriptBindingRelations;
-use super::transcript_payload_air::VerifierInputRelations;
-use super::transcript_state_air::TranscriptStateRelations;
-use super::transcript_word_air::TranscriptWordRelations;
-use super::verifier_randomness_air::VerifierRandomnessRelations;
-use super::vm_public_claim_hash_air::VmPublicClaimHashRelations;
-use super::vm_public_claim_input_air::VmPublicClaimInputRelations;
-use super::vm_public_io_hash_air::VmPublicIoHashRelations;
-use crate::relations::RecursionRelations;
+macro_rules! universal_relations {
+    ($($(#[$doc:meta])* $name:ident: $relation:ident($size:tt)),+ $(,)?) => {
+        $(relation!($relation, $size);)+
+
+        /// Every relation drawn by the universal AIR, in canonical draw order.
+        ///
+        /// Dereferences to the VM bundle, so a component names a VM relation
+        /// and a recursion relation the same way.
+        #[derive(Clone)]
+        pub struct UniversalRelations {
+            pub vm: Relations,
+            $($(#[$doc])* pub $name: $relation,)+
+        }
+
+        /// Recursion relations with their registry field names, in draw order.
+        const LOCAL_RELATIONS: &[(&str, RelationDescriptor)] = &[$((
+            stringify!($name),
+            RelationDescriptor { name: stringify!($relation), size: $size },
+        )),+];
+
+        impl UniversalRelations {
+            pub fn dummy() -> Self {
+                Self { vm: Relations::dummy(), $($name: $relation::dummy()),+ }
+            }
+
+            /// Draws every relation in registry order.
+            pub fn draw(channel: &mut impl Channel) -> Self {
+                // Struct fields are evaluated in the order written here.
+                Self { vm: Relations::draw(channel), $($name: $relation::draw(channel)),+ }
+            }
+        }
+    };
+}
+
+universal_relations! {
+    /// Node claim on a decommitment path: tree, depth, index, and digest words.
+    /// Path rows consume their own claim and emit the on-path child's; the
+    /// verifier's root terms anchor each path.
+    merkle_node: MerkleNodeRelation(11),
+    /// Circuit values: (circuit_id, node_id, value words). Emitted by the row
+    /// computing a node (with multiplicity = its use count) or by fixed input and
+    /// constant anchors, and consumed once per use.
+    wire: WireRelation(6),
+    /// One mandatory verifier step: verifier, sequence, tag, and four arguments.
+    verifier_step: VerifierStepRelation(7),
+    /// State tuple: verifier, hash session, step, and the complete 16-word state.
+    hash_state: HashStateRelation(19),
+    /// Data tuple: verifier, hash session, step, and the exact eight-word rate chunk.
+    hash_data: HashDataRelation(11),
+    /// Output tuple: verifier, hash session, final call, purpose bit, and rate output.
+    hash_output: HashOutputRelation(12),
+    /// Control tuple fixes every call coordinate and frame-boundary selector.
+    hash_call_control: HashCallControlRelation(7),
+    /// One padded frame word: verifier, hash session, word index, and value.
+    transcript_frame_word: TranscriptFrameWordRelation(4),
+    /// One verified final rate output: verifier, hash session, and eight words.
+    transcript_frame_output: TranscriptFrameOutputRelation(10),
+    /// One PoW operation: verifier, control coordinates, draw coordinates, and output.
+    transcript_pow_frame: TranscriptPowFrameRelation(14),
+    /// Persistent digest state: verifier, operation boundary, and eight words.
+    transcript_digest_state: TranscriptDigestStateRelation(10),
+    /// One protocol draw: verifier, control coordinates, and eight output words.
+    transcript_draw_output: TranscriptDrawOutputRelation(15),
+    /// One typed payload word scoped by verifier and exact control coordinates.
+    transcript_payload_word: TranscriptPayloadWordRelation(9),
+    /// One shared verifier input word: verifier, source, item, limb, and value.
+    verifier_input_word: VerifierInputWordRelation(5),
+    /// One proof-of-work check: verifier, kind, call, required bits, and word.
+    pow_check: PowCheckRelation(5),
+    /// Scoped word: verifier, consumer scope, challenge, word index, and value.
+    relation_challenge_word: RelationChallengeWordRelation(5),
+    /// Typed word: verifier, semantic kind, item, word index, and value.
+    verifier_randomness_word: VerifierRandomnessWordRelation(5),
+    /// One scoped canonical statement word: scope, word index, and value.
+    statement_word: StatementWordRelation(3),
+    /// One fixed claim word, separated by its only permitted consumer.
+    vm_public_claim_word: VmPublicClaimWordRelation(3),
+    /// One range-checked byte of a fixed u16 claim word: word, byte index, value.
+    vm_public_claim_byte: VmPublicClaimByteRelation(3),
+    /// One public-IO hash stream word: input/output kind, stream index, and value.
+    vm_public_io_word: VmPublicIoWordRelation(3),
+    /// Internal state tuple: fixed step and the complete 16-word state.
+    vm_public_claim_hash_state: VmPublicClaimHashStateRelation(17),
+    /// Internal state tuple: IO kind, fixed step, and the complete state.
+    vm_public_io_hash_state: VmPublicIoHashStateRelation(18),
+    /// Final application digest tuple: IO kind, limb, and digest word.
+    vm_public_io_digest: VmPublicIoDigestRelation(3),
+    /// Canonical query bits: verifier, raw-query index, and all 31 bits.
+    query_bits: QueryBitsRelation(33),
+    /// Individually typed canonical bits consumed by arithmetic verifier circuits.
+    query_bit_value: QueryBitValueRelation(4),
+    /// Routed position: verifier, purpose, item, raw query, position, and fold offset.
+    query_position: QueryPositionRelation(6),
+    /// Verifier, tree, query, step, and the complete Poseidon2 state.
+    trace_leaf_hash_state: TraceLeafHashStateRelation(20),
+    /// Verifier, tree, original column, raw query, and authenticated value.
+    trace_query_value: TraceQueryValueRelation(5),
+    /// The first FRI layer consumes each secure DEEP answer through four typed words.
+    pcs_deep_answer_word: PcsDeepAnswerWordRelation(4),
+    /// One chained leaf sponge state: verifier, layer, query, packed leaf, step, state.
+    fri_merkle_leaf_state: FriMerkleLeafStateRelation(21),
+    /// One authenticated secure word: verifier, layer, query, offset, limb, value.
+    fri_merkle_value_word: FriMerkleValueWordRelation(6),
+    /// One routed local-subtree root: verifier, layer, query, root position.
+    fri_merkle_route: FriMerkleRouteRelation(4),
+    /// The external path's exact endpoint, separated from internal node claims.
+    fri_merkle_local_root: FriMerkleLocalRootRelation(11),
+    /// Routed scalar: verifier, query-purpose, item, query, field, value.
+    fri_verifier_route_word: FriVerifierRouteWordRelation(6),
+}
 
 /// Total relation challenges drawn for one recursion verification.
-pub const UNIVERSAL_RELATION_COUNT: usize = 48;
-
-/// Every relation bundle drawn by the universal AIR, in canonical draw order.
-#[derive(Clone)]
-pub struct UniversalRelations {
-    pub vm: Relations,
-    pub recursion: RecursionRelations,
-    pub control: ControlRelations,
-    pub transcript: TranscriptAirRelations,
-    pub transcript_binding: TranscriptBindingRelations,
-    pub transcript_state: TranscriptStateRelations,
-    pub transcript_word: TranscriptWordRelations,
-    pub verifier_input: VerifierInputRelations,
-    pub pow: PowRelations,
-    pub relation_challenge: RelationChallengeRelations,
-    pub verifier_randomness: VerifierRandomnessRelations,
-    pub statement_input: StatementInputRelations,
-    pub vm_public_claim_input: VmPublicClaimInputRelations,
-    pub vm_public_claim_hash: VmPublicClaimHashRelations,
-    pub vm_public_io_hash: VmPublicIoHashRelations,
-    pub query_position: QueryPositionRelations,
-    pub trace_merkle: TraceMerkleRelations,
-    pub pcs_deep: PcsDeepRelations,
-    pub fri_merkle: FriMerkleRelations,
-    pub fri_verifier_route: FriVerifierRouteRelations,
-}
+pub const UNIVERSAL_RELATION_COUNT: usize = Relations::DESCRIPTORS.len() + LOCAL_RELATIONS.len();
 
 impl UniversalRelations {
-    pub fn dummy() -> Self {
-        Self {
-            vm: Relations::dummy(),
-            recursion: RecursionRelations::dummy(),
-            control: ControlRelations::dummy(),
-            transcript: TranscriptAirRelations::dummy(),
-            transcript_binding: TranscriptBindingRelations::dummy(),
-            transcript_state: TranscriptStateRelations::dummy(),
-            transcript_word: TranscriptWordRelations::dummy(),
-            verifier_input: VerifierInputRelations::dummy(),
-            pow: PowRelations::dummy(),
-            relation_challenge: RelationChallengeRelations::dummy(),
-            verifier_randomness: VerifierRandomnessRelations::dummy(),
-            statement_input: StatementInputRelations::dummy(),
-            vm_public_claim_input: VmPublicClaimInputRelations::dummy(),
-            vm_public_claim_hash: VmPublicClaimHashRelations::dummy(),
-            vm_public_io_hash: VmPublicIoHashRelations::dummy(),
-            query_position: QueryPositionRelations::dummy(),
-            trace_merkle: TraceMerkleRelations::dummy(),
-            pcs_deep: PcsDeepRelations::dummy(),
-            fri_merkle: FriMerkleRelations::dummy(),
-            fri_verifier_route: FriVerifierRouteRelations::dummy(),
+    /// One descriptor per drawn relation, in the exact order [`Self::draw`]
+    /// consumes them from the channel.
+    pub const DESCRIPTORS: [RelationDescriptor; UNIVERSAL_RELATION_COUNT] = {
+        let mut descriptors = [RelationDescriptor { name: "", size: 0 }; UNIVERSAL_RELATION_COUNT];
+        let vm_count = Relations::DESCRIPTORS.len();
+        let mut index = 0;
+        while index < UNIVERSAL_RELATION_COUNT {
+            descriptors[index] = if index < vm_count {
+                Relations::DESCRIPTORS[index]
+            } else {
+                LOCAL_RELATIONS[index - vm_count].1
+            };
+            index += 1;
         }
-    }
+        descriptors
+    };
 
-    /// Draws every relation in registry order: the VM bundle first, then the
-    /// recursion and current protocol-local structs. Each struct draws its own fields in
-    /// declaration order, which is the order
-    /// [`universal_relation_descriptors`] lists them.
-    pub fn draw(channel: &mut impl Channel) -> Self {
-        Self {
-            vm: Relations::draw(channel),
-            recursion: RecursionRelations::draw(channel),
-            control: ControlRelations::draw(channel),
-            transcript: TranscriptAirRelations::draw(channel),
-            transcript_binding: TranscriptBindingRelations::draw(channel),
-            transcript_state: TranscriptStateRelations::draw(channel),
-            transcript_word: TranscriptWordRelations::draw(channel),
-            verifier_input: VerifierInputRelations::draw(channel),
-            pow: PowRelations::draw(channel),
-            relation_challenge: RelationChallengeRelations::draw(channel),
-            verifier_randomness: VerifierRandomnessRelations::draw(channel),
-            statement_input: StatementInputRelations::draw(channel),
-            vm_public_claim_input: VmPublicClaimInputRelations::draw(channel),
-            vm_public_claim_hash: VmPublicClaimHashRelations::draw(channel),
-            vm_public_io_hash: VmPublicIoHashRelations::draw(channel),
-            query_position: QueryPositionRelations::draw(channel),
-            trace_merkle: TraceMerkleRelations::draw(channel),
-            pcs_deep: PcsDeepRelations::draw(channel),
-            fri_merkle: FriMerkleRelations::draw(channel),
-            fri_verifier_route: FriVerifierRouteRelations::draw(channel),
+    /// Tuple size of the relation held by `field`, checked at compile time by
+    /// every component that declares it.
+    pub const fn arity(field: &str) -> usize {
+        let mut index = 0;
+        while index < LOCAL_RELATIONS.len() {
+            if same_name(LOCAL_RELATIONS[index].0, field) {
+                return LOCAL_RELATIONS[index].1.size;
+            }
+            index += 1;
         }
+        index = 0;
+        while index < Relations::DESCRIPTORS.len() {
+            // VM relation types share the name of their bundle field.
+            if same_name(Relations::DESCRIPTORS[index].name, field) {
+                return Relations::DESCRIPTORS[index].size;
+            }
+            index += 1;
+        }
+        panic!("relation is not in the universal registry")
     }
 }
 
-/// One descriptor per drawn relation, in the exact order
-/// [`UniversalRelations::draw`] consumes them from the channel.
-///
-/// The VM entries reuse the generated `Relations::DESCRIPTORS` so the shared
-/// VM components keep their established challenge layout. The remaining
-/// entries mirror the `relation!` declarations; `Relation::get_name` borrows
-/// the instance, so the names are spelled out here and pinned by
-/// `registry_matches_drawn_relation_instances`, which fails on any rename or
-/// resize that forgets to update this registry.
-pub fn universal_relation_descriptors() -> [RelationDescriptor; UNIVERSAL_RELATION_COUNT] {
-    let vm_descriptors = Relations::DESCRIPTORS;
-    let local = local_relation_descriptors();
-    debug_assert_eq!(vm_descriptors.len() + local.len(), UNIVERSAL_RELATION_COUNT);
-    let mut descriptors = [RelationDescriptor { name: "", size: 0 }; UNIVERSAL_RELATION_COUNT];
-    descriptors[..vm_descriptors.len()].copy_from_slice(&vm_descriptors);
-    descriptors[vm_descriptors.len()..].copy_from_slice(&local);
-    descriptors
+impl Deref for UniversalRelations {
+    type Target = Relations;
+
+    fn deref(&self) -> &Relations {
+        &self.vm
+    }
 }
 
-/// The recursion-local half of the registry, in struct draw order.
-const fn local_relation_descriptors() -> [RelationDescriptor; 35] {
-    [
-        RelationDescriptor {
-            name: "MerkleNodeRelation",
-            size: 11,
-        },
-        RelationDescriptor {
-            name: "WireRelation",
-            size: 6,
-        },
-        RelationDescriptor {
-            name: "VerifierStepRelation",
-            size: 7,
-        },
-        RelationDescriptor {
-            name: "HashStateRelation",
-            size: 19,
-        },
-        RelationDescriptor {
-            name: "HashDataRelation",
-            size: 11,
-        },
-        RelationDescriptor {
-            name: "HashOutputRelation",
-            size: 12,
-        },
-        RelationDescriptor {
-            name: "HashCallControlRelation",
-            size: 7,
-        },
-        RelationDescriptor {
-            name: "TranscriptFrameWordRelation",
-            size: 4,
-        },
-        RelationDescriptor {
-            name: "TranscriptFrameOutputRelation",
-            size: 10,
-        },
-        RelationDescriptor {
-            name: "TranscriptPowFrameRelation",
-            size: 14,
-        },
-        RelationDescriptor {
-            name: "TranscriptDigestStateRelation",
-            size: 10,
-        },
-        RelationDescriptor {
-            name: "TranscriptDrawOutputRelation",
-            size: 15,
-        },
-        RelationDescriptor {
-            name: "TranscriptPayloadWordRelation",
-            size: 9,
-        },
-        RelationDescriptor {
-            name: "VerifierInputWordRelation",
-            size: 5,
-        },
-        RelationDescriptor {
-            name: "PowCheckRelation",
-            size: 5,
-        },
-        RelationDescriptor {
-            name: "RelationChallengeWordRelation",
-            size: 5,
-        },
-        RelationDescriptor {
-            name: "VerifierRandomnessWordRelation",
-            size: 5,
-        },
-        RelationDescriptor {
-            name: "StatementWordRelation",
-            size: 3,
-        },
-        RelationDescriptor {
-            name: "VmPublicClaimWordRelation",
-            size: 3,
-        },
-        RelationDescriptor {
-            name: "VmPublicClaimByteRelation",
-            size: 3,
-        },
-        RelationDescriptor {
-            name: "VmPublicIoWordRelation",
-            size: 3,
-        },
-        RelationDescriptor {
-            name: "VmPublicClaimHashStateRelation",
-            size: 17,
-        },
-        RelationDescriptor {
-            name: "VmPublicIoHashStateRelation",
-            size: 18,
-        },
-        RelationDescriptor {
-            name: "VmPublicIoDigestRelation",
-            size: 3,
-        },
-        RelationDescriptor {
-            name: "QueryBitsRelation",
-            size: 33,
-        },
-        RelationDescriptor {
-            name: "QueryBitValueRelation",
-            size: 4,
-        },
-        RelationDescriptor {
-            name: "QueryPositionRelation",
-            size: 6,
-        },
-        RelationDescriptor {
-            name: "TraceLeafHashStateRelation",
-            size: 20,
-        },
-        RelationDescriptor {
-            name: "TraceQueryValueRelation",
-            size: 5,
-        },
-        RelationDescriptor {
-            name: "PcsDeepAnswerWordRelation",
-            size: 4,
-        },
-        RelationDescriptor {
-            name: "FriMerkleLeafStateRelation",
-            size: 21,
-        },
-        RelationDescriptor {
-            name: "FriMerkleValueWordRelation",
-            size: 6,
-        },
-        RelationDescriptor {
-            name: "FriMerkleRouteRelation",
-            size: 4,
-        },
-        RelationDescriptor {
-            name: "FriMerkleLocalRootRelation",
-            size: 11,
-        },
-        RelationDescriptor {
-            name: "FriVerifierRouteWordRelation",
-            size: 6,
-        },
-    ]
+const fn same_name(left: &str, right: &str) -> bool {
+    let (left, right) = (left.as_bytes(), right.as_bytes());
+    if left.len() != right.len() {
+        return false;
+    }
+    let mut index = 0;
+    while index < left.len() {
+        if left[index] != right[index] {
+            return false;
+        }
+        index += 1;
+    }
+    true
 }
 
 #[cfg(test)]
 mod tests {
     use std::collections::{HashMap, HashSet};
 
-    use stwo::core::fields::m31::M31;
-    use stwo::core::fields::qm31::SecureField;
+    use stwo_constraint_framework::FrameworkEval;
     use stwo_constraint_framework::expr::ExprEvaluator;
-    use stwo_constraint_framework::{FrameworkEval, Relation};
 
     use super::super::wire::ProofKind;
     use super::*;
-    use crate::{linear_ops, merkle_path, qm31_inv, qm31_mul};
+    use crate::roster::{PerComponent, RosterVisitor, visit_universal_components};
 
     /// Relations drawn inside a shared struct that no roster component
     /// combines: the VM `Relations` bundle is drawn atomically (its components
@@ -322,7 +227,7 @@ mod tests {
 
     #[test]
     fn registry_has_forty_eight_unique_relations() {
-        let descriptors = universal_relation_descriptors();
+        let descriptors = UniversalRelations::DESCRIPTORS;
         let names: HashSet<_> = descriptors.iter().map(|entry| entry.name).collect();
         assert_eq!(
             (descriptors.len(), names.len()),
@@ -332,7 +237,7 @@ mod tests {
 
     #[test]
     fn registry_opens_with_the_vm_relation_layout() {
-        let descriptors = universal_relation_descriptors();
+        let descriptors = UniversalRelations::DESCRIPTORS;
         assert_eq!(
             &descriptors[..Relations::DESCRIPTORS.len()],
             &Relations::DESCRIPTORS[..]
@@ -369,338 +274,39 @@ mod tests {
         }
     }
 
-    fn usage_of<E: FrameworkEval>(usage: &mut HashMap<String, usize>, eval: E) {
-        eprintln!("evaluating {}", core::any::type_name::<E>());
-        collect_usage(usage, &eval.evaluate(ExprEvaluator::new()));
-        eprintln!("done {}", core::any::type_name::<E>());
+    #[derive(Default)]
+    struct UsageCollector(HashMap<String, usize>);
+
+    impl RosterVisitor<()> for UsageCollector {
+        fn component<E: FrameworkEval + Clone + Sync + 'static>(
+            &mut self,
+            _name: &'static str,
+            (): (),
+            eval: E,
+        ) {
+            collect_usage(&mut self.0, &eval.evaluate(ExprEvaluator::new()));
+        }
+
+        // The formal evaluator is exponential on the Poseidon2 permutation.
+        fn dynamic_component(
+            &mut self,
+            _name: &'static str,
+            (): (),
+            _eval: air::poseidon2::component::air::Eval,
+        ) {
+        }
     }
 
     fn universal_relation_usage() -> HashMap<String, usize> {
-        const LOG_SIZE: u32 = 5;
-        const KIND: ProofKind = ProofKind::SegmentLeaf;
-        let relations = UniversalRelations::dummy();
-        let mut usage = HashMap::new();
-        usage_of(
-            &mut usage,
-            super::super::control_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                relations.control.clone(),
-            ),
+        let mut collector = UsageCollector::default();
+        visit_universal_components(
+            &mut collector,
+            &PerComponent::from_fn(|_| 5),
+            ProofKind::SegmentLeaf,
+            &UniversalRelations::dummy(),
+            PerComponent::default(),
         );
-        usage_of(
-            &mut usage,
-            super::super::transcript_air::Eval {
-                log_size: LOG_SIZE,
-                relations: super::super::transcript_air::TranscriptHashCallRelations::new(
-                    &relations.vm,
-                    &relations.transcript,
-                ),
-            },
-        );
-        usage_of(
-            &mut usage,
-            super::super::transcript_binding_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.control,
-                &relations.transcript,
-                &relations.transcript_binding,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::transcript_state_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.transcript_binding,
-                &relations.transcript_state,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::transcript_word_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.transcript_binding,
-                &relations.transcript_word,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::transcript_payload_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.transcript_word,
-                &relations.verifier_input,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::pow::Eval {
-                log_size: LOG_SIZE,
-                relations: relations.pow.clone(),
-            },
-        );
-        usage_of(
-            &mut usage,
-            super::super::pow::frame_eval(LOG_SIZE, &relations.pow, &relations.transcript_binding),
-        );
-        usage_of(
-            &mut usage,
-            super::super::relation_challenge_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.transcript_state,
-                &relations.relation_challenge,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::verifier_randomness_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.transcript_state,
-                &relations.verifier_randomness,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::statement_input_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.verifier_input,
-                &relations.statement_input,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::statement_semantics_input_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.statement_input,
-                &relations.recursion,
-                &relations.vm,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::vm_public_claim_input_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.vm_public_claim_input,
-                &relations.vm,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::vm_public_claim_hash_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.vm,
-                &relations.vm_public_claim_input,
-                &relations.vm_public_claim_hash,
-                &relations.verifier_input,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::vm_public_io_hash_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.vm,
-                &relations.vm_public_claim_input,
-                &relations.vm_public_io_hash,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::vm_public_claim_semantics_input_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.vm_public_claim_input,
-                &relations.statement_input,
-                &relations.recursion,
-                &relations.vm_public_io_hash,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::vm_public_logup_input_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.vm_public_claim_input,
-                &relations.relation_challenge,
-                &relations.verifier_input,
-                &relations.recursion,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::vm_public_logup_control_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.control,
-                &relations.verifier_input,
-                &relations.verifier_randomness,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::vm_air_composition_input_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.relation_challenge,
-                &relations.verifier_input,
-                &relations.verifier_randomness,
-                &relations.statement_input,
-                &relations.recursion,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::vm_air_composition_control_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                relations.control.clone(),
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::query_position_air::bits_eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.verifier_randomness,
-                &relations.query_position,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::query_position_air::mapping_eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.query_position,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::merkle_root_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.verifier_input,
-                &relations.recursion,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::trace_merkle_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.vm,
-                &relations.control,
-                &relations.query_position,
-                &relations.trace_merkle,
-                &relations.recursion,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::pcs_deep_input_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.verifier_input,
-                &relations.trace_merkle,
-                &relations.verifier_randomness,
-                &relations.query_position,
-                &relations.pcs_deep,
-                &relations.recursion,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::fri_merkle_air::leaf_eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.vm,
-                &relations.fri_merkle,
-                &relations.recursion,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::fri_merkle_air::node_eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.vm,
-                &relations.fri_merkle,
-                &relations.recursion,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::fri_merkle_air::anchor_eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.control,
-                &relations.query_position,
-                &relations.fri_merkle,
-                &relations.recursion,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::fri_verifier_control_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.control,
-                &relations.query_position,
-                &relations.fri_verifier_route,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            super::super::fri_verifier_input_air::eval_for_proof_kind(
-                LOG_SIZE,
-                KIND,
-                &relations.verifier_input,
-                &relations.verifier_randomness,
-                &relations.query_position,
-                &relations.pcs_deep,
-                &relations.fri_merkle,
-                &relations.fri_verifier_route,
-                &relations.recursion,
-            ),
-        );
-        usage_of(
-            &mut usage,
-            qm31_mul::eval_for_proof_kind(LOG_SIZE, KIND, &relations.recursion),
-        );
-        usage_of(
-            &mut usage,
-            qm31_inv::eval_for_proof_kind(LOG_SIZE, KIND, &relations.recursion),
-        );
-        usage_of(
-            &mut usage,
-            linear_ops::eval_for_proof_kind(LOG_SIZE, KIND, &relations.recursion),
-        );
-        usage_of(
-            &mut usage,
-            merkle_path::Eval {
-                log_size: LOG_SIZE,
-                relations: crate::relations::SharedPrimitiveRelations::for_merkle(
-                    &relations.vm,
-                    &relations.recursion,
-                ),
-            },
-        );
-        usage_of(
-            &mut usage,
-            prover::components::lookups::range_check_8_8::air::Eval {
-                log_size: LOG_SIZE,
-                relations: relations.vm.clone(),
-            },
-        );
-        usage
+        collector.0
     }
 
     // The poseidon2 permutation nests its round expressions without shared
@@ -708,7 +314,7 @@ mod tests {
     // its VM relations are covered by the authoritative DESCRIPTORS registry.
     #[test]
     fn poseidon2_relations_are_covered_by_the_vm_registry() {
-        let descriptors = universal_relation_descriptors();
+        let descriptors = UniversalRelations::DESCRIPTORS;
         for name in ["poseidon2", "poseidon2_io"] {
             assert!(
                 Relations::DESCRIPTORS
@@ -724,7 +330,7 @@ mod tests {
 
     #[test]
     fn every_component_relation_is_registered_with_enough_alpha_powers() {
-        let descriptors = universal_relation_descriptors();
+        let descriptors = UniversalRelations::DESCRIPTORS;
         let usage = universal_relation_usage();
         for (name, needed) in &usage {
             let entry = descriptors
@@ -741,7 +347,7 @@ mod tests {
 
     #[test]
     fn only_shared_struct_passengers_are_registered_but_unused() {
-        let descriptors = universal_relation_descriptors();
+        let descriptors = UniversalRelations::DESCRIPTORS;
         let usage = universal_relation_usage();
         let mut unused: Vec<&str> = descriptors
             .iter()
@@ -754,57 +360,12 @@ mod tests {
         assert_eq!(unused, expected);
     }
 
-    fn instance_descriptor<R: Relation<M31, SecureField>>(relation: &R) -> (String, usize) {
-        (
-            Relation::<M31, SecureField>::get_name(relation).to_owned(),
-            Relation::<M31, SecureField>::get_size(relation),
-        )
-    }
-
     #[test]
-    fn registry_matches_drawn_relation_instances() {
-        let relations = UniversalRelations::dummy();
-        let instances = [
-            instance_descriptor(&relations.recursion.merkle_node),
-            instance_descriptor(&relations.recursion.wire),
-            instance_descriptor(&relations.control.step),
-            instance_descriptor(&relations.transcript.state),
-            instance_descriptor(&relations.transcript.data),
-            instance_descriptor(&relations.transcript.output),
-            instance_descriptor(&relations.transcript.control),
-            instance_descriptor(&relations.transcript_binding.frame_word),
-            instance_descriptor(&relations.transcript_binding.frame_output),
-            instance_descriptor(&relations.transcript_binding.pow_frame),
-            instance_descriptor(&relations.transcript_state.digest_state),
-            instance_descriptor(&relations.transcript_state.draw_output),
-            instance_descriptor(&relations.transcript_word.payload_word),
-            instance_descriptor(&relations.verifier_input.input_word),
-            instance_descriptor(&relations.pow.check),
-            instance_descriptor(&relations.relation_challenge.word),
-            instance_descriptor(&relations.verifier_randomness.word),
-            instance_descriptor(&relations.statement_input.statement_word),
-            instance_descriptor(&relations.vm_public_claim_input.claim_word),
-            instance_descriptor(&relations.vm_public_claim_input.claim_byte),
-            instance_descriptor(&relations.vm_public_claim_input.io_word),
-            instance_descriptor(&relations.vm_public_claim_hash.state),
-            instance_descriptor(&relations.vm_public_io_hash.state),
-            instance_descriptor(&relations.vm_public_io_hash.digest),
-            instance_descriptor(&relations.query_position.bits),
-            instance_descriptor(&relations.query_position.bit_value),
-            instance_descriptor(&relations.query_position.position),
-            instance_descriptor(&relations.trace_merkle.state),
-            instance_descriptor(&relations.trace_merkle.value),
-            instance_descriptor(&relations.pcs_deep.answer_word),
-            instance_descriptor(&relations.fri_merkle.state),
-            instance_descriptor(&relations.fri_merkle.value_word),
-            instance_descriptor(&relations.fri_merkle.route),
-            instance_descriptor(&relations.fri_merkle.local_root),
-            instance_descriptor(&relations.fri_verifier_route.word),
-        ];
-        let registered: Vec<(String, usize)> = local_relation_descriptors()
-            .iter()
-            .map(|entry| (entry.name.to_owned(), entry.size))
-            .collect();
-        assert_eq!(registered, instances);
+    fn field_names_do_not_shadow_vm_relations() {
+        assert!(LOCAL_RELATIONS.iter().all(|(field, _)| {
+            Relations::DESCRIPTORS
+                .iter()
+                .all(|descriptor| descriptor.name != *field)
+        }));
     }
 }

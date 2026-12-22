@@ -12,29 +12,24 @@ use std::collections::HashSet;
 use air::digest::M31Word;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
     SEGMENT_VERIFIER_ID,
 };
 use super::fixed_columns::fixed_columns;
-use super::fri_merkle_air::FriMerkleRelations;
 use super::fri_verifier_circuit::{FriVerifierCircuit, FriVerifierInputSource, FriVerifierProfile};
-use super::pcs_deep_input_air::PcsDeepRelations;
-use super::query_position_air::{QueryPositionKind, QueryPositionRelations};
-use super::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
-use super::verifier_randomness_air::{VerifierRandomnessKind, VerifierRandomnessRelations};
+use super::query_position_air::QueryPositionKind;
+use super::transcript_payload_air::VerifierInputKind;
+use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::wire::ProofKind;
 use crate::circuit::use_counts_for_outputs;
 use crate::recorder::Op;
-use crate::relations::RecursionRelations;
 
 const MIN_LOG_SIZE: u32 = 4;
 const SECURE_WORD_COUNT: usize = 4;
@@ -51,29 +46,6 @@ pub enum FriVerifierRouteField {
 impl FriVerifierRouteField {
     pub const fn as_u32(self) -> u32 {
         self as u32
-    }
-}
-
-// Routed scalar: verifier, query-purpose, item, query, field, value.
-relation!(FriVerifierRouteWordRelation, 6);
-
-/// Relations exported by the FRI control and route adapter.
-#[derive(Clone)]
-pub struct FriVerifierRouteRelations {
-    pub word: FriVerifierRouteWordRelation,
-}
-
-impl FriVerifierRouteRelations {
-    pub fn dummy() -> Self {
-        Self {
-            word: FriVerifierRouteWordRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl stwo::core::channel::Channel) -> Self {
-        Self {
-            word: FriVerifierRouteWordRelation::draw(channel),
-        }
     }
 }
 
@@ -400,48 +372,12 @@ fn expected_input_count(profile: &FriVerifierProfile) -> Result<usize, FriVerifi
         .ok_or(FriVerifierInputError::RowCountOverflow)
 }
 
-/// Relations used by the macro-generated FRI verifier input component.
-#[derive(Clone)]
-pub struct FriVerifierInputComponentRelations {
-    pub verifier_input_word: super::transcript_payload_air::VerifierInputWordRelation,
-    pub randomness_word: super::verifier_randomness_air::VerifierRandomnessWordRelation,
-    pub query_bit_value: super::query_position_air::QueryBitValueRelation,
-    pub deep_answer_word: super::pcs_deep_input_air::PcsDeepAnswerWordRelation,
-    pub fri_value_word: super::fri_merkle_air::FriMerkleValueWordRelation,
-    pub route_word: FriVerifierRouteWordRelation,
-    pub wire: crate::relations::WireRelation,
-}
-
-impl FriVerifierInputComponentRelations {
-    /// Combine every semantic input source with its exact circuit-wire use.
-    #[allow(clippy::too_many_arguments)]
-    pub fn new(
-        verifier_input_relations: &VerifierInputRelations,
-        randomness_relations: &VerifierRandomnessRelations,
-        query_relations: &QueryPositionRelations,
-        deep_relations: &PcsDeepRelations,
-        fri_merkle_relations: &FriMerkleRelations,
-        route_relations: &FriVerifierRouteRelations,
-        circuit_relations: &RecursionRelations,
-    ) -> Self {
-        Self {
-            verifier_input_word: verifier_input_relations.input_word.clone(),
-            randomness_word: randomness_relations.word.clone(),
-            query_bit_value: query_relations.bit_value.clone(),
-            deep_answer_word: deep_relations.answer_word.clone(),
-            fri_value_word: fri_merkle_relations.value_word.clone(),
-            route_word: route_relations.word.clone(),
-            wire: circuit_relations.wire.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations: crate::fri_verifier_input_air::FriVerifierInputComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_fri_verifier_input_row_mask",
@@ -462,17 +398,24 @@ stwo_macros::define_air_fns! {
         use_count: "recursion_fri_verifier_input_use_count",
         source_index: ["recursion_fri_verifier_input_source_index_{}"; 4],
     },
-    embedded_params: [
-        segment_active, binary_active, fri_alpha_kind, fri_fold_kind,
-        last_layer_kind, position_field, offset_field, coefficient_kind,
-    ],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        fri_alpha_kind: VerifierRandomnessKind::FriAlpha.as_u32(),
+        fri_fold_kind: QueryPositionKind::FriFold.as_u32(),
+        last_layer_kind: QueryPositionKind::LastLayer.as_u32(),
+        position_field: FriVerifierRouteField::Position.as_u32(),
+        offset_field: FriVerifierRouteField::Offset.as_u32(),
+        coefficient_kind: VerifierInputKind::LastLayerCoefficient.as_u32(),
+    },
 
     relation verifier_input_word(5);
-    relation randomness_word(5);
+    relation verifier_randomness_word(5);
     relation query_bit_value(4);
-    relation deep_answer_word(4);
-    relation fri_value_word(6);
-    relation route_word(6);
+    relation pcs_deep_answer_word(4);
+    relation fri_merkle_value_word(6);
+    relation fri_verifier_route_word(6);
     relation wire(6);
 
     fn fri_verifier_input(
@@ -492,28 +435,28 @@ stwo_macros::define_air_fns! {
         constrain witness_mask * (1 - active) * value;
         constrain selector_mask * (value - active);
 
-        consume(active * deep_answer_mask) deep_answer_word(
+        consume(active * deep_answer_mask) pcs_deep_answer_word(
             verifier_id, source_index_0, source_index_1, value,
         );
-        consume(active * authenticated_value_mask) fri_value_word(
+        consume(active * authenticated_value_mask) fri_merkle_value_word(
             verifier_id, source_index_0, source_index_1,
             source_index_2, source_index_3, value,
         );
-        consume(active * alpha_mask) randomness_word(
+        consume(active * alpha_mask) verifier_randomness_word(
             verifier_id, fri_alpha_kind, source_index_0, source_index_1, value,
         );
         consume(active * query_bit_mask) query_bit_value(
             verifier_id, source_index_0, source_index_1, value,
         );
-        consume(active * fri_position_mask) route_word(
+        consume(active * fri_position_mask) fri_verifier_route_word(
             verifier_id, fri_fold_kind, source_index_0, source_index_1,
             position_field, value,
         );
-        consume(active * fri_offset_mask) route_word(
+        consume(active * fri_offset_mask) fri_verifier_route_word(
             verifier_id, fri_fold_kind, source_index_0, source_index_1,
             offset_field, value,
         );
-        consume(active * last_position_mask) route_word(
+        consume(active * last_position_mask) fri_verifier_route_word(
             verifier_id, last_layer_kind, 0, source_index_0, position_field, value,
         );
         consume(active * coefficient_mask) verifier_input_word(
@@ -526,81 +469,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated FRI verifier input evaluator for the selected proof kind.
-#[allow(clippy::too_many_arguments)]
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    verifier_input_relations: &VerifierInputRelations,
-    randomness_relations: &VerifierRandomnessRelations,
-    query_relations: &QueryPositionRelations,
-    deep_relations: &PcsDeepRelations,
-    fri_merkle_relations: &FriMerkleRelations,
-    route_relations: &FriVerifierRouteRelations,
-    circuit_relations: &RecursionRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        fri_alpha_kind: BaseField::from(VerifierRandomnessKind::FriAlpha.as_u32()),
-        fri_fold_kind: BaseField::from(QueryPositionKind::FriFold.as_u32()),
-        last_layer_kind: BaseField::from(QueryPositionKind::LastLayer.as_u32()),
-        position_field: BaseField::from(FriVerifierRouteField::Position.as_u32()),
-        offset_field: BaseField::from(FriVerifierRouteField::Offset.as_u32()),
-        coefficient_kind: BaseField::from(VerifierInputKind::LastLayerCoefficient.as_u32()),
-        relations: FriVerifierInputComponentRelations::new(
-            verifier_input_relations,
-            randomness_relations,
-            query_relations,
-            deep_relations,
-            fri_merkle_relations,
-            route_relations,
-            circuit_relations,
-        ),
-    }
-}
-
-/// Generate semantic consumers and circuit-wire producers.
-#[allow(clippy::too_many_arguments)]
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    verifier_input_relations: &VerifierInputRelations,
-    randomness_relations: &VerifierRandomnessRelations,
-    query_relations: &QueryPositionRelations,
-    deep_relations: &PcsDeepRelations,
-    fri_merkle_relations: &FriMerkleRelations,
-    route_relations: &FriVerifierRouteRelations,
-    circuit_relations: &RecursionRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(VerifierRandomnessKind::FriAlpha.as_u32()),
-        BaseField::from(QueryPositionKind::FriFold.as_u32()),
-        BaseField::from(QueryPositionKind::LastLayer.as_u32()),
-        BaseField::from(FriVerifierRouteField::Position.as_u32()),
-        BaseField::from(FriVerifierRouteField::Offset.as_u32()),
-        BaseField::from(VerifierInputKind::LastLayerCoefficient.as_u32()),
-        &FriVerifierInputComponentRelations::new(
-            verifier_input_relations,
-            randomness_relations,
-            query_relations,
-            deep_relations,
-            fri_merkle_relations,
-            route_relations,
-            circuit_relations,
-        ),
-    )
-}
 
 /// Materializes every lane after checking fixed circuit and mode assignments.
 pub fn push_fri_verifier_inputs(
@@ -803,6 +671,7 @@ impl std::error::Error for FriVerifierInputError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use rstest::rstest;
     use stwo::core::fields::qm31::SecureField;
@@ -945,38 +814,12 @@ mod tests {
         .expect("fixture mode assignment is valid");
         let trace = table.into_witness();
         let preprocessed = preprocessing.gen_columns();
-        let verifier_input_relations = VerifierInputRelations::dummy();
-        let randomness_relations = VerifierRandomnessRelations::dummy();
-        let query_relations = QueryPositionRelations::dummy();
-        let deep_relations = PcsDeepRelations::dummy();
-        let fri_merkle_relations = FriMerkleRelations::dummy();
-        let route_relations = FriVerifierRouteRelations::dummy();
-        let circuit_relations = RecursionRelations::dummy();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &verifier_input_relations,
-            &randomness_relations,
-            &query_relations,
-            &deep_relations,
-            &fri_merkle_relations,
-            &route_relations,
-            &circuit_relations,
-        );
+        let relations = UniversalRelations::dummy();
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &verifier_input_relations,
-            &randomness_relations,
-            &query_relations,
-            &deep_relations,
-            &fri_merkle_relations,
-            &route_relations,
-            &circuit_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &polys,
             CanonicCoset::new(preprocessing.log_size()),

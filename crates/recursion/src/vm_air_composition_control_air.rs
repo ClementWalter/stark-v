@@ -11,13 +11,11 @@ use core::fmt;
 
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
-use super::control_air::ControlRelations;
 use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::vm_air_composition_circuit::VmAirCompositionProfile;
@@ -276,7 +274,7 @@ stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
-    embedded_relations: crate::control_air::ControlRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     embedded_preprocessed: {
         row_mask: "recursion_vm_air_composition_control_row_mask",
         segment_mask: "recursion_vm_air_composition_control_segment_mask",
@@ -285,9 +283,13 @@ stwo_macros::define_air_fns! {
         tag: "recursion_vm_air_composition_control_tag",
         arg: ["recursion_vm_air_composition_control_arg_{}"; 4],
     },
-    embedded_params: [segment_active, binary_active],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+    },
 
-    relation step(7);
+    relation verifier_step(7);
 
     fn vm_air_composition_control(
         row_mask,
@@ -305,7 +307,7 @@ stwo_macros::define_air_fns! {
         let binary_mask = 1 - segment_mask;
         let active = row_mask
             * (segment_mask * segment_active + binary_mask * binary_active);
-        consume(active) step(
+        consume(active) verifier_step(
             verifier_id,
             sequence,
             tag,
@@ -319,37 +321,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated consumer with verifier-owned proof-kind selectors.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    control_relations: ControlRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        relations: control_relations,
-    }
-}
-
-/// Generates the negative control-step fractions for the active verifier lanes.
-pub fn gen_interaction_trace(
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    control_relations: &ControlRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        control_relations,
-    )
-}
 
 /// Invalid VM AIR-composition control slice.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -404,12 +375,14 @@ impl std::error::Error for VmAirCompositionControlError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use prover::components::COMPONENT_NAMES;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
+    use stwo::core::fields::qm31::QM31;
     use stwo::core::pcs::TreeVec;
     use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
@@ -489,13 +462,13 @@ mod tests {
 
     fn assert_constraints(kind: ProofKind) {
         let preprocessing = preprocessing();
-        let control_relations = ControlRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let (interaction, claimed_sum) =
-            gen_interaction_trace(&preprocessed, kind, &control_relations);
+            gen_interaction_trace(&[], &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, vec![], interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(preprocessing.log_size(), kind, control_relations);
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -509,9 +482,9 @@ mod tests {
     fn bridge_sum(kind: ProofKind) -> QM31 {
         let preprocessing = preprocessing();
         let mut channel = Poseidon2M31Channel::default();
-        let relations = ControlRelations::draw(&mut channel);
+        let relations = UniversalRelations::draw(&mut channel);
         let (_, consumer_sum) =
-            gen_interaction_trace(&preprocessing.gen_columns(), kind, &relations);
+            gen_interaction_trace(&[], &preprocessing.gen_columns(), kind, &relations);
         preprocessing
             .rows
             .iter()
@@ -521,7 +494,7 @@ mod tests {
                 ProofKind::EmptyLeaf => false,
             })
             .fold(consumer_sum, |sum, row| {
-                let denominator: QM31 = relations.step.combine(&[
+                let denominator: QM31 = relations.verifier_step.combine(&[
                     M31::from(row.verifier_id),
                     M31::from(row.sequence),
                     M31::from(row.tag),

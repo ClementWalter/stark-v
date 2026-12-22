@@ -10,7 +10,6 @@ use core::fmt;
 use air::digest::{Digest8, M31Word};
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
@@ -22,9 +21,8 @@ use super::control_air::{
 };
 use super::fixed_columns::fixed_columns;
 use super::protocol::{FixedProofShape, ProofShapeError, ValidatedPcsParameters};
-use super::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
+use super::transcript_payload_air::VerifierInputKind;
 use super::wire::ProofKind;
-use crate::relations::RecursionRelations;
 
 const DIGEST_WORDS: usize = 8;
 const MIN_LOG_SIZE: u32 = 4;
@@ -247,32 +245,12 @@ fn canonical_usize(field: &'static str, item: usize) -> Result<u32, MerkleRootEr
         .map_err(|_| MerkleRootError::IndexNotCanonical { field, value })
 }
 
-/// Relations used by the macro-generated Merkle-root ownership component.
-#[derive(Clone)]
-pub struct MerkleRootComponentRelations {
-    pub input_word: super::transcript_payload_air::VerifierInputWordRelation,
-    pub merkle_node: crate::relations::MerkleNodeRelation,
-}
-
-impl MerkleRootComponentRelations {
-    /// Combine transcript root words with the shared path-node relation.
-    pub fn new(
-        verifier_input_relations: &VerifierInputRelations,
-        recursion_relations: &RecursionRelations,
-    ) -> Self {
-        Self {
-            input_word: verifier_input_relations.input_word.clone(),
-            merkle_node: recursion_relations.merkle_node.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations: crate::merkle_root_air::MerkleRootComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_merkle_root_row_mask",
@@ -284,9 +262,13 @@ stwo_macros::define_air_fns! {
         tree_id: "recursion_merkle_root_tree_id",
         path_count: "recursion_merkle_root_path_count",
     },
-    embedded_params: [segment_active, binary_active],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+    },
 
-    relation input_word(5);
+    relation verifier_input_word(5);
     relation merkle_node(11);
 
     fn merkle_root(
@@ -309,14 +291,14 @@ stwo_macros::define_air_fns! {
         constrain (1 - active) * digest_6;
         constrain (1 - active) * digest_7;
 
-        consume(active) input_word(verifier_id, input_kind, item, 0, digest_0);
-        consume(active) input_word(verifier_id, input_kind, item, 1, digest_1);
-        consume(active) input_word(verifier_id, input_kind, item, 2, digest_2);
-        consume(active) input_word(verifier_id, input_kind, item, 3, digest_3);
-        consume(active) input_word(verifier_id, input_kind, item, 4, digest_4);
-        consume(active) input_word(verifier_id, input_kind, item, 5, digest_5);
-        consume(active) input_word(verifier_id, input_kind, item, 6, digest_6);
-        consume(active) input_word(verifier_id, input_kind, item, 7, digest_7);
+        consume(active) verifier_input_word(verifier_id, input_kind, item, 0, digest_0);
+        consume(active) verifier_input_word(verifier_id, input_kind, item, 1, digest_1);
+        consume(active) verifier_input_word(verifier_id, input_kind, item, 2, digest_2);
+        consume(active) verifier_input_word(verifier_id, input_kind, item, 3, digest_3);
+        consume(active) verifier_input_word(verifier_id, input_kind, item, 4, digest_4);
+        consume(active) verifier_input_word(verifier_id, input_kind, item, 5, digest_5);
+        consume(active) verifier_input_word(verifier_id, input_kind, item, 6, digest_6);
+        consume(active) verifier_input_word(verifier_id, input_kind, item, 7, digest_7);
         emit(active * path_count) merkle_node(
             tree_id, 0, 0,
             digest_0, digest_1, digest_2, digest_3,
@@ -331,21 +313,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated root evaluator for the selected proof kind.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    verifier_input_relations: &VerifierInputRelations,
-    recursion_relations: &RecursionRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        relations: MerkleRootComponentRelations::new(verifier_input_relations, recursion_relations),
-    }
-}
 
 /// Trace and FRI roots carried by one fixed inner proof.
 #[derive(Clone, Copy)]
@@ -497,26 +464,6 @@ fn select_digest(
         .transpose()
 }
 
-/// Generate transcript-root consumers and multiplicity-weighted path roots.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    verifier_input_relations: &VerifierInputRelations,
-    recursion_relations: &RecursionRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        &MerkleRootComponentRelations::new(verifier_input_relations, recursion_relations),
-    )
-}
-
 /// Invalid root geometry, namespace, or universal witness.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MerkleRootError {
@@ -569,11 +516,13 @@ impl std::error::Error for MerkleRootError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
+    use stwo::core::fields::qm31::QM31;
     use stwo::core::pcs::TreeVec;
     use stwo::core::poly::circle::CanonicCoset;
     use stwo::prover::backend::Column;
@@ -672,25 +621,14 @@ mod tests {
         if tamper_inactive {
             table.digest_0[0] = 1;
         }
-        let verifier_input_relations = VerifierInputRelations::dummy();
-        let recursion_relations = RecursionRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &verifier_input_relations,
-            &recursion_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &verifier_input_relations,
-            &recursion_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -733,15 +671,9 @@ mod tests {
         let (preprocessing, table) = materialize(kind);
         let trace = table.into_witness();
         let mut channel = Poseidon2M31Channel::default();
-        let verifier_input_relations = VerifierInputRelations::draw(&mut channel);
-        let recursion_relations = RecursionRelations::draw(&mut channel);
-        let (_, root_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessing.gen_columns(),
-            kind,
-            &verifier_input_relations,
-            &recursion_relations,
-        );
+        let relations = UniversalRelations::draw(&mut channel);
+        let (_, root_sum) =
+            gen_interaction_trace(&trace, &preprocessing.gen_columns(), kind, &relations);
         let external = preprocessing
             .rows
             .iter()
@@ -766,7 +698,7 @@ mod tests {
                     .iter()
                     .enumerate()
                     .fold(QM31::zero(), |sum, (limb, word)| {
-                        let denominator: QM31 = verifier_input_relations.input_word.combine(&[
+                        let denominator: QM31 = relations.verifier_input_word.combine(&[
                             M31::from(row.verifier_id),
                             M31::from(row.input_kind),
                             M31::from(row.item),
@@ -775,7 +707,7 @@ mod tests {
                         ]);
                         sum + denominator.inverse()
                     });
-                let denominator: QM31 = recursion_relations.merkle_node.combine(&[
+                let denominator: QM31 = relations.merkle_node.combine(&[
                     M31::from(row.tree_id),
                     M31::from(0),
                     M31::from(0),

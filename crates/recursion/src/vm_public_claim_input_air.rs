@@ -10,16 +10,12 @@
 
 use core::fmt;
 
-use prover::relations::Relations;
 use stwo::core::ColumnVec;
-use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::fixed_columns::fixed_columns;
 use super::vm_public_claim::{
@@ -39,43 +35,10 @@ pub const VM_CLAIM_SEMANTICS_SCOPE: u32 = 0;
 pub const VM_CLAIM_HASH_SCOPE: u32 = 1;
 /// Scope consumed by the VM public-LogUp arithmetic circuit.
 pub const VM_PUBLIC_LOGUP_SCOPE: u32 = 2;
-/// Public-input digest lane in [`VmPublicIoWordRelation`].
+/// Public-input digest lane in `vm_public_io_word`.
 pub const VM_PUBLIC_INPUT_KIND: u32 = 0;
-/// Public-output digest lane in [`VmPublicIoWordRelation`].
+/// Public-output digest lane in `vm_public_io_word`.
 pub const VM_PUBLIC_OUTPUT_KIND: u32 = 1;
-
-// One fixed claim word, separated by its only permitted consumer.
-relation!(VmPublicClaimWordRelation, 3);
-// One range-checked byte of a fixed u16 claim word: word, byte index, value.
-relation!(VmPublicClaimByteRelation, 3);
-// One public-IO hash stream word: input/output kind, stream index, and value.
-relation!(VmPublicIoWordRelation, 3);
-
-/// Relations that prevent hash and semantic consumers from sharing one entry.
-#[derive(Clone)]
-pub struct VmPublicClaimInputRelations {
-    pub claim_word: VmPublicClaimWordRelation,
-    pub claim_byte: VmPublicClaimByteRelation,
-    pub io_word: VmPublicIoWordRelation,
-}
-
-impl VmPublicClaimInputRelations {
-    pub fn dummy() -> Self {
-        Self {
-            claim_word: VmPublicClaimWordRelation::dummy(),
-            claim_byte: VmPublicClaimByteRelation::dummy(),
-            io_word: VmPublicIoWordRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl Channel) -> Self {
-        Self {
-            claim_word: VmPublicClaimWordRelation::draw(channel),
-            claim_byte: VmPublicClaimByteRelation::draw(channel),
-            io_word: VmPublicIoWordRelation::draw(channel),
-        }
-    }
-}
 
 /// Trusted word layout for one verifier-owned claim capacity.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -153,34 +116,12 @@ impl VmPublicClaimInputPreprocessed {
     }
 }
 
-/// Relation instances used by the macro-generated public-claim input component.
-#[derive(Clone)]
-pub struct VmPublicClaimInputComponentRelations {
-    pub claim_word: VmPublicClaimWordRelation,
-    pub claim_byte: VmPublicClaimByteRelation,
-    pub io_word: VmPublicIoWordRelation,
-    pub range_check_8_8: air::relations::relation_types::range_check_8_8,
-}
-
-impl VmPublicClaimInputComponentRelations {
-    /// Combine claim ownership and VM range-check relation instances.
-    pub fn new(claim_relations: &VmPublicClaimInputRelations, vm_relations: &Relations) -> Self {
-        Self {
-            claim_word: claim_relations.claim_word.clone(),
-            claim_byte: claim_relations.claim_byte.clone(),
-            io_word: claim_relations.io_word.clone(),
-            range_check_8_8: vm_relations.range_check_8_8.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations:
-        crate::vm_public_claim_input_air::VmPublicClaimInputComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_vm_public_claim_input_row_mask",
@@ -194,14 +135,21 @@ stwo_macros::define_air_fns! {
         output_io_mask: "recursion_vm_public_claim_input_output_io_mask",
         output_io_index: "recursion_vm_public_claim_input_output_io_index",
     },
-    embedded_params: [
-        segment_active, semantics_scope, hash_scope, public_logup_scope,
-        input_kind, output_kind, low_byte_index, high_byte_index,
-    ],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        semantics_scope: VM_CLAIM_SEMANTICS_SCOPE,
+        hash_scope: VM_CLAIM_HASH_SCOPE,
+        public_logup_scope: VM_PUBLIC_LOGUP_SCOPE,
+        input_kind: VM_PUBLIC_INPUT_KIND,
+        output_kind: VM_PUBLIC_OUTPUT_KIND,
+        low_byte_index: 0,
+        high_byte_index: 1,
+    },
 
-    relation claim_word(3);
-    relation claim_byte(3);
-    relation io_word(3);
+    relation vm_public_claim_word(3);
+    relation vm_public_claim_byte(3);
+    relation vm_public_io_word(3);
     relation range_check_8_8(2);
 
     fn vm_public_claim_input(
@@ -223,67 +171,20 @@ stwo_macros::define_air_fns! {
         constrain (1 - active_u16) * low_byte;
         constrain (1 - active_u16) * high_byte;
 
-        emit(active) claim_word(semantics_scope, word_index, value);
-        emit(active) claim_word(hash_scope, word_index, value);
-        emit(active) claim_word(public_logup_scope, word_index, value);
-        emit(active * input_io_mask) io_word(input_kind, input_io_index, value);
-        emit(active * output_io_mask) io_word(output_kind, output_io_index, value);
+        emit(active) vm_public_claim_word(semantics_scope, word_index, value);
+        emit(active) vm_public_claim_word(hash_scope, word_index, value);
+        emit(active) vm_public_claim_word(public_logup_scope, word_index, value);
+        emit(active * input_io_mask) vm_public_io_word(input_kind, input_io_index, value);
+        emit(active * output_io_mask) vm_public_io_word(output_kind, output_io_index, value);
         consume(active_u16) range_check_8_8(low_byte, high_byte);
-        emit(active_u16) claim_byte(word_index, low_byte_index, low_byte);
-        emit(active_u16) claim_byte(word_index, high_byte_index, high_byte);
+        emit(active_u16) vm_public_claim_byte(word_index, low_byte_index, low_byte);
+        emit(active_u16) vm_public_claim_byte(word_index, high_byte_index, high_byte);
 
         return value;
     }
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator for the selected universal proof kind.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    claim_relations: &VmPublicClaimInputRelations,
-    vm_relations: &Relations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        semantics_scope: BaseField::from(VM_CLAIM_SEMANTICS_SCOPE),
-        hash_scope: BaseField::from(VM_CLAIM_HASH_SCOPE),
-        public_logup_scope: BaseField::from(VM_PUBLIC_LOGUP_SCOPE),
-        input_kind: BaseField::from(VM_PUBLIC_INPUT_KIND),
-        output_kind: BaseField::from(VM_PUBLIC_OUTPUT_KIND),
-        low_byte_index: BaseField::from(0),
-        high_byte_index: BaseField::from(1),
-        relations: VmPublicClaimInputComponentRelations::new(claim_relations, vm_relations),
-    }
-}
-
-/// Generate scoped claim words, public bytes, IO words, and range consumers.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    claim_relations: &VmPublicClaimInputRelations,
-    vm_relations: &Relations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(VM_CLAIM_SEMANTICS_SCOPE),
-        BaseField::from(VM_CLAIM_HASH_SCOPE),
-        BaseField::from(VM_PUBLIC_LOGUP_SCOPE),
-        BaseField::from(VM_PUBLIC_INPUT_KIND),
-        BaseField::from(VM_PUBLIC_OUTPUT_KIND),
-        BaseField::from(0),
-        BaseField::from(1),
-        &VmPublicClaimInputComponentRelations::new(claim_relations, vm_relations),
-    )
-}
 
 fn input_io_index(shape: VmPublicClaimShape, claim_index: usize) -> Option<u32> {
     let mapped = if (claim_layout::INPUT_START_START..claim_layout::INPUT_START_START + 4)
@@ -448,6 +349,7 @@ impl std::error::Error for VmPublicClaimInputError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use rstest::rstest;
     use stwo::core::fields::m31::M31;
@@ -470,20 +372,14 @@ mod tests {
         if let Some((row, value)) = tamper {
             table.value[row] = value;
         }
-        let claim_relations = VmPublicClaimInputRelations::dummy();
-        let vm_relations = Relations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
         let (interaction, claimed_sum) =
-            gen_interaction_trace(&trace, &preprocessed, kind, &claim_relations, &vm_relations);
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &claim_relations,
-            &vm_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),

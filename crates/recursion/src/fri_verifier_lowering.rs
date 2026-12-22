@@ -7,7 +7,7 @@
 
 use crate::circuit::CircuitTraces;
 use crate::fri_verifier_circuit::FriVerifierCircuit;
-use crate::relations::RecursionRelations;
+use crate::universal_relations::UniversalRelations;
 pub use crate::verifier_circuit::LoweringError as FriVerifierLoweringError;
 use stwo::core::fields::qm31::SecureField;
 
@@ -31,7 +31,7 @@ pub fn lower_fri_verifier_circuit(
 pub fn public_fri_verifier_terms(
     circuit_id: u32,
     reference: &FriVerifierCircuit,
-    relations: &RecursionRelations,
+    relations: &UniversalRelations,
 ) -> Result<SecureField, FriVerifierLoweringError> {
     reference.public_terms(circuit_id, &relations.wire)
 }
@@ -56,20 +56,18 @@ mod tests {
         LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
         SEGMENT_VERIFIER_ID,
     };
-    use crate::fri_merkle_air::FriMerkleRelations;
     use crate::fri_verifier_circuit::{
         FriVerifierInputSource, FriVerifierProfile, FriVerifierWitness, build_fri_verifier_circuit,
         build_fri_verifier_reference,
     };
     use crate::fri_verifier_input_air::{
         FriVerifierCircuitLane, FriVerifierInputPreprocessed, FriVerifierInputTable,
-        FriVerifierRouteField, FriVerifierRouteRelations,
-        gen_interaction_trace as gen_input_interaction_trace, push_fri_verifier_inputs,
+        FriVerifierRouteField, gen_interaction_trace as gen_input_interaction_trace,
+        push_fri_verifier_inputs,
     };
-    use crate::pcs_deep_input_air::PcsDeepRelations;
-    use crate::query_position_air::{QueryPositionKind, QueryPositionRelations};
-    use crate::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
-    use crate::verifier_randomness_air::{VerifierRandomnessKind, VerifierRandomnessRelations};
+    use crate::query_position_air::QueryPositionKind;
+    use crate::transcript_payload_air::VerifierInputKind;
+    use crate::verifier_randomness_air::VerifierRandomnessKind;
     use crate::wire::ProofKind;
     use crate::{linear_ops, qm31_inv, qm31_mul};
 
@@ -286,44 +284,20 @@ mod tests {
         .expect("segment witness matches the universal input layout");
 
         let mut channel = Poseidon2M31Channel::default();
-        let verifier_input_relations = VerifierInputRelations::draw(&mut channel);
-        let randomness_relations = VerifierRandomnessRelations::draw(&mut channel);
-        let query_relations = QueryPositionRelations::draw(&mut channel);
-        let deep_relations = PcsDeepRelations::draw(&mut channel);
-        let fri_merkle_relations = FriMerkleRelations::draw(&mut channel);
-        let route_relations = FriVerifierRouteRelations::draw(&mut channel);
-        let circuit_relations = RecursionRelations::draw(&mut channel);
+        let relations = UniversalRelations::draw(&mut channel);
         let (_, input_sum) = gen_input_interaction_trace(
             &input_table.into_witness(),
             &preprocessing.gen_columns(),
             ProofKind::SegmentLeaf,
-            &verifier_input_relations,
-            &randomness_relations,
-            &query_relations,
-            &deep_relations,
-            &fri_merkle_relations,
-            &route_relations,
-            &circuit_relations,
+            &relations,
         );
-        let semantic_sum = semantic_source_terms(
-            SEGMENT_VERIFIER_ID,
-            &witnesses.segment,
-            &verifier_input_relations,
-            &randomness_relations,
-            &query_relations,
-            &deep_relations,
-            &fri_merkle_relations,
-            &route_relations,
-        ) + semantic_source_terms(
-            crate::control_air::POSEIDON2_VERIFIER_ID,
-            &witnesses.poseidon2,
-            &verifier_input_relations,
-            &randomness_relations,
-            &query_relations,
-            &deep_relations,
-            &fri_merkle_relations,
-            &route_relations,
-        );
+        let semantic_sum =
+            semantic_source_terms(SEGMENT_VERIFIER_ID, &witnesses.segment, &relations)
+                + semantic_source_terms(
+                    crate::control_air::POSEIDON2_VERIFIER_ID,
+                    &witnesses.poseidon2,
+                    &relations,
+                );
 
         let mut traces = CircuitTraces::default();
         lower_fri_verifier_circuit(
@@ -347,28 +321,23 @@ mod tests {
             &traces.qm31_mul,
             &traces.qm31_mul_preprocessed,
             ProofKind::SegmentLeaf,
-            &circuit_relations,
+            &relations,
         );
         let (_, inverse_sum) = qm31_inv::gen_interaction_trace(
             &traces.qm31_inv,
             &traces.qm31_inv_preprocessed,
             ProofKind::SegmentLeaf,
-            &circuit_relations,
+            &relations,
         );
         let (_, linear_sum) = linear_ops::gen_interaction_trace(
             &traces.linear_ops,
             &traces.linear_ops_preprocessed,
             ProofKind::SegmentLeaf,
-            &circuit_relations,
+            &relations,
         );
-        let public_sum =
-            public_fri_verifier_terms(CIRCUIT_IDS[0], &references.segment, &circuit_relations)
-                .expect("segment reference outputs are zero")
-                + public_fri_verifier_terms(
-                    CIRCUIT_IDS[1],
-                    &references.poseidon2,
-                    &circuit_relations,
-                )
+        let public_sum = public_fri_verifier_terms(CIRCUIT_IDS[0], &references.segment, &relations)
+            .expect("segment reference outputs are zero")
+            + public_fri_verifier_terms(CIRCUIT_IDS[1], &references.poseidon2, &relations)
                 .expect("Poseidon2 reference outputs are zero");
         assert!(
             (input_sum + semantic_sum + mul_sum + inverse_sum + linear_sum + public_sum).is_zero()
@@ -379,12 +348,7 @@ mod tests {
     fn semantic_source_terms(
         verifier_id: u32,
         circuit: &FriVerifierCircuit,
-        verifier_input_relations: &VerifierInputRelations,
-        randomness_relations: &VerifierRandomnessRelations,
-        query_relations: &QueryPositionRelations,
-        deep_relations: &PcsDeepRelations,
-        fri_merkle_relations: &FriMerkleRelations,
-        route_relations: &FriVerifierRouteRelations,
+        relations: &UniversalRelations,
     ) -> SecureField {
         let arena = circuit.circuit().arena();
         circuit
@@ -395,7 +359,7 @@ mod tests {
                 let term = match binding.source {
                     FriVerifierInputSource::ActiveSelector => return sum,
                     FriVerifierInputSource::DeepAnswerWord { query, word } => inverse_term(
-                        &deep_relations.answer_word,
+                        &relations.pcs_deep_answer_word,
                         &[
                             M31::from(verifier_id),
                             M31::from(query),
@@ -409,7 +373,7 @@ mod tests {
                         offset,
                         word,
                     } => inverse_term(
-                        &fri_merkle_relations.value_word,
+                        &relations.fri_merkle_value_word,
                         &[
                             M31::from(verifier_id),
                             M31::from(layer),
@@ -420,7 +384,7 @@ mod tests {
                         ],
                     ),
                     FriVerifierInputSource::FriAlphaWord { layer, word } => inverse_term(
-                        &randomness_relations.word,
+                        &relations.verifier_randomness_word,
                         &[
                             M31::from(verifier_id),
                             M31::from(VerifierRandomnessKind::FriAlpha.as_u32()),
@@ -430,7 +394,7 @@ mod tests {
                         ],
                     ),
                     FriVerifierInputSource::QueryBit { query, bit } => inverse_term(
-                        &query_relations.bit_value,
+                        &relations.query_bit_value,
                         &[
                             M31::from(verifier_id),
                             M31::from(query),
@@ -439,7 +403,7 @@ mod tests {
                         ],
                     ),
                     FriVerifierInputSource::FriPosition { layer, query } => inverse_term(
-                        &route_relations.word,
+                        &relations.fri_verifier_route_word,
                         &[
                             M31::from(verifier_id),
                             M31::from(QueryPositionKind::FriFold.as_u32()),
@@ -450,7 +414,7 @@ mod tests {
                         ],
                     ),
                     FriVerifierInputSource::FriOffset { layer, query } => inverse_term(
-                        &route_relations.word,
+                        &relations.fri_verifier_route_word,
                         &[
                             M31::from(verifier_id),
                             M31::from(QueryPositionKind::FriFold.as_u32()),
@@ -461,7 +425,7 @@ mod tests {
                         ],
                     ),
                     FriVerifierInputSource::LastLayerPosition { query } => inverse_term(
-                        &route_relations.word,
+                        &relations.fri_verifier_route_word,
                         &[
                             M31::from(verifier_id),
                             M31::from(QueryPositionKind::LastLayer.as_u32()),
@@ -473,7 +437,7 @@ mod tests {
                     ),
                     FriVerifierInputSource::LastLayerCoefficientWord { coefficient, word } => {
                         inverse_term(
-                            &verifier_input_relations.input_word,
+                            &relations.verifier_input_word,
                             &[
                                 M31::from(verifier_id),
                                 M31::from(VerifierInputKind::LastLayerCoefficient.as_u32()),

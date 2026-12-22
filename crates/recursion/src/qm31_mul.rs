@@ -15,7 +15,6 @@ use stwo::prover::poly::circle::CircleEvaluation;
 
 use crate::circuit::Qm31MulScheduleRow;
 use crate::fixed_columns::fixed_columns;
-use crate::relations::{RecursionRelations, SharedPrimitiveRelations};
 use crate::wire::ProofKind;
 
 /// Fixed multiplication graph committed by the universal preprocessing tree.
@@ -84,7 +83,7 @@ stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
-    embedded_relations: crate::relations::SharedPrimitiveRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_dynamic_component: true,
     embedded_preprocessed: {
@@ -107,7 +106,12 @@ stwo_macros::define_air_fns! {
         empty_rhs_id: "recursion_qm31_mul_empty_rhs_id",
         empty_uses: "recursion_qm31_mul_empty_uses",
     },
-    embedded_params: [segment_active, binary_active, empty_active],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        empty_active: u32::from(proof_kind == ProofKind::EmptyLeaf),
+    },
 
     relation wire(6);
 
@@ -165,55 +169,6 @@ stwo_macros::define_air_fns! {
 
 pub use component::air::{Component, Eval};
 
-/// Construct the generated evaluator for one universal proof kind.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    recursion_relations: &RecursionRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        empty_active: BaseField::from(u32::from(proof_kind == ProofKind::EmptyLeaf)),
-        relations: SharedPrimitiveRelations::for_circuit(recursion_relations),
-    }
-}
-
-/// Generate the interaction trace from the macro-defined relation entries.
-pub fn gen_interaction_trace(
-    trace: &[stwo::prover::poly::circle::CircleEvaluation<
-        stwo::prover::backend::simd::SimdBackend,
-        stwo::core::fields::m31::BaseField,
-        stwo::prover::poly::BitReversedOrder,
-    >],
-    preprocessed: &[stwo::prover::poly::circle::CircleEvaluation<
-        stwo::prover::backend::simd::SimdBackend,
-        stwo::core::fields::m31::BaseField,
-        stwo::prover::poly::BitReversedOrder,
-    >],
-    proof_kind: ProofKind,
-    recursion_relations: &RecursionRelations,
-) -> (
-    stwo::core::ColumnVec<
-        stwo::prover::poly::circle::CircleEvaluation<
-            stwo::prover::backend::simd::SimdBackend,
-            stwo::core::fields::m31::BaseField,
-            stwo::prover::poly::BitReversedOrder,
-        >,
-    >,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(u32::from(proof_kind == ProofKind::EmptyLeaf)),
-        &SharedPrimitiveRelations::for_circuit(recursion_relations),
-    )
-}
-
 /// Record `a * b` in the trace table and return the product.
 pub fn push_mul(table: &mut Qm31MulTable, a: QM31, b: QM31) -> QM31 {
     let c = a * b;
@@ -230,6 +185,7 @@ pub fn push_mul(table: &mut Qm31MulTable, a: QM31, b: QM31) -> QM31 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::universal_relations::UniversalRelations;
     use rand::rngs::SmallRng;
     use rand::{Rng, SeedableRng};
     use stwo::core::pcs::TreeVec;
@@ -246,7 +202,7 @@ mod tests {
     }
 
     fn assert_table_satisfies_constraints(table: Qm31MulTable) {
-        let recursion_relations = crate::relations::RecursionRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let trace = table.into_witness();
         let log_size = trace
             .first()
@@ -255,15 +211,11 @@ mod tests {
         let preprocessed = Qm31MulPreprocessed::new(log_size, vec![])
             .expect("empty standalone schedule fits")
             .gen_columns();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            ProofKind::SegmentLeaf,
-            &recursion_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, ProofKind::SegmentLeaf, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|c| c.interpolate());
-        let eval = eval_for_proof_kind(log_size, ProofKind::SegmentLeaf, &recursion_relations);
+        let eval = eval(log_size, ProofKind::SegmentLeaf, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(log_size),
@@ -324,8 +276,8 @@ mod tests {
     #[test]
     fn test_qm31_mul_constraint_degrees_within_bound() {
         use stwo_constraint_framework::expr::ExprEvaluator;
-        let relations = crate::relations::RecursionRelations::dummy();
-        let eval = eval_for_proof_kind(4, ProofKind::SegmentLeaf, &relations);
+        let relations = crate::universal_relations::UniversalRelations::dummy();
+        let eval = eval(4, ProofKind::SegmentLeaf, &relations);
         let expr_eval = eval.evaluate(ExprEvaluator::new());
         let degrees = expr_eval.constraint_degree_bounds();
         // Enabling, six fixed-schedule bindings, four limb constraints, and LogUp.

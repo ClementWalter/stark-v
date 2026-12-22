@@ -18,37 +18,34 @@ use stwo::core::fields::qm31::SecureField;
 use stwo_constraint_framework::Relation;
 
 use crate::circuit::CircuitTraces;
-use crate::relations::RecursionRelations;
+use crate::universal_relations::UniversalRelations;
 use crate::{linear_ops, qm31_inv, qm31_mul};
 
-use super::control_air::{ControlRelations, SEGMENT_VERIFIER_ID};
+use super::control_air::SEGMENT_VERIFIER_ID;
 use super::kernel::{VerifierSchema, VerifierStep};
 use super::relation_challenge_air::{
-    AIR_EVALUATION_CHALLENGE_SCOPE, RelationChallengePreprocessed, RelationChallengeRelations,
-    RelationChallengeTable, gen_interaction_trace as gen_relation_challenge_interaction,
-    push_relation_challenges,
+    AIR_EVALUATION_CHALLENGE_SCOPE, RelationChallengePreprocessed, RelationChallengeTable,
+    gen_interaction_trace as gen_relation_challenge_interaction, push_relation_challenges,
 };
 use super::statement::SPAN_STATEMENT_CANONICAL_WORDS;
-use super::statement_input_air::{StatementInputRelations, VM_CLAIM_STATEMENT_SCOPE};
+use super::statement_input_air::VM_CLAIM_STATEMENT_SCOPE;
 use super::transcript::RecordingTranscriptBackend;
 use super::transcript_binding_air::UniversalTranscriptWitness;
-use super::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
+use super::transcript_payload_air::VerifierInputKind;
 use super::transcript_program::VerifierTranscriptExecution;
 use super::transcript_program::tests::{
     plan_for_schema_with_counts, recording_joint_executions_for_with_claimed_sums,
 };
-use super::transcript_state_air::TranscriptStateRelations;
-use super::verifier_randomness_air::VerifierRandomnessRelations;
 use super::vm_public_claim::tests::{public_data, shape};
 use super::vm_public_claim::{
     VmPublicClaimShape, canonical_vm_public_claim_words, vm_public_claim_digest,
 };
 use super::vm_public_claim_hash_air::{
-    VmPublicClaimHashPreprocessed, VmPublicClaimHashRelations, VmPublicClaimHashTable,
+    VmPublicClaimHashPreprocessed, VmPublicClaimHashTable,
     gen_interaction_trace as gen_claim_hash_interaction, push_vm_public_claim_hash,
 };
 use super::vm_public_claim_input_air::{
-    VmPublicClaimInputPreprocessed, VmPublicClaimInputRelations, VmPublicClaimInputTable,
+    VmPublicClaimInputPreprocessed, VmPublicClaimInputTable,
     gen_interaction_trace as gen_claim_input_interaction, push_vm_public_claim_inputs,
     register_range_check_multiplicities,
 };
@@ -65,7 +62,7 @@ use super::vm_public_claim_semantics_lowering::{
     lower_vm_public_claim_semantics_circuit, public_vm_public_claim_semantics_terms,
 };
 use super::vm_public_io_hash_air::{
-    VmPublicIoHashPreprocessed, VmPublicIoHashRelations, VmPublicIoHashTable,
+    VmPublicIoHashPreprocessed, VmPublicIoHashTable,
     gen_interaction_trace as gen_io_hash_interaction, push_vm_public_io_hashes,
 };
 use super::vm_public_logup_circuit::{
@@ -192,17 +189,7 @@ fn leaf_binding_relation_sum(mut channel: Poseidon2M31Channel) -> SecureField {
     )
     .expect("fixture public LogUp equation closes");
 
-    let recursion_relations = RecursionRelations::draw(&mut channel);
-    let vm_relations = prover::relations::Relations::draw(&mut channel);
-    let claim_relations = VmPublicClaimInputRelations::draw(&mut channel);
-    let claim_hash_relations = VmPublicClaimHashRelations::draw(&mut channel);
-    let io_hash_relations = VmPublicIoHashRelations::draw(&mut channel);
-    let statement_relations = StatementInputRelations::draw(&mut channel);
-    let verifier_input_relations = VerifierInputRelations::draw(&mut channel);
-    let transcript_state_relations = TranscriptStateRelations::draw(&mut channel);
-    let relation_challenge_relations = RelationChallengeRelations::draw(&mut channel);
-    let control_relations = ControlRelations::draw(&mut channel);
-    let randomness_relations = VerifierRandomnessRelations::draw(&mut channel);
+    let relations = UniversalRelations::draw(&mut channel);
 
     let claim_preprocessing =
         VmPublicClaimInputPreprocessed::new(shape).expect("fixture claim shape is supported");
@@ -227,14 +214,13 @@ fn leaf_binding_relation_sum(mut channel: Poseidon2M31Channel) -> SecureField {
     let (_, range_sum) =
         prover::components::lookups::range_check_8_8::witness::gen_interaction_trace(
             &range_trace,
-            &vm_relations,
+            &relations,
         );
     let (_, claim_input_sum) = gen_claim_input_interaction(
         &claim_trace,
         &claim_preprocessed,
         ProofKind::SegmentLeaf,
-        &claim_relations,
-        &vm_relations,
+        &relations,
     );
 
     let challenge_preprocessing = RelationChallengePreprocessed::new(&vm_plan, &recursion_plan)
@@ -253,8 +239,7 @@ fn leaf_binding_relation_sum(mut channel: Poseidon2M31Channel) -> SecureField {
         &challenge_table.into_witness(),
         &challenge_preprocessing.gen_columns(),
         ProofKind::SegmentLeaf,
-        &transcript_state_relations,
-        &relation_challenge_relations,
+        &relations,
     );
 
     let public_control_preprocessing = VmPublicLogupControlPreprocessed::new(
@@ -282,9 +267,7 @@ fn leaf_binding_relation_sum(mut channel: Poseidon2M31Channel) -> SecureField {
         &public_control_table.into_witness(),
         &public_control_preprocessing.gen_columns(),
         ProofKind::SegmentLeaf,
-        &control_relations,
-        &verifier_input_relations,
-        &randomness_relations,
+        &relations,
     );
 
     let mut poseidon = Poseidon2Table::new();
@@ -303,10 +286,7 @@ fn leaf_binding_relation_sum(mut channel: Poseidon2M31Channel) -> SecureField {
         &claim_hash_table.into_witness(),
         &claim_hash_preprocessing.gen_columns(),
         ProofKind::SegmentLeaf,
-        &vm_relations,
-        &claim_relations,
-        &claim_hash_relations,
-        &verifier_input_relations,
+        &relations,
     );
 
     let io_hash_preprocessing =
@@ -324,13 +304,11 @@ fn leaf_binding_relation_sum(mut channel: Poseidon2M31Channel) -> SecureField {
         &io_hash_table.into_witness(),
         &io_hash_preprocessing.gen_columns(),
         ProofKind::SegmentLeaf,
-        &vm_relations,
-        &claim_relations,
-        &io_hash_relations,
+        &relations,
     );
     let (_, poseidon_sum) = air::poseidon2::component::witness::gen_interaction_trace(
         &poseidon.into_witness(),
-        &vm_relations,
+        &relations,
     );
 
     let semantic_preprocessing =
@@ -349,10 +327,7 @@ fn leaf_binding_relation_sum(mut channel: Poseidon2M31Channel) -> SecureField {
         &semantic_table.into_witness(),
         &semantic_preprocessing.gen_columns(),
         ProofKind::SegmentLeaf,
-        &claim_relations,
-        &statement_relations,
-        &recursion_relations,
-        &io_hash_relations,
+        &relations,
     );
 
     let public_logup_input_preprocessing =
@@ -371,10 +346,7 @@ fn leaf_binding_relation_sum(mut channel: Poseidon2M31Channel) -> SecureField {
         &public_logup_input_table.into_witness(),
         &public_logup_input_preprocessing.gen_columns(),
         ProofKind::SegmentLeaf,
-        &claim_relations,
-        &relation_challenge_relations,
-        &verifier_input_relations,
-        &recursion_relations,
+        &relations,
     );
 
     let mut recursion_traces = CircuitTraces::default();
@@ -399,61 +371,43 @@ fn leaf_binding_relation_sum(mut channel: Poseidon2M31Channel) -> SecureField {
         &recursion_traces.qm31_mul,
         &recursion_traces.qm31_mul_preprocessed,
         ProofKind::SegmentLeaf,
-        &recursion_relations,
+        &relations,
     );
     let (_, linear_sum) = linear_ops::gen_interaction_trace(
         &recursion_traces.linear_ops,
         &recursion_traces.linear_ops_preprocessed,
         ProofKind::SegmentLeaf,
-        &recursion_relations,
+        &relations,
     );
     let (_, inverse_sum) = qm31_inv::gen_interaction_trace(
         &recursion_traces.qm31_inv,
         &recursion_traces.qm31_inv_preprocessed,
         ProofKind::SegmentLeaf,
-        &recursion_relations,
+        &relations,
     );
-    let semantic_public_sum = public_vm_public_claim_semantics_terms(
-        SEMANTIC_CIRCUIT_ID,
-        &reference,
-        &recursion_relations,
-    )
-    .expect("reference semantic circuit has zero outputs");
-    let public_logup_public_sum = public_vm_public_logup_terms(
-        PUBLIC_LOGUP_CIRCUIT_ID,
-        &public_logup_reference,
-        &recursion_relations,
-    )
-    .expect("reference public LogUp circuit has a zero output");
+    let semantic_public_sum =
+        public_vm_public_claim_semantics_terms(SEMANTIC_CIRCUIT_ID, &reference, &relations)
+            .expect("reference semantic circuit has zero outputs");
+    let public_logup_public_sum =
+        public_vm_public_logup_terms(PUBLIC_LOGUP_CIRCUIT_ID, &public_logup_reference, &relations)
+            .expect("reference public LogUp circuit has a zero output");
 
-    let statement_source = statement_source_terms(&statement_words, &statement_relations);
-    let claim_digest_source =
-        claim_digest_source_terms(&public_data, shape, &verifier_input_relations);
-    let claimed_sum_source =
-        claimed_sum_source_terms(interaction_claimed_sum, &verifier_input_relations);
+    let statement_source = statement_source_terms(&statement_words, &relations);
+    let claim_digest_source = claim_digest_source_terms(&public_data, shape, &relations);
+    let claimed_sum_source = claimed_sum_source_terms(interaction_claimed_sum, &relations);
     let shared_relation_sum_source =
-        shared_relation_sum_source_terms(shared_relation_sum, &verifier_input_relations);
-    let joint_binding_source = joint_binding_source_terms(
-        segment_binding,
-        &verifier_input_relations,
-        &randomness_relations,
-    );
+        shared_relation_sum_source_terms(shared_relation_sum, &relations);
+    let joint_binding_source = joint_binding_source_terms(segment_binding, &relations);
     // The relation-challenge AIR consumes only the VM lane's draws and emits
     // every segment challenge word twice (`air_uses = 1 + segment_mask`), one
     // copy per constituent composition circuit (VM and Poseidon2); both copies
     // carry the segment verifier ID, so the sink consumes the same tuple twice.
-    let transcript_draw_source = transcript_draw_source_terms(
-        &transcript_execution,
-        SEGMENT_VERIFIER_ID,
-        &transcript_state_relations,
-    );
-    let single_air_challenge_sink = air_challenge_sink_terms(
-        &transcript_execution,
-        SEGMENT_VERIFIER_ID,
-        &relation_challenge_relations,
-    );
+    let transcript_draw_source =
+        transcript_draw_source_terms(&transcript_execution, SEGMENT_VERIFIER_ID, &relations);
+    let single_air_challenge_sink =
+        air_challenge_sink_terms(&transcript_execution, SEGMENT_VERIFIER_ID, &relations);
     let air_challenge_sink = single_air_challenge_sink + single_air_challenge_sink;
-    let public_control_source = public_control_source_terms(&vm_plan, &control_relations);
+    let public_control_source = public_control_source_terms(&vm_plan, &relations);
     claim_input_sum
         + relation_challenge_sum
         + public_control_sum
@@ -503,12 +457,12 @@ fn relation_challenge_draw(
 
 fn claimed_sum_source_terms(
     claimed_sum: SecureField,
-    relations: &VerifierInputRelations,
+    relations: &UniversalRelations,
 ) -> SecureField {
     claimed_sum.to_m31_array().into_iter().enumerate().fold(
         SecureField::zero(),
         |sum, (limb, value)| {
-            let denominator: SecureField = relations.input_word.combine(&[
+            let denominator: SecureField = relations.verifier_input_word.combine(&[
                 M31::from(SEGMENT_VERIFIER_ID),
                 M31::from(VerifierInputKind::ClaimedSum.as_u32()),
                 M31::from(0),
@@ -522,14 +476,14 @@ fn claimed_sum_source_terms(
 
 fn shared_relation_sum_source_terms(
     shared_relation_sum: SecureField,
-    relations: &VerifierInputRelations,
+    relations: &UniversalRelations,
 ) -> SecureField {
     shared_relation_sum
         .to_m31_array()
         .into_iter()
         .enumerate()
         .fold(SecureField::zero(), |sum, (limb, value)| {
-            let denominator: SecureField = relations.input_word.combine(&[
+            let denominator: SecureField = relations.verifier_input_word.combine(&[
                 M31::from(SEGMENT_VERIFIER_ID),
                 M31::from(VerifierInputKind::SharedRelationSum.as_u32()),
                 M31::zero(),
@@ -542,8 +496,7 @@ fn shared_relation_sum_source_terms(
 
 fn joint_binding_source_terms(
     witness: SegmentJointBindingWitness,
-    input_relations: &VerifierInputRelations,
-    randomness_relations: &VerifierRandomnessRelations,
+    relations: &UniversalRelations,
 ) -> SecureField {
     let seed_terms = witness.interaction_seeds.into_iter().enumerate().fold(
         SecureField::zero(),
@@ -554,7 +507,7 @@ fn joint_binding_source_terms(
                 .fold(sum, |sum, (limb, value)| {
                     let item = u32::try_from(item).expect("joint-seed item fits u32");
                     let limb = u32::try_from(limb).expect("joint-seed limb fits u32");
-                    let randomness: SecureField = randomness_relations.word.combine(&[
+                    let randomness: SecureField = relations.verifier_randomness_word.combine(&[
                         M31::from(item),
                         M31::from(
                             super::verifier_randomness_air::VerifierRandomnessKind::InteractionSeed
@@ -570,7 +523,7 @@ fn joint_binding_source_terms(
                     ]
                     .into_iter()
                     .fold(sum + randomness.inverse(), |sum, verifier_id| {
-                        let input: SecureField = input_relations.input_word.combine(&[
+                        let input: SecureField = relations.verifier_input_word.combine(&[
                             M31::from(verifier_id),
                             M31::from(VerifierInputKind::JointInteractionSeed.as_u32()),
                             M31::from(item),
@@ -592,7 +545,7 @@ fn joint_binding_source_terms(
             ]
             .into_iter()
             .fold(sum, |sum, verifier_id| {
-                let denominator: SecureField = input_relations.input_word.combine(&[
+                let denominator: SecureField = relations.verifier_input_word.combine(&[
                     M31::from(verifier_id),
                     M31::from(VerifierInputKind::InteractionPowNonce.as_u32()),
                     M31::zero(),
@@ -621,7 +574,7 @@ fn joint_binding_source_terms(
             .into_iter()
             .enumerate()
             .fold(sum, |sum, (limb, value)| {
-                let denominator: SecureField = input_relations.input_word.combine(&[
+                let denominator: SecureField = relations.verifier_input_word.combine(&[
                     M31::from(verifier_id),
                     M31::from(kind.as_u32()),
                     M31::zero(),
@@ -636,7 +589,7 @@ fn joint_binding_source_terms(
 fn transcript_draw_source_terms(
     execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
     verifier_id: u32,
-    relations: &TranscriptStateRelations,
+    relations: &UniversalRelations,
 ) -> SecureField {
     execution
         .operations()
@@ -661,7 +614,7 @@ fn transcript_draw_source_terms(
                     .expect("relation challenge operation has a draw")
                     .map(|word| M31::from(word.as_u32())),
             );
-            let denominator: SecureField = relations.draw_output.combine(&tuple);
+            let denominator: SecureField = relations.transcript_draw_output.combine(&tuple);
             Some(denominator.inverse())
         })
         .fold(SecureField::zero(), |sum, term| sum + term)
@@ -670,7 +623,7 @@ fn transcript_draw_source_terms(
 fn air_challenge_sink_terms(
     execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
     verifier_id: u32,
-    relations: &RelationChallengeRelations,
+    relations: &UniversalRelations,
 ) -> SecureField {
     execution
         .operations()
@@ -691,7 +644,7 @@ fn air_challenge_sink_terms(
                 .into_iter()
                 .enumerate()
                 .map(move |(word_index, word)| {
-                    let denominator: SecureField = relations.word.combine(&[
+                    let denominator: SecureField = relations.relation_challenge_word.combine(&[
                         M31::from(verifier_id),
                         M31::from(AIR_EVALUATION_CHALLENGE_SCOPE),
                         M31::from(challenge),
@@ -708,7 +661,7 @@ fn air_challenge_sink_terms(
 
 fn public_control_source_terms(
     plan: &super::kernel::VerifierControlPlan,
-    relations: &ControlRelations,
+    relations: &UniversalRelations,
 ) -> SecureField {
     plan.steps()
         .iter()
@@ -724,7 +677,7 @@ fn public_control_source_terms(
         })
         .fold(SecureField::zero(), |sum, (sequence, step)| {
             let encoded = step.encode();
-            let denominator: SecureField = relations.step.combine(&[
+            let denominator: SecureField = relations.verifier_step.combine(&[
                 M31::from(SEGMENT_VERIFIER_ID),
                 M31::from(u32::try_from(sequence).expect("control sequence fits u32")),
                 M31::from(encoded.tag()),
@@ -739,7 +692,7 @@ fn public_control_source_terms(
 
 fn statement_source_terms(
     words: &[M31Word; SPAN_STATEMENT_CANONICAL_WORDS],
-    relations: &StatementInputRelations,
+    relations: &UniversalRelations,
 ) -> SecureField {
     words
         .iter()
@@ -758,7 +711,7 @@ fn statement_source_terms(
 fn claim_digest_source_terms(
     public_data: &prover::public_data::PublicData,
     shape: VmPublicClaimShape,
-    relations: &VerifierInputRelations,
+    relations: &UniversalRelations,
 ) -> SecureField {
     vm_public_claim_digest(public_data, shape)
         .expect("fixture public claim digest is canonical")
@@ -768,7 +721,7 @@ fn claim_digest_source_terms(
         .copied()
         .enumerate()
         .fold(SecureField::zero(), |sum, (limb, word)| {
-            let denominator: SecureField = relations.input_word.combine(&[
+            let denominator: SecureField = relations.verifier_input_word.combine(&[
                 M31::from(SEGMENT_VERIFIER_ID),
                 M31::from(VerifierInputKind::VmPublicClaimDigest.as_u32()),
                 M31::from(0),

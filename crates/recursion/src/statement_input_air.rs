@@ -12,15 +12,14 @@ use core::fmt;
 use air::digest::M31Word;
 use num_traits::Zero;
 use stwo::core::ColumnVec;
-use stwo::core::channel::Channel;
 use stwo::core::fields::FieldExpOps;
 use stwo::core::fields::m31::{BaseField, M31};
 use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
+use stwo_constraint_framework::Relation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::{Relation, relation};
 
 use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
@@ -32,8 +31,9 @@ use super::protocol::CanonicalWords;
 use super::statement::{SPAN_STATEMENT_CANONICAL_WORDS, SpanStatement};
 use super::transcript_binding_air::TranscriptCallPreprocessed;
 use super::transcript_layout::TranscriptLayout;
-use super::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
+use super::transcript_payload_air::VerifierInputKind;
 use super::wire::ProofKind;
+use crate::universal_relations::UniversalRelations;
 
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
@@ -43,29 +43,6 @@ pub const LEFT_STATEMENT_SCOPE: u32 = 1;
 pub const RIGHT_STATEMENT_SCOPE: u32 = 2;
 pub const PARENT_STATEMENT_SCOPE: u32 = 3;
 pub const VM_CLAIM_STATEMENT_SCOPE: u32 = 4;
-
-// One scoped canonical statement word: scope, word index, and value.
-relation!(StatementWordRelation, 3);
-
-/// Relations connecting transcript inputs, statement semantics, and public words.
-#[derive(Clone)]
-pub struct StatementInputRelations {
-    pub statement_word: StatementWordRelation,
-}
-
-impl StatementInputRelations {
-    pub fn dummy() -> Self {
-        Self {
-            statement_word: StatementWordRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl Channel) -> Self {
-        Self {
-            statement_word: StatementWordRelation::draw(channel),
-        }
-    }
-}
 
 /// Fixed statement-word routing for two segment lanes and two recursion lanes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -206,32 +183,12 @@ fn append_lane_rows(
     Ok(())
 }
 
-/// Relation instances used by the macro-generated statement input component.
-#[derive(Clone)]
-pub struct StatementInputComponentRelations {
-    pub input_word: super::transcript_payload_air::VerifierInputWordRelation,
-    pub statement_word: StatementWordRelation,
-}
-
-impl StatementInputComponentRelations {
-    /// Combine verifier-input and scoped-statement relation instances.
-    pub fn new(
-        input_relations: &VerifierInputRelations,
-        statement_relations: &StatementInputRelations,
-    ) -> Self {
-        Self {
-            input_word: input_relations.input_word.clone(),
-            statement_word: statement_relations.statement_word.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations: crate::statement_input_air::StatementInputComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_statement_input_row_mask",
@@ -243,11 +200,16 @@ stwo_macros::define_air_fns! {
         statement_use_count: "recursion_statement_input_statement_use_count",
         vm_claim_mask: "recursion_statement_input_vm_claim_mask",
     },
-    embedded_params: [
-        segment_active, binary_active, statement_input_kind, input_item, vm_claim_scope,
-    ],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        statement_input_kind: VerifierInputKind::Statement.as_u32(),
+        input_item: 0,
+        vm_claim_scope: VM_CLAIM_STATEMENT_SCOPE,
+    },
 
-    relation input_word(5);
+    relation verifier_input_word(5);
     relation statement_word(3);
 
     fn statement_input(
@@ -261,7 +223,7 @@ stwo_macros::define_air_fns! {
         constrain enabler - row_mask;
         constrain (row_mask - active) * value;
 
-        consume(active) input_word(
+        consume(active) verifier_input_word(
             verifier_id, statement_input_kind, input_item, word_index, value,
         );
         emit(active * statement_use_count) statement_word(
@@ -276,47 +238,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator with verifier-owned routing constants.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    input_relations: &VerifierInputRelations,
-    statement_relations: &StatementInputRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        statement_input_kind: BaseField::from(VerifierInputKind::Statement.as_u32()),
-        input_item: BaseField::from(0),
-        vm_claim_scope: BaseField::from(VM_CLAIM_STATEMENT_SCOPE),
-        relations: StatementInputComponentRelations::new(input_relations, statement_relations),
-    }
-}
-
-/// Generate verifier-input consumers and scoped-statement producers.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    input_relations: &VerifierInputRelations,
-    statement_relations: &StatementInputRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(VerifierInputKind::Statement.as_u32()),
-        BaseField::from(0),
-        BaseField::from(VM_CLAIM_STATEMENT_SCOPE),
-        &StatementInputComponentRelations::new(input_relations, statement_relations),
-    )
-}
 
 /// Statement inputs needed by the selected universal verifier mode.
 #[derive(Clone, Copy)]
@@ -389,7 +310,7 @@ pub fn push_statement_inputs(
 /// Verifier-owned contribution that emits every public parent statement word.
 pub fn public_statement_terms(
     statement: &SpanStatement,
-    relations: &StatementInputRelations,
+    relations: &UniversalRelations,
 ) -> Result<QM31, StatementInputError> {
     statement_scope_terms(statement, PARENT_STATEMENT_SCOPE, relations)
 }
@@ -397,7 +318,7 @@ pub fn public_statement_terms(
 fn statement_scope_terms(
     statement: &SpanStatement,
     scope: u32,
-    relations: &StatementInputRelations,
+    relations: &UniversalRelations,
 ) -> Result<QM31, StatementInputError> {
     let words = canonical_words(statement)?;
     let mut total = QM31::zero();
@@ -656,25 +577,14 @@ mod tests {
         if tamper_inactive {
             table.value[0] = 1;
         }
-        let input_relations = VerifierInputRelations::dummy();
-        let statement_relations = StatementInputRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &input_relations,
-            &statement_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &input_relations,
-            &statement_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -687,8 +597,7 @@ mod tests {
 
     fn component_claimed_sum(
         witness: StatementInputWitness<'_>,
-        input_relations: &VerifierInputRelations,
-        statement_relations: &StatementInputRelations,
+        relations: &UniversalRelations,
     ) -> QM31 {
         let preprocessing = preprocessing();
         let mut table = StatementInputTable::new();
@@ -698,8 +607,7 @@ mod tests {
             &table.into_witness(),
             &preprocessing.gen_columns(),
             witness.proof_kind(),
-            input_relations,
-            statement_relations,
+            relations,
         );
         claimed_sum
     }
@@ -707,12 +615,12 @@ mod tests {
     fn input_statement_terms(
         statement: &SpanStatement,
         verifier_id: u32,
-        relations: &VerifierInputRelations,
+        relations: &UniversalRelations,
     ) -> QM31 {
         let words = canonical_words(statement).expect("fixture statement width is canonical");
         let mut total = QM31::zero();
         for (index, word) in words.into_iter().enumerate() {
-            let denominator: QM31 = relations.input_word.combine(&[
+            let denominator: QM31 = relations.verifier_input_word.combine(&[
                 M31::from(verifier_id),
                 M31::from(VerifierInputKind::Statement.as_u32()),
                 M31::from(0),
@@ -756,23 +664,17 @@ mod tests {
     fn segment_statement_closes_into_the_leaf_semantics_scope() {
         let (statement, _) = child_statements();
         let mut channel = Poseidon2M31Channel::default();
-        let input_relations = VerifierInputRelations::draw(&mut channel);
-        let statement_relations = StatementInputRelations::draw(&mut channel);
-        let component = component_claimed_sum(
-            StatementInputWitness::Segment(&statement),
-            &input_relations,
-            &statement_relations,
-        );
+        let relations = UniversalRelations::draw(&mut channel);
+        let component =
+            component_claimed_sum(StatementInputWitness::Segment(&statement), &relations);
         // Both constituent verifier lanes consume the statement input words;
         // only the VM lane re-emits scoped copies.
-        let input = input_statement_terms(&statement, SEGMENT_VERIFIER_ID, &input_relations)
-            + input_statement_terms(&statement, POSEIDON2_VERIFIER_ID, &input_relations);
-        let segment =
-            statement_scope_terms(&statement, SEGMENT_STATEMENT_SCOPE, &statement_relations)
-                .expect("fixture statement has canonical width");
-        let vm_claim =
-            statement_scope_terms(&statement, VM_CLAIM_STATEMENT_SCOPE, &statement_relations)
-                .expect("fixture statement has canonical width");
+        let input = input_statement_terms(&statement, SEGMENT_VERIFIER_ID, &relations)
+            + input_statement_terms(&statement, POSEIDON2_VERIFIER_ID, &relations);
+        let segment = statement_scope_terms(&statement, SEGMENT_STATEMENT_SCOPE, &relations)
+            .expect("fixture statement has canonical width");
+        let vm_claim = statement_scope_terms(&statement, VM_CLAIM_STATEMENT_SCOPE, &relations)
+            .expect("fixture statement has canonical width");
         assert_eq!(component + input - segment - vm_claim, QM31::zero());
     }
 
@@ -780,21 +682,19 @@ mod tests {
     fn binary_statements_close_into_distinct_fold_scopes() {
         let (left, right) = child_statements();
         let mut channel = Poseidon2M31Channel::default();
-        let input_relations = VerifierInputRelations::draw(&mut channel);
-        let statement_relations = StatementInputRelations::draw(&mut channel);
+        let relations = UniversalRelations::draw(&mut channel);
         let component = component_claimed_sum(
             StatementInputWitness::Binary {
                 left: &left,
                 right: &right,
             },
-            &input_relations,
-            &statement_relations,
+            &relations,
         );
-        let inputs = input_statement_terms(&left, LEFT_RECURSION_VERIFIER_ID, &input_relations)
-            + input_statement_terms(&right, RIGHT_RECURSION_VERIFIER_ID, &input_relations);
-        let children = statement_scope_terms(&left, LEFT_STATEMENT_SCOPE, &statement_relations)
+        let inputs = input_statement_terms(&left, LEFT_RECURSION_VERIFIER_ID, &relations)
+            + input_statement_terms(&right, RIGHT_RECURSION_VERIFIER_ID, &relations);
+        let children = statement_scope_terms(&left, LEFT_STATEMENT_SCOPE, &relations)
             .expect("left fixture statement has canonical width")
-            + statement_scope_terms(&right, RIGHT_STATEMENT_SCOPE, &statement_relations)
+            + statement_scope_terms(&right, RIGHT_STATEMENT_SCOPE, &relations)
                 .expect("right fixture statement has canonical width");
         assert_eq!(component + inputs - children - children, QM31::zero());
     }
@@ -803,12 +703,7 @@ mod tests {
     fn statement_input_constraint_profile_stays_cubic() {
         use stwo_constraint_framework::expr::ExprEvaluator;
 
-        let eval = eval_for_proof_kind(
-            4,
-            ProofKind::SegmentLeaf,
-            &VerifierInputRelations::dummy(),
-            &StatementInputRelations::dummy(),
-        );
+        let eval = eval(4, ProofKind::SegmentLeaf, &UniversalRelations::dummy());
         let degrees = eval
             .evaluate(ExprEvaluator::new())
             .constraint_degree_bounds();

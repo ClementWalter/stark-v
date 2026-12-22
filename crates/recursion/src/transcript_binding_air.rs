@@ -10,23 +10,19 @@
 use core::fmt;
 
 use stwo::core::ColumnVec;
-use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::control_air::{
-    ControlRelations, LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID,
-    RIGHT_RECURSION_VERIFIER_ID, SEGMENT_VERIFIER_ID,
+    LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
+    SEGMENT_VERIFIER_ID,
 };
 use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema};
 use super::transcript::{HashPurpose, RecordingTranscriptBackend, SpongeRow, TranscriptError};
-use super::transcript_air::TranscriptAirRelations;
 use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError};
 use super::transcript_program::VerifierTranscriptExecution;
 use super::wire::ProofKind;
@@ -34,39 +30,6 @@ use super::wire::ProofKind;
 const RATE: usize = 8;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-// One padded frame word: verifier, hash session, word index, and value.
-relation!(TranscriptFrameWordRelation, 4);
-// One verified final rate output: verifier, hash session, and eight words.
-relation!(TranscriptFrameOutputRelation, 10);
-// One PoW operation: verifier, control coordinates, draw coordinates, and output.
-relation!(TranscriptPowFrameRelation, 14);
-
-/// Relations passed from call binding to transcript state and payload tables.
-#[derive(Clone)]
-pub struct TranscriptBindingRelations {
-    pub frame_word: TranscriptFrameWordRelation,
-    pub frame_output: TranscriptFrameOutputRelation,
-    pub pow_frame: TranscriptPowFrameRelation,
-}
-
-impl TranscriptBindingRelations {
-    pub fn dummy() -> Self {
-        Self {
-            frame_word: TranscriptFrameWordRelation::dummy(),
-            frame_output: TranscriptFrameOutputRelation::dummy(),
-            pow_frame: TranscriptPowFrameRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl Channel) -> Self {
-        Self {
-            frame_word: TranscriptFrameWordRelation::draw(channel),
-            frame_output: TranscriptFrameOutputRelation::draw(channel),
-            pow_frame: TranscriptPowFrameRelation::draw(channel),
-        }
-    }
-}
 
 /// Universal call layout derived from one VM plan and one recursion plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -270,43 +233,12 @@ fn append_layout_rows(
     Ok(())
 }
 
-/// Relation instances used by the macro-generated call-binding component.
-#[derive(Clone)]
-pub struct TranscriptCallBindingRelations {
-    pub hash_control: super::transcript_air::HashCallControlRelation,
-    pub hash_data: super::transcript_air::HashDataRelation,
-    pub hash_output: super::transcript_air::HashOutputRelation,
-    pub frame_output: TranscriptFrameOutputRelation,
-    pub pow_frame: TranscriptPowFrameRelation,
-    pub step: super::control_air::VerifierStepRelation,
-    pub frame_word: TranscriptFrameWordRelation,
-}
-
-impl TranscriptCallBindingRelations {
-    /// Combine the control, hash-call, and binding relation instances.
-    pub fn new(
-        control: &ControlRelations,
-        transcript: &TranscriptAirRelations,
-        binding: &TranscriptBindingRelations,
-    ) -> Self {
-        Self {
-            hash_control: transcript.control.clone(),
-            hash_data: transcript.data.clone(),
-            hash_output: transcript.output.clone(),
-            frame_output: binding.frame_output.clone(),
-            pow_frame: binding.pow_frame.clone(),
-            step: control.step.clone(),
-            frame_word: binding.frame_word.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations: crate::transcript_binding_air::TranscriptCallBindingRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_transcript_call_row_mask",
@@ -325,15 +257,19 @@ stwo_macros::define_air_fns! {
         is_operation_first: "recursion_transcript_call_is_operation_first",
         pow_final_mask: "recursion_transcript_call_pow_final_mask",
     },
-    embedded_params: [segment_active, binary_active],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+    },
 
-    relation hash_control(7);
+    relation hash_call_control(7);
     relation hash_data(11);
     relation hash_output(12);
-    relation frame_output(10);
-    relation pow_frame(14);
-    relation step(7);
-    relation frame_word(4);
+    relation transcript_frame_output(10);
+    relation transcript_pow_frame(14);
+    relation verifier_step(7);
+    relation transcript_frame_word(4);
 
     fn transcript_call_binding(
         chunk_0, chunk_1, chunk_2, chunk_3,
@@ -374,7 +310,7 @@ stwo_macros::define_air_fns! {
         constrain (row_mask - active) * output_6;
         constrain (row_mask - active) * output_7;
 
-        emit(active) hash_control(
+        emit(active) hash_call_control(
             verifier_id, call_id, hash_id, hash_step, is_first, is_last, is_draw,
         );
         emit(active) hash_data(
@@ -387,27 +323,27 @@ stwo_macros::define_air_fns! {
             output_0, output_1, output_2, output_3,
             output_4, output_5, output_6, output_7,
         );
-        emit(active * is_last) frame_output(
+        emit(active * is_last) transcript_frame_output(
             verifier_id, hash_id,
             output_0, output_1, output_2, output_3,
             output_4, output_5, output_6, output_7,
         );
-        emit(active * pow_final_mask) pow_frame(
+        emit(active * pow_final_mask) transcript_pow_frame(
             verifier_id, sequence, tag, hash_id, call_id, arg_0,
             output_0, output_1, output_2, output_3,
             output_4, output_5, output_6, output_7,
         );
-        consume(active * is_operation_first) step(
+        consume(active * is_operation_first) verifier_step(
             verifier_id, sequence, tag, arg_0, arg_1, arg_2, arg_3,
         );
-        consume(active) frame_word(verifier_id, hash_id, hash_step * 8, chunk_0);
-        consume(active) frame_word(verifier_id, hash_id, hash_step * 8 + 1, chunk_1);
-        consume(active) frame_word(verifier_id, hash_id, hash_step * 8 + 2, chunk_2);
-        consume(active) frame_word(verifier_id, hash_id, hash_step * 8 + 3, chunk_3);
-        consume(active) frame_word(verifier_id, hash_id, hash_step * 8 + 4, chunk_4);
-        consume(active) frame_word(verifier_id, hash_id, hash_step * 8 + 5, chunk_5);
-        consume(active) frame_word(verifier_id, hash_id, hash_step * 8 + 6, chunk_6);
-        consume(active) frame_word(verifier_id, hash_id, hash_step * 8 + 7, chunk_7);
+        consume(active) transcript_frame_word(verifier_id, hash_id, hash_step * 8, chunk_0);
+        consume(active) transcript_frame_word(verifier_id, hash_id, hash_step * 8 + 1, chunk_1);
+        consume(active) transcript_frame_word(verifier_id, hash_id, hash_step * 8 + 2, chunk_2);
+        consume(active) transcript_frame_word(verifier_id, hash_id, hash_step * 8 + 3, chunk_3);
+        consume(active) transcript_frame_word(verifier_id, hash_id, hash_step * 8 + 4, chunk_4);
+        consume(active) transcript_frame_word(verifier_id, hash_id, hash_step * 8 + 5, chunk_5);
+        consume(active) transcript_frame_word(verifier_id, hash_id, hash_step * 8 + 6, chunk_6);
+        consume(active) transcript_frame_word(verifier_id, hash_id, hash_step * 8 + 7, chunk_7);
 
         return (
             output_0, output_1, output_2, output_3,
@@ -417,51 +353,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator with verifier-owned mode selectors.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    control_relations: &ControlRelations,
-    transcript_relations: &TranscriptAirRelations,
-    binding_relations: &TranscriptBindingRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        relations: TranscriptCallBindingRelations::new(
-            control_relations,
-            transcript_relations,
-            binding_relations,
-        ),
-    }
-}
-
-/// Generate all call-binding interaction entries from the macro-defined frame.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    control_relations: &ControlRelations,
-    transcript_relations: &TranscriptAirRelations,
-    binding_relations: &TranscriptBindingRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        &TranscriptCallBindingRelations::new(
-            control_relations,
-            transcript_relations,
-            binding_relations,
-        ),
-    )
-}
 
 /// Mode-indexed transcript executions accepted by the universal table.
 #[derive(Clone, Copy)]

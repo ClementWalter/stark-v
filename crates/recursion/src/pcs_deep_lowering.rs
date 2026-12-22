@@ -7,7 +7,7 @@
 
 use crate::circuit::CircuitTraces;
 use crate::pcs_deep_circuit::PcsDeepCircuit;
-use crate::relations::RecursionRelations;
+use crate::universal_relations::UniversalRelations;
 pub use crate::verifier_circuit::LoweringError as PcsDeepLoweringError;
 use stwo::core::fields::qm31::SecureField;
 
@@ -31,7 +31,7 @@ pub fn lower_pcs_deep_circuit(
 pub fn public_pcs_deep_terms(
     circuit_id: u32,
     reference: &PcsDeepCircuit,
-    relations: &RecursionRelations,
+    relations: &UniversalRelations,
 ) -> Result<SecureField, PcsDeepLoweringError> {
     reference.public_terms(circuit_id, &relations.wire)
 }
@@ -58,13 +58,12 @@ mod tests {
         build_pcs_deep_reference,
     };
     use crate::pcs_deep_input_air::{
-        PcsDeepCircuitLane, PcsDeepInputPreprocessed, PcsDeepInputTable, PcsDeepRelations,
+        PcsDeepCircuitLane, PcsDeepInputPreprocessed, PcsDeepInputTable,
         gen_interaction_trace as gen_input_interaction_trace, push_pcs_deep_inputs,
     };
-    use crate::query_position_air::{QueryPositionKind, QueryPositionRelations};
-    use crate::trace_merkle_air::TraceMerkleRelations;
-    use crate::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
-    use crate::verifier_randomness_air::{VerifierRandomnessKind, VerifierRandomnessRelations};
+    use crate::query_position_air::QueryPositionKind;
+    use crate::transcript_payload_air::VerifierInputKind;
+    use crate::verifier_randomness_air::VerifierRandomnessKind;
     use crate::wire::ProofKind;
     use crate::{linear_ops, qm31_inv, qm31_mul};
 
@@ -192,40 +191,20 @@ mod tests {
         .expect("segment witness matches the universal input layout");
 
         let mut channel = Poseidon2M31Channel::default();
-        let verifier_input_relations = VerifierInputRelations::draw(&mut channel);
-        let trace_relations = TraceMerkleRelations::draw(&mut channel);
-        let randomness_relations = VerifierRandomnessRelations::draw(&mut channel);
-        let query_relations = QueryPositionRelations::draw(&mut channel);
-        let deep_relations = PcsDeepRelations::draw(&mut channel);
-        let circuit_relations = RecursionRelations::draw(&mut channel);
+        let relations = UniversalRelations::draw(&mut channel);
         let (_, input_sum) = gen_input_interaction_trace(
             &input_table.into_witness(),
             &preprocessing.gen_columns(),
             ProofKind::SegmentLeaf,
-            &verifier_input_relations,
-            &trace_relations,
-            &randomness_relations,
-            &query_relations,
-            &deep_relations,
-            &circuit_relations,
+            &relations,
         );
-        let semantic_sum = semantic_source_terms(
-            SEGMENT_VERIFIER_ID,
-            &witnesses.segment,
-            &verifier_input_relations,
-            &trace_relations,
-            &randomness_relations,
-            &query_relations,
-            &deep_relations,
-        ) + semantic_source_terms(
-            crate::control_air::POSEIDON2_VERIFIER_ID,
-            &witnesses.poseidon2,
-            &verifier_input_relations,
-            &trace_relations,
-            &randomness_relations,
-            &query_relations,
-            &deep_relations,
-        );
+        let semantic_sum =
+            semantic_source_terms(SEGMENT_VERIFIER_ID, &witnesses.segment, &relations)
+                + semantic_source_terms(
+                    crate::control_air::POSEIDON2_VERIFIER_ID,
+                    &witnesses.poseidon2,
+                    &relations,
+                );
 
         let mut traces = CircuitTraces::default();
         lower_pcs_deep_circuit(
@@ -249,25 +228,24 @@ mod tests {
             &traces.qm31_mul,
             &traces.qm31_mul_preprocessed,
             ProofKind::SegmentLeaf,
-            &circuit_relations,
+            &relations,
         );
         let (_, inverse_sum) = qm31_inv::gen_interaction_trace(
             &traces.qm31_inv,
             &traces.qm31_inv_preprocessed,
             ProofKind::SegmentLeaf,
-            &circuit_relations,
+            &relations,
         );
         let (_, linear_sum) = linear_ops::gen_interaction_trace(
             &traces.linear_ops,
             &traces.linear_ops_preprocessed,
             ProofKind::SegmentLeaf,
-            &circuit_relations,
+            &relations,
         );
-        let public_sum =
-            public_pcs_deep_terms(CIRCUIT_IDS[0], &references.segment, &circuit_relations)
-                .expect("segment reference outputs are zero")
-                + public_pcs_deep_terms(CIRCUIT_IDS[1], &references.poseidon2, &circuit_relations)
-                    .expect("Poseidon2 reference outputs are zero");
+        let public_sum = public_pcs_deep_terms(CIRCUIT_IDS[0], &references.segment, &relations)
+            .expect("segment reference outputs are zero")
+            + public_pcs_deep_terms(CIRCUIT_IDS[1], &references.poseidon2, &relations)
+                .expect("Poseidon2 reference outputs are zero");
         assert!(
             (input_sum + semantic_sum + mul_sum + inverse_sum + linear_sum + public_sum).is_zero()
         );
@@ -276,11 +254,7 @@ mod tests {
     fn semantic_source_terms(
         verifier_id: u32,
         circuit: &PcsDeepCircuit,
-        verifier_input_relations: &VerifierInputRelations,
-        trace_relations: &TraceMerkleRelations,
-        randomness_relations: &VerifierRandomnessRelations,
-        query_relations: &QueryPositionRelations,
-        deep_relations: &PcsDeepRelations,
+        relations: &UniversalRelations,
     ) -> SecureField {
         let arena = circuit.circuit().arena();
         circuit
@@ -291,7 +265,7 @@ mod tests {
                 let term = match binding.source {
                     PcsDeepInputSource::ActiveSelector => return sum,
                     PcsDeepInputSource::SampledValueWord { sample, word } => inverse_term(
-                        &verifier_input_relations.input_word,
+                        &relations.verifier_input_word,
                         &[
                             M31::from(verifier_id),
                             M31::from(VerifierInputKind::SampledValue.as_u32()),
@@ -305,7 +279,7 @@ mod tests {
                         column,
                         query,
                     } => inverse_term(
-                        &trace_relations.value,
+                        &relations.trace_query_value,
                         &[
                             M31::from(verifier_id),
                             M31::from(tree),
@@ -315,7 +289,7 @@ mod tests {
                         ],
                     ),
                     PcsDeepInputSource::OodsSeedWord { word } => inverse_term(
-                        &randomness_relations.word,
+                        &relations.verifier_randomness_word,
                         &[
                             M31::from(verifier_id),
                             M31::from(VerifierRandomnessKind::OodsPoint.as_u32()),
@@ -325,7 +299,7 @@ mod tests {
                         ],
                     ),
                     PcsDeepInputSource::DeepRandomnessWord { word } => inverse_term(
-                        &randomness_relations.word,
+                        &relations.verifier_randomness_word,
                         &[
                             M31::from(verifier_id),
                             M31::from(VerifierRandomnessKind::DeepRandomness.as_u32()),
@@ -335,7 +309,7 @@ mod tests {
                         ],
                     ),
                     PcsDeepInputSource::QueryBit { query, bit } => inverse_term(
-                        &query_relations.bit_value,
+                        &relations.query_bit_value,
                         &[
                             M31::from(verifier_id),
                             M31::from(query),
@@ -344,7 +318,7 @@ mod tests {
                         ],
                     ),
                     PcsDeepInputSource::QueryPosition { query } => inverse_term(
-                        &query_relations.position,
+                        &relations.query_position,
                         &[
                             M31::from(verifier_id),
                             M31::from(QueryPositionKind::Deep.as_u32()),
@@ -355,7 +329,7 @@ mod tests {
                         ],
                     ),
                     PcsDeepInputSource::AnswerWord { query, word } => -inverse_term(
-                        &deep_relations.answer_word,
+                        &relations.pcs_deep_answer_word,
                         &[
                             M31::from(verifier_id),
                             M31::from(query),

@@ -27,6 +27,7 @@ pub fn lower_vm_air_composition_circuit(
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use air::digest::M31Word;
     use num_traits::Zero;
     use prover::components::{COMPONENT_COUNT, COMPONENT_NAMES};
@@ -45,13 +46,9 @@ mod tests {
     use crate::control_air::SEGMENT_VERIFIER_ID;
     use crate::oods_circuit::oods_point_from_seed;
     use crate::recorder::Rec;
-    use crate::relation_challenge_air::{
-        AIR_EVALUATION_CHALLENGE_SCOPE, RelationChallengeRelations,
-    };
-    use crate::relations::RecursionRelations;
-    use crate::statement_input_air::StatementInputRelations;
-    use crate::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
-    use crate::verifier_randomness_air::{VerifierRandomnessKind, VerifierRandomnessRelations};
+    use crate::relation_challenge_air::AIR_EVALUATION_CHALLENGE_SCOPE;
+    use crate::transcript_payload_air::VerifierInputKind;
+    use crate::verifier_randomness_air::VerifierRandomnessKind;
     use crate::vm_air_composition_circuit::{
         VmAirCompositionInputSource, VmAirCompositionWitness, build_vm_air_composition_circuit,
         build_vm_air_composition_reference,
@@ -162,11 +159,7 @@ mod tests {
 
     fn circuit_relation_sum(mut channel: Poseidon2M31Channel) -> SecureField {
         let (reference, witness) = circuits(SecureField::zero());
-        let circuit_relations = RecursionRelations::draw(&mut channel);
-        let challenge_relations = RelationChallengeRelations::draw(&mut channel);
-        let verifier_input_relations = VerifierInputRelations::draw(&mut channel);
-        let randomness_relations = VerifierRandomnessRelations::draw(&mut channel);
-        let statement_relations = StatementInputRelations::draw(&mut channel);
+        let relations = UniversalRelations::draw(&mut channel);
         let input_preprocessing = VmAirCompositionInputPreprocessed::new(&reference, CIRCUIT_ID)
             .expect("reference input ownership is canonical");
         let mut input_table = VmAirCompositionInputTable::new();
@@ -182,19 +175,10 @@ mod tests {
             &input_table.into_witness(),
             &input_preprocessing.gen_columns(),
             ProofKind::SegmentLeaf,
-            &challenge_relations,
-            &verifier_input_relations,
-            &randomness_relations,
-            &statement_relations,
-            &circuit_relations,
+            &relations,
         );
 
-        let source_sum = input_source_terms(
-            &witness,
-            &challenge_relations,
-            &verifier_input_relations,
-            &randomness_relations,
-        );
+        let source_sum = input_source_terms(&witness, &relations);
         let mut traces = CircuitTraces::default();
         lower_vm_air_composition_circuit(&mut traces, CIRCUIT_ID, &reference, &witness)
             .expect("valid composition circuit lowers");
@@ -205,19 +189,19 @@ mod tests {
             &traces.qm31_mul,
             &traces.qm31_mul_preprocessed,
             ProofKind::SegmentLeaf,
-            &circuit_relations,
+            &relations,
         );
         let (_, inv_sum) = qm31_inv::gen_interaction_trace(
             &traces.qm31_inv,
             &traces.qm31_inv_preprocessed,
             ProofKind::SegmentLeaf,
-            &circuit_relations,
+            &relations,
         );
         let (_, linear_sum) = linear_ops::gen_interaction_trace(
             &traces.linear_ops,
             &traces.linear_ops_preprocessed,
             ProofKind::SegmentLeaf,
-            &circuit_relations,
+            &relations,
         );
         // The composition-input AIR owns the fixed constants and zero output,
         // so its interaction sum already includes every public graph anchor.
@@ -226,9 +210,7 @@ mod tests {
 
     fn input_source_terms(
         circuit: &VmAirCompositionCircuit,
-        challenge_relations: &RelationChallengeRelations,
-        verifier_input_relations: &VerifierInputRelations,
-        randomness_relations: &VerifierRandomnessRelations,
+        relations: &UniversalRelations,
     ) -> SecureField {
         let arena = circuit.circuit().arena();
         circuit
@@ -240,7 +222,7 @@ mod tests {
                     VmAirCompositionInputSource::SampledValueWord {
                         item_index,
                         word_index,
-                    } => verifier_input_relations.input_word.combine(&[
+                    } => relations.verifier_input_word.combine(&[
                         M31::from(SEGMENT_VERIFIER_ID),
                         M31::from(VerifierInputKind::SampledValue.as_u32()),
                         M31::from(item_index),
@@ -250,7 +232,7 @@ mod tests {
                     VmAirCompositionInputSource::ClaimedSumWord {
                         item_index,
                         word_index,
-                    } => verifier_input_relations.input_word.combine(&[
+                    } => relations.verifier_input_word.combine(&[
                         M31::from(SEGMENT_VERIFIER_ID),
                         M31::from(VerifierInputKind::AirClaimedSum.as_u32()),
                         M31::from(item_index),
@@ -260,7 +242,7 @@ mod tests {
                     VmAirCompositionInputSource::RelationChallengeWord {
                         challenge,
                         word_index,
-                    } => challenge_relations.word.combine(&[
+                    } => relations.relation_challenge_word.combine(&[
                         M31::from(SEGMENT_VERIFIER_ID),
                         M31::from(AIR_EVALUATION_CHALLENGE_SCOPE),
                         M31::from(challenge),
@@ -268,7 +250,7 @@ mod tests {
                         value,
                     ]),
                     VmAirCompositionInputSource::CompositionRandomnessWord { word_index } => {
-                        randomness_relations.word.combine(&[
+                        relations.verifier_randomness_word.combine(&[
                             M31::from(SEGMENT_VERIFIER_ID),
                             M31::from(VerifierRandomnessKind::CompositionRandomness.as_u32()),
                             M31::from(0),
@@ -277,7 +259,7 @@ mod tests {
                         ])
                     }
                     VmAirCompositionInputSource::OodsPointWord { word_index } => {
-                        randomness_relations.word.combine(&[
+                        relations.verifier_randomness_word.combine(&[
                             M31::from(SEGMENT_VERIFIER_ID),
                             M31::from(VerifierRandomnessKind::OodsPoint.as_u32()),
                             M31::from(0),

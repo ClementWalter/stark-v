@@ -909,6 +909,8 @@ impl std::error::Error for TranscriptProgramError {}
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use crate::universal_relations::TranscriptPayloadWordRelation;
+    use crate::universal_relations::UniversalRelations;
     use air::digest::{IoDigest, MemoryDigest, ProgramDigest};
     use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
@@ -920,31 +922,26 @@ pub(crate) mod tests {
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
 
     use super::*;
-    use crate::control_air::ControlRelations;
     use crate::kernel::{VerifierProgramSpec, VerifierSchema};
     use crate::protocol::{FixedProofShape, OptionalM31Word, PcsParameters};
     use crate::statement::{CompleteExecutionStatement, JobContext, MachineState, SpanStatement};
     use crate::transcript::{NativeTranscriptBackend, RecordingTranscriptBackend};
-    use crate::transcript_air::TranscriptAirRelations;
     use crate::transcript_binding_air::{
-        TranscriptBindingRelations, TranscriptCallBindingTable, TranscriptCallPreprocessed,
-        UniversalTranscriptWitness, eval_for_proof_kind as transcript_binding_eval,
-        gen_interaction_trace as gen_binding_interaction_trace, push_call_bindings,
+        TranscriptCallBindingTable, TranscriptCallPreprocessed, UniversalTranscriptWitness,
+        eval as transcript_binding_eval, gen_interaction_trace as gen_binding_interaction_trace,
+        push_call_bindings,
     };
     use crate::transcript_layout::TranscriptLayout;
     use crate::transcript_payload_air::{
-        TranscriptPayloadPreprocessed, TranscriptPayloadTable, VerifierInputRelations,
-        eval_for_proof_kind as transcript_payload_eval,
+        TranscriptPayloadPreprocessed, TranscriptPayloadTable, eval as transcript_payload_eval,
         gen_interaction_trace as gen_payload_interaction_trace, push_transcript_payloads,
     };
     use crate::transcript_state_air::{
-        TranscriptFrameStateTable, TranscriptStatePreprocessed, TranscriptStateRelations,
-        eval_for_proof_kind as transcript_state_eval,
+        TranscriptFrameStateTable, TranscriptStatePreprocessed, eval as transcript_state_eval,
         gen_interaction_trace as gen_state_interaction_trace, push_frame_states,
     };
     use crate::transcript_word_air::{
-        TranscriptWordPreprocessed, TranscriptWordRelations, TranscriptWordTable,
-        eval_for_proof_kind as transcript_word_eval,
+        TranscriptWordPreprocessed, TranscriptWordTable, eval as transcript_word_eval,
         gen_interaction_trace as gen_word_interaction_trace, push_transcript_words,
     };
     use crate::wire::{FriLayerWire, FriQueryWire, MerklePathWire, ProofKind};
@@ -1275,28 +1272,14 @@ pub(crate) mod tests {
             table.enabler[0] = 0;
         }
 
-        let control_relations = ControlRelations::dummy();
-        let transcript_relations = TranscriptAirRelations::dummy();
-        let binding_relations = TranscriptBindingRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_binding_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &control_relations,
-            &transcript_relations,
-            &binding_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_binding_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = transcript_binding_eval(
-            preprocessing.log_size(),
-            kind,
-            &control_relations,
-            &transcript_relations,
-            &binding_relations,
-        );
+        let eval = transcript_binding_eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -1340,25 +1323,14 @@ pub(crate) mod tests {
             }
         }
 
-        let binding_relations = TranscriptBindingRelations::dummy();
-        let state_relations = TranscriptStateRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_state_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &binding_relations,
-            &state_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_state_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = transcript_state_eval(
-            preprocessing.log_size(),
-            kind,
-            &binding_relations,
-            &state_relations,
-        );
+        let eval = transcript_state_eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -1402,25 +1374,14 @@ pub(crate) mod tests {
             }
         }
 
-        let binding_relations = TranscriptBindingRelations::dummy();
-        let word_relations = TranscriptWordRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_word_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &binding_relations,
-            &word_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_word_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = transcript_word_eval(
-            preprocessing.log_size(),
-            kind,
-            &binding_relations,
-            &word_relations,
-        );
+        let eval = transcript_word_eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -1465,25 +1426,14 @@ pub(crate) mod tests {
             }
         }
 
-        let word_relations = TranscriptWordRelations::dummy();
-        let input_relations = VerifierInputRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_payload_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &word_relations,
-            &input_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_payload_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = transcript_payload_eval(
-            preprocessing.log_size(),
-            kind,
-            &word_relations,
-            &input_relations,
-        );
+        let eval = transcript_payload_eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -1521,20 +1471,22 @@ pub(crate) mod tests {
         push_transcript_payloads(&mut payload_table, &payload_preprocessing, witness)
             .expect("validated transcript payloads materialize");
 
-        let word_relations = TranscriptWordRelations::draw(&mut channel);
+        // Only the relation under test moves with the channel.
+        let relations = UniversalRelations {
+            transcript_payload_word: TranscriptPayloadWordRelation::draw(&mut channel),
+            ..UniversalRelations::dummy()
+        };
         let (_, word_sum) = gen_word_interaction_trace(
             &word_table.into_witness(),
             &word_preprocessing.gen_columns(),
             ProofKind::SegmentLeaf,
-            &TranscriptBindingRelations::dummy(),
-            &word_relations,
+            &relations,
         );
         let (_, payload_sum) = gen_payload_interaction_trace(
             &payload_table.into_witness(),
             &payload_preprocessing.gen_columns(),
             ProofKind::SegmentLeaf,
-            &word_relations,
-            &VerifierInputRelations::dummy(),
+            &relations,
         );
         word_sum + payload_sum
     }
@@ -1574,13 +1526,7 @@ pub(crate) mod tests {
     fn transcript_call_binding_constraint_profile_stays_cubic() {
         use stwo_constraint_framework::expr::ExprEvaluator;
 
-        let eval = transcript_binding_eval(
-            4,
-            ProofKind::SegmentLeaf,
-            &ControlRelations::dummy(),
-            &TranscriptAirRelations::dummy(),
-            &TranscriptBindingRelations::dummy(),
-        );
+        let eval = transcript_binding_eval(4, ProofKind::SegmentLeaf, &UniversalRelations::dummy());
         let degrees = eval
             .evaluate(ExprEvaluator::new())
             .constraint_degree_bounds();
@@ -1630,12 +1576,7 @@ pub(crate) mod tests {
     fn transcript_state_constraint_profile_stays_cubic() {
         use stwo_constraint_framework::expr::ExprEvaluator;
 
-        let eval = transcript_state_eval(
-            4,
-            ProofKind::SegmentLeaf,
-            &TranscriptBindingRelations::dummy(),
-            &TranscriptStateRelations::dummy(),
-        );
+        let eval = transcript_state_eval(4, ProofKind::SegmentLeaf, &UniversalRelations::dummy());
         let degrees = eval
             .evaluate(ExprEvaluator::new())
             .constraint_degree_bounds();
@@ -1692,12 +1633,7 @@ pub(crate) mod tests {
     fn transcript_word_constraint_profile_stays_cubic() {
         use stwo_constraint_framework::expr::ExprEvaluator;
 
-        let eval = transcript_word_eval(
-            4,
-            ProofKind::SegmentLeaf,
-            &TranscriptBindingRelations::dummy(),
-            &TranscriptWordRelations::dummy(),
-        );
+        let eval = transcript_word_eval(4, ProofKind::SegmentLeaf, &UniversalRelations::dummy());
         let degrees = eval
             .evaluate(ExprEvaluator::new())
             .constraint_degree_bounds();
@@ -1758,12 +1694,7 @@ pub(crate) mod tests {
     fn transcript_payload_constraint_profile_stays_cubic() {
         use stwo_constraint_framework::expr::ExprEvaluator;
 
-        let eval = transcript_payload_eval(
-            4,
-            ProofKind::SegmentLeaf,
-            &TranscriptWordRelations::dummy(),
-            &VerifierInputRelations::dummy(),
-        );
+        let eval = transcript_payload_eval(4, ProofKind::SegmentLeaf, &UniversalRelations::dummy());
         let degrees = eval
             .evaluate(ExprEvaluator::new())
             .constraint_degree_bounds();

@@ -600,6 +600,10 @@ mod preprocessed_schedule {
     }
 
     impl Relations {
+        pub const fn arity(_relation: &str) -> usize {
+            1
+        }
+
         pub fn dummy() -> Self {
             Self {
                 pass: PassRelation::dummy(),
@@ -616,7 +620,10 @@ mod preprocessed_schedule {
             row_mask: "test_schedule_row_mask",
             value: "test_schedule_value",
         },
-        embedded_params: [active],
+        embedded_proof_kind: bool,
+        embedded_params: {
+            active: u32::from(proof_kind),
+        },
 
         relation pass(1);
 
@@ -637,6 +644,10 @@ mod mixed_preprocessed_schedule {
     }
 
     impl Relations {
+        pub const fn arity(_relation: &str) -> usize {
+            1
+        }
+
         pub fn dummy() -> Self {
             Self {
                 pass: PassRelation::dummy(),
@@ -654,7 +665,10 @@ mod mixed_preprocessed_schedule {
             row_mask: "test_mixed_schedule_row_mask",
             expected: "test_mixed_schedule_expected",
         },
-        embedded_params: [active],
+        embedded_proof_kind: bool,
+        embedded_params: {
+            active: u32::from(proof_kind),
+        },
 
         relation pass(1);
 
@@ -829,18 +843,10 @@ fn test_preprocessed_component_shares_air_and_interaction_frame() {
     let preprocessed = vec![make_column(1), make_column(7)];
     let relations = preprocessed_schedule::Relations::dummy();
     let (interaction, claimed_sum) =
-        preprocessed_schedule::component::witness::gen_interaction_trace(
-            &preprocessed,
-            felt(1),
-            &relations,
-        );
+        preprocessed_schedule::gen_interaction_trace(&[], &preprocessed, true, &relations);
     let traces = TreeVec::new(vec![preprocessed, vec![], interaction]);
     let trace_polys = traces.map_cols(|column| column.interpolate());
-    let eval = preprocessed_schedule::component::air::Eval {
-        log_size,
-        active: felt(1),
-        relations,
-    };
+    let eval = preprocessed_schedule::eval(log_size, true, &relations);
     assert_constraints_on_polys(
         &trace_polys,
         CanonicCoset::new(log_size),
@@ -895,6 +901,13 @@ fn test_repeated_columns_share_air_and_interaction_frame() {
         },
         claimed_sum,
     );
+}
+
+#[test]
+fn test_uniform_eval_derives_params_from_the_proof_kind() {
+    let relations = preprocessed_schedule::Relations::dummy();
+    let active = [true, false].map(|kind| preprocessed_schedule::eval(4, kind, &relations).active);
+    assert_eq!(active, [felt(1), felt(0)]);
 }
 
 #[test]

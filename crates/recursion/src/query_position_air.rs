@@ -12,12 +12,10 @@ use core::fmt;
 use air::digest::M31Word;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
@@ -28,45 +26,12 @@ use query_bits_dsl::QueryBitsFixedRow;
 use query_mapping_dsl::QueryMappingFixedRow;
 
 use super::protocol::{FixedProofShape, ProofShapeError, ValidatedPcsParameters};
-use super::verifier_randomness_air::{VerifierRandomnessKind, VerifierRandomnessRelations};
+use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::wire::ProofKind;
 
 const M31_BITS: usize = 31;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-// Canonical query bits: verifier, raw-query index, and all 31 bits.
-relation!(QueryBitsRelation, 33);
-// Individually typed canonical bits consumed by arithmetic verifier circuits.
-relation!(QueryBitValueRelation, 4);
-// Routed position: verifier, purpose, item, raw query, position, and fold offset.
-relation!(QueryPositionRelation, 6);
-
-/// Relations connecting transcript draws to every PCS query consumer.
-#[derive(Clone)]
-pub struct QueryPositionRelations {
-    pub bits: QueryBitsRelation,
-    pub bit_value: QueryBitValueRelation,
-    pub position: QueryPositionRelation,
-}
-
-impl QueryPositionRelations {
-    pub fn dummy() -> Self {
-        Self {
-            bits: QueryBitsRelation::dummy(),
-            bit_value: QueryBitValueRelation::dummy(),
-            position: QueryPositionRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl stwo::core::channel::Channel) -> Self {
-        Self {
-            bits: QueryBitsRelation::draw(channel),
-            bit_value: QueryBitValueRelation::draw(channel),
-            position: QueryPositionRelation::draw(channel),
-        }
-    }
-}
 
 /// Non-interchangeable uses of one transcript-derived query position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -465,35 +430,15 @@ fn canonical_u32(field: &'static str, value: usize) -> Result<u32, QueryPosition
         .map_err(|_| QueryPositionError::IndexNotCanonical { field, value })
 }
 
-/// Relations used by the macro-generated raw-query decomposition component.
-#[derive(Clone)]
-pub struct QueryBitsComponentRelations {
-    pub randomness_word: super::verifier_randomness_air::VerifierRandomnessWordRelation,
-    pub bits: QueryBitsRelation,
-    pub bit_value: QueryBitValueRelation,
-}
+pub mod query_bits_dsl {
+    use super::{ProofKind, VerifierRandomnessKind};
 
-impl QueryBitsComponentRelations {
-    /// Combine the typed transcript source with both canonical-bit relations.
-    pub fn new(
-        randomness_relations: &VerifierRandomnessRelations,
-        query_relations: &QueryPositionRelations,
-    ) -> Self {
-        Self {
-            randomness_word: randomness_relations.word.clone(),
-            bits: query_relations.bits.clone(),
-            bit_value: query_relations.bit_value.clone(),
-        }
-    }
-}
-
-mod query_bits_dsl {
     stwo_macros::define_air_fns! {
         max_degree: 3,
         embedded: [],
         embedded_component: true,
         embedded_enabler_boolean: false,
-        embedded_relations: crate::query_position_air::QueryBitsComponentRelations,
+        embedded_relations: crate::universal_relations::UniversalRelations,
         logup_batch: 2,
         embedded_preprocessed: {
             row_mask: "recursion_query_raw_row_mask",
@@ -503,11 +448,16 @@ mod query_bits_dsl {
             query: "recursion_query_raw_query",
             use_count: "recursion_query_raw_use_count",
         },
-        embedded_params: [segment_active, binary_active, raw_query_kind],
+        embedded_proof_kind: crate::wire::ProofKind,
+        embedded_params: {
+            segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+            binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+            raw_query_kind: VerifierRandomnessKind::RawQuery.as_u32(),
+        },
 
-        relation randomness_word(5);
-        relation bits(33);
-        relation bit_value(4);
+        relation verifier_randomness_word(5);
+        relation query_bits(33);
+        relation query_bit_value(4);
 
         fn query_bits(
             word, canonical_inverse,
@@ -586,53 +536,55 @@ mod query_bits_dsl {
             constrain word - (1 * bit_0 + 2 * bit_1 + 4 * bit_2 + 8 * bit_3 + 16 * bit_4 + 32 * bit_5 + 64 * bit_6 + 128 * bit_7 + 256 * bit_8 + 512 * bit_9 + 1024 * bit_10 + 2048 * bit_11 + 4096 * bit_12 + 8192 * bit_13 + 16384 * bit_14 + 32768 * bit_15 + 65536 * bit_16 + 131072 * bit_17 + 262144 * bit_18 + 524288 * bit_19 + 1048576 * bit_20 + 2097152 * bit_21 + 4194304 * bit_22 + 8388608 * bit_23 + 16777216 * bit_24 + 33554432 * bit_25 + 67108864 * bit_26 + 134217728 * bit_27 + 268435456 * bit_28 + 536870912 * bit_29 + 1073741824 * bit_30);
             constrain (active * 31 - (bit_0 + bit_1 + bit_2 + bit_3 + bit_4 + bit_5 + bit_6 + bit_7 + bit_8 + bit_9 + bit_10 + bit_11 + bit_12 + bit_13 + bit_14 + bit_15 + bit_16 + bit_17 + bit_18 + bit_19 + bit_20 + bit_21 + bit_22 + bit_23 + bit_24 + bit_25 + bit_26 + bit_27 + bit_28 + bit_29 + bit_30)) * canonical_inverse - active;
 
-            consume(active) randomness_word(verifier_id, raw_query_kind, query, 0, word);
-            emit(active * use_count) bits(verifier_id, query, bit_0, bit_1, bit_2, bit_3, bit_4, bit_5, bit_6, bit_7, bit_8, bit_9, bit_10, bit_11, bit_12, bit_13, bit_14, bit_15, bit_16, bit_17, bit_18, bit_19, bit_20, bit_21, bit_22, bit_23, bit_24, bit_25, bit_26, bit_27, bit_28, bit_29, bit_30);
+            consume(active) verifier_randomness_word(verifier_id, raw_query_kind, query, 0, word);
+            emit(active * use_count) query_bits(verifier_id, query, bit_0, bit_1, bit_2, bit_3, bit_4, bit_5, bit_6, bit_7, bit_8, bit_9, bit_10, bit_11, bit_12, bit_13, bit_14, bit_15, bit_16, bit_17, bit_18, bit_19, bit_20, bit_21, bit_22, bit_23, bit_24, bit_25, bit_26, bit_27, bit_28, bit_29, bit_30);
         // PCS DEEP and FRI verification each consume every canonical query bit.
-        emit(active * 2) bit_value(verifier_id, query, 0, bit_0);
-        emit(active * 2) bit_value(verifier_id, query, 1, bit_1);
-        emit(active * 2) bit_value(verifier_id, query, 2, bit_2);
-        emit(active * 2) bit_value(verifier_id, query, 3, bit_3);
-        emit(active * 2) bit_value(verifier_id, query, 4, bit_4);
-        emit(active * 2) bit_value(verifier_id, query, 5, bit_5);
-        emit(active * 2) bit_value(verifier_id, query, 6, bit_6);
-        emit(active * 2) bit_value(verifier_id, query, 7, bit_7);
-        emit(active * 2) bit_value(verifier_id, query, 8, bit_8);
-        emit(active * 2) bit_value(verifier_id, query, 9, bit_9);
-        emit(active * 2) bit_value(verifier_id, query, 10, bit_10);
-        emit(active * 2) bit_value(verifier_id, query, 11, bit_11);
-        emit(active * 2) bit_value(verifier_id, query, 12, bit_12);
-        emit(active * 2) bit_value(verifier_id, query, 13, bit_13);
-        emit(active * 2) bit_value(verifier_id, query, 14, bit_14);
-        emit(active * 2) bit_value(verifier_id, query, 15, bit_15);
-        emit(active * 2) bit_value(verifier_id, query, 16, bit_16);
-        emit(active * 2) bit_value(verifier_id, query, 17, bit_17);
-        emit(active * 2) bit_value(verifier_id, query, 18, bit_18);
-        emit(active * 2) bit_value(verifier_id, query, 19, bit_19);
-        emit(active * 2) bit_value(verifier_id, query, 20, bit_20);
-        emit(active * 2) bit_value(verifier_id, query, 21, bit_21);
-        emit(active * 2) bit_value(verifier_id, query, 22, bit_22);
-        emit(active * 2) bit_value(verifier_id, query, 23, bit_23);
-        emit(active * 2) bit_value(verifier_id, query, 24, bit_24);
-        emit(active * 2) bit_value(verifier_id, query, 25, bit_25);
-        emit(active * 2) bit_value(verifier_id, query, 26, bit_26);
-        emit(active * 2) bit_value(verifier_id, query, 27, bit_27);
-        emit(active * 2) bit_value(verifier_id, query, 28, bit_28);
-        emit(active * 2) bit_value(verifier_id, query, 29, bit_29);
-        emit(active * 2) bit_value(verifier_id, query, 30, bit_30);
+        emit(active * 2) query_bit_value(verifier_id, query, 0, bit_0);
+        emit(active * 2) query_bit_value(verifier_id, query, 1, bit_1);
+        emit(active * 2) query_bit_value(verifier_id, query, 2, bit_2);
+        emit(active * 2) query_bit_value(verifier_id, query, 3, bit_3);
+        emit(active * 2) query_bit_value(verifier_id, query, 4, bit_4);
+        emit(active * 2) query_bit_value(verifier_id, query, 5, bit_5);
+        emit(active * 2) query_bit_value(verifier_id, query, 6, bit_6);
+        emit(active * 2) query_bit_value(verifier_id, query, 7, bit_7);
+        emit(active * 2) query_bit_value(verifier_id, query, 8, bit_8);
+        emit(active * 2) query_bit_value(verifier_id, query, 9, bit_9);
+        emit(active * 2) query_bit_value(verifier_id, query, 10, bit_10);
+        emit(active * 2) query_bit_value(verifier_id, query, 11, bit_11);
+        emit(active * 2) query_bit_value(verifier_id, query, 12, bit_12);
+        emit(active * 2) query_bit_value(verifier_id, query, 13, bit_13);
+        emit(active * 2) query_bit_value(verifier_id, query, 14, bit_14);
+        emit(active * 2) query_bit_value(verifier_id, query, 15, bit_15);
+        emit(active * 2) query_bit_value(verifier_id, query, 16, bit_16);
+        emit(active * 2) query_bit_value(verifier_id, query, 17, bit_17);
+        emit(active * 2) query_bit_value(verifier_id, query, 18, bit_18);
+        emit(active * 2) query_bit_value(verifier_id, query, 19, bit_19);
+        emit(active * 2) query_bit_value(verifier_id, query, 20, bit_20);
+        emit(active * 2) query_bit_value(verifier_id, query, 21, bit_21);
+        emit(active * 2) query_bit_value(verifier_id, query, 22, bit_22);
+        emit(active * 2) query_bit_value(verifier_id, query, 23, bit_23);
+        emit(active * 2) query_bit_value(verifier_id, query, 24, bit_24);
+        emit(active * 2) query_bit_value(verifier_id, query, 25, bit_25);
+        emit(active * 2) query_bit_value(verifier_id, query, 26, bit_26);
+        emit(active * 2) query_bit_value(verifier_id, query, 27, bit_27);
+        emit(active * 2) query_bit_value(verifier_id, query, 28, bit_28);
+        emit(active * 2) query_bit_value(verifier_id, query, 29, bit_29);
+        emit(active * 2) query_bit_value(verifier_id, query, 30, bit_30);
 
             return word;
         }
     }
 }
 
-mod query_mapping_dsl {
+pub mod query_mapping_dsl {
+    use super::ProofKind;
+
     stwo_macros::define_air_fns! {
         max_degree: 3,
         embedded: [],
         embedded_component: true,
         embedded_enabler_boolean: false,
-        embedded_relations: crate::query_position_air::QueryPositionRelations,
+        embedded_relations: crate::universal_relations::UniversalRelations,
         logup_batch: 2,
         embedded_preprocessed: {
         row_mask: "recursion_query_mapping_row_mask",
@@ -645,10 +597,14 @@ mod query_mapping_dsl {
         position_weight: ["recursion_query_mapping_position_weight_{}"; 31],
         offset_weight: ["recursion_query_mapping_offset_weight_{}"; 31],
         },
-        embedded_params: [segment_active, binary_active],
+        embedded_proof_kind: crate::wire::ProofKind,
+        embedded_params: {
+            segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+            binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        },
 
-        relation bits(33);
-        relation position(6);
+        relation query_bits(33);
+        relation query_position(6);
 
         fn query_mapping(
             position, offset,
@@ -698,8 +654,8 @@ mod query_mapping_dsl {
             constrain position - (bit_0 * position_weight_0 + bit_1 * position_weight_1 + bit_2 * position_weight_2 + bit_3 * position_weight_3 + bit_4 * position_weight_4 + bit_5 * position_weight_5 + bit_6 * position_weight_6 + bit_7 * position_weight_7 + bit_8 * position_weight_8 + bit_9 * position_weight_9 + bit_10 * position_weight_10 + bit_11 * position_weight_11 + bit_12 * position_weight_12 + bit_13 * position_weight_13 + bit_14 * position_weight_14 + bit_15 * position_weight_15 + bit_16 * position_weight_16 + bit_17 * position_weight_17 + bit_18 * position_weight_18 + bit_19 * position_weight_19 + bit_20 * position_weight_20 + bit_21 * position_weight_21 + bit_22 * position_weight_22 + bit_23 * position_weight_23 + bit_24 * position_weight_24 + bit_25 * position_weight_25 + bit_26 * position_weight_26 + bit_27 * position_weight_27 + bit_28 * position_weight_28 + bit_29 * position_weight_29 + bit_30 * position_weight_30);
             constrain offset - (bit_0 * offset_weight_0 + bit_1 * offset_weight_1 + bit_2 * offset_weight_2 + bit_3 * offset_weight_3 + bit_4 * offset_weight_4 + bit_5 * offset_weight_5 + bit_6 * offset_weight_6 + bit_7 * offset_weight_7 + bit_8 * offset_weight_8 + bit_9 * offset_weight_9 + bit_10 * offset_weight_10 + bit_11 * offset_weight_11 + bit_12 * offset_weight_12 + bit_13 * offset_weight_13 + bit_14 * offset_weight_14 + bit_15 * offset_weight_15 + bit_16 * offset_weight_16 + bit_17 * offset_weight_17 + bit_18 * offset_weight_18 + bit_19 * offset_weight_19 + bit_20 * offset_weight_20 + bit_21 * offset_weight_21 + bit_22 * offset_weight_22 + bit_23 * offset_weight_23 + bit_24 * offset_weight_24 + bit_25 * offset_weight_25 + bit_26 * offset_weight_26 + bit_27 * offset_weight_27 + bit_28 * offset_weight_28 + bit_29 * offset_weight_29 + bit_30 * offset_weight_30);
 
-            consume(active) bits(verifier_id, query, bit_0, bit_1, bit_2, bit_3, bit_4, bit_5, bit_6, bit_7, bit_8, bit_9, bit_10, bit_11, bit_12, bit_13, bit_14, bit_15, bit_16, bit_17, bit_18, bit_19, bit_20, bit_21, bit_22, bit_23, bit_24, bit_25, bit_26, bit_27, bit_28, bit_29, bit_30);
-            emit(active) position(verifier_id, kind, item, query, position, offset);
+            consume(active) query_bits(verifier_id, query, bit_0, bit_1, bit_2, bit_3, bit_4, bit_5, bit_6, bit_7, bit_8, bit_9, bit_10, bit_11, bit_12, bit_13, bit_14, bit_15, bit_16, bit_17, bit_18, bit_19, bit_20, bit_21, bit_22, bit_23, bit_24, bit_25, bit_26, bit_27, bit_28, bit_29, bit_30);
+            emit(active) query_position(verifier_id, kind, item, query, position, offset);
 
             return (position, offset);
         }
@@ -710,36 +666,6 @@ pub use query_bits_dsl::QueryBitsTable;
 pub use query_bits_dsl::component::air::{Component as BitsComponent, Eval as BitsEval};
 pub use query_mapping_dsl::QueryMappingTable;
 pub use query_mapping_dsl::component::air::{Component as MappingComponent, Eval as MappingEval};
-
-/// Construct the raw-query evaluator for the selected proof kind.
-pub fn bits_eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    randomness_relations: &VerifierRandomnessRelations,
-    query_relations: &QueryPositionRelations,
-) -> BitsEval {
-    BitsEval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        raw_query_kind: BaseField::from(VerifierRandomnessKind::RawQuery.as_u32()),
-        relations: QueryBitsComponentRelations::new(randomness_relations, query_relations),
-    }
-}
-
-/// Construct the query-route evaluator for the selected proof kind.
-pub fn mapping_eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    query_relations: &QueryPositionRelations,
-) -> MappingEval {
-    MappingEval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        relations: query_relations.clone(),
-    }
-}
 
 /// Evaluates the canonical M31 bit-pattern constraint used by the macro AIR.
 #[cfg(test)]
@@ -905,46 +831,6 @@ fn push_mapping_row(
     table.push_row(&row);
 }
 
-/// Generate the raw-word consumer and canonical-bit producer interactions.
-pub fn gen_bits_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    randomness_relations: &VerifierRandomnessRelations,
-    query_relations: &QueryPositionRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    query_bits_dsl::component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(VerifierRandomnessKind::RawQuery.as_u32()),
-        &QueryBitsComponentRelations::new(randomness_relations, query_relations),
-    )
-}
-
-/// Generate canonical-bit consumers and typed-position producers.
-pub fn gen_mapping_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    query_relations: &QueryPositionRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    query_mapping_dsl::component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        query_relations,
-    )
-}
-
 /// Invalid profile geometry, universal witness, or canonical position.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum QueryPositionError {
@@ -1013,11 +899,13 @@ impl std::error::Error for QueryPositionError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
+    use stwo::core::fields::qm31::QM31;
     use stwo::core::pcs::TreeVec;
     use stwo::core::pcs::utils::prepare_preprocessed_query_positions;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
@@ -1101,25 +989,14 @@ mod tests {
         preprocessing: &QueryPositionPreprocessed,
         table: QueryBitsTable,
     ) {
-        let randomness_relations = VerifierRandomnessRelations::dummy();
-        let query_relations = QueryPositionRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_raw_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_bits_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &randomness_relations,
-            &query_relations,
-        );
+        let (interaction, claimed_sum) =
+            query_bits_dsl::gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let polys = traces.map_cols(|column| column.interpolate());
-        let eval = bits_eval_for_proof_kind(
-            preprocessing.raw_log_size(),
-            kind,
-            &randomness_relations,
-            &query_relations,
-        );
+        let eval = query_bits_dsl::eval(preprocessing.raw_log_size(), kind, &relations);
         assert_constraints_on_polys(
             &polys,
             CanonicCoset::new(preprocessing.raw_log_size()),
@@ -1135,15 +1012,14 @@ mod tests {
         preprocessing: &QueryPositionPreprocessed,
         table: QueryMappingTable,
     ) {
-        let query_relations = QueryPositionRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_mapping_columns();
         let trace = table.into_witness();
         let (interaction, claimed_sum) =
-            gen_mapping_interaction_trace(&trace, &preprocessed, kind, &query_relations);
+            query_mapping_dsl::gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let polys = traces.map_cols(|column| column.interpolate());
-        let eval =
-            mapping_eval_for_proof_kind(preprocessing.mapping_log_size(), kind, &query_relations);
+        let eval = query_mapping_dsl::eval(preprocessing.mapping_log_size(), kind, &relations);
         assert_constraints_on_polys(
             &polys,
             CanonicCoset::new(preprocessing.mapping_log_size()),
@@ -1271,20 +1147,18 @@ mod tests {
             _ => unreachable!("preprocessed verifier identifiers are canonical"),
         };
         let mut channel = Poseidon2M31Channel::default();
-        let randomness_relations = VerifierRandomnessRelations::draw(&mut channel);
-        let query_relations = QueryPositionRelations::draw(&mut channel);
-        let (_, bits_sum) = gen_bits_interaction_trace(
+        let relations = UniversalRelations::draw(&mut channel);
+        let (_, bits_sum) = query_bits_dsl::gen_interaction_trace(
             &bits.into_witness(),
             &preprocessing.gen_raw_columns(),
             kind,
-            &randomness_relations,
-            &query_relations,
+            &relations,
         );
-        let (_, mappings_sum) = gen_mapping_interaction_trace(
+        let (_, mappings_sum) = query_mapping_dsl::gen_interaction_trace(
             &mappings.into_witness(),
             &preprocessing.gen_mapping_columns(),
             kind,
-            &query_relations,
+            &relations,
         );
         let raw_sources = preprocessing
             .raw_rows
@@ -1292,7 +1166,7 @@ mod tests {
             .filter(|row| active(row.segment_mask, row.binary_mask))
             .fold(QM31::zero(), |sum, row| {
                 let word = query_word(row.verifier_id, row.query);
-                let denominator: QM31 = randomness_relations.word.combine(&[
+                let denominator: QM31 = relations.verifier_randomness_word.combine(&[
                     M31::from(row.verifier_id),
                     M31::from(VerifierRandomnessKind::RawQuery.as_u32()),
                     M31::from(row.query),
@@ -1308,7 +1182,7 @@ mod tests {
             .fold(QM31::zero(), |sum, row| {
                 let word = query_word(row.verifier_id, row.query);
                 let (position, offset) = row.evaluate(word).unwrap();
-                let denominator: QM31 = query_relations.position.combine(&[
+                let denominator: QM31 = relations.query_position.combine(&[
                     M31::from(row.verifier_id),
                     M31::from(row.kind),
                     M31::from(row.item),
@@ -1325,7 +1199,7 @@ mod tests {
             .fold(QM31::zero(), |sum, row| {
                 let word = query_word(row.verifier_id, row.query).as_u32();
                 (0..M31_BITS).fold(sum, |sum, bit| {
-                    let denominator: QM31 = query_relations.bit_value.combine(&[
+                    let denominator: QM31 = relations.query_bit_value.combine(&[
                         M31::from(row.verifier_id),
                         M31::from(row.query),
                         M31::from(bit),

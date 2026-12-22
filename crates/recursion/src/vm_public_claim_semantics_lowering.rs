@@ -6,7 +6,7 @@
 //! statement, selector, and private input nodes.
 
 use crate::circuit::CircuitTraces;
-use crate::relations::RecursionRelations;
+use crate::universal_relations::UniversalRelations;
 pub use crate::verifier_circuit::LoweringError as VmPublicClaimSemanticsLoweringError;
 use crate::vm_public_claim_semantics_circuit::VmPublicClaimSemanticsCircuit;
 use stwo::core::fields::qm31::SecureField;
@@ -31,7 +31,7 @@ pub fn lower_vm_public_claim_semantics_circuit(
 pub fn public_vm_public_claim_semantics_terms(
     circuit_id: u32,
     reference: &VmPublicClaimSemanticsCircuit,
-    relations: &RecursionRelations,
+    relations: &UniversalRelations,
 ) -> Result<SecureField, VmPublicClaimSemanticsLoweringError> {
     reference.public_terms(circuit_id, &relations.wire)
 }
@@ -48,9 +48,9 @@ mod tests {
 
     use super::*;
     use crate::statement::SPAN_STATEMENT_CANONICAL_WORDS;
-    use crate::statement_input_air::{StatementInputRelations, VM_CLAIM_STATEMENT_SCOPE};
+    use crate::statement_input_air::VM_CLAIM_STATEMENT_SCOPE;
     use crate::vm_public_claim::tests::shape;
-    use crate::vm_public_claim_input_air::{VM_CLAIM_SEMANTICS_SCOPE, VmPublicClaimInputRelations};
+    use crate::vm_public_claim_input_air::VM_CLAIM_SEMANTICS_SCOPE;
     use crate::vm_public_claim_semantics_circuit::tests::{valid_digests, valid_words};
     use crate::vm_public_claim_semantics_circuit::{
         VmPublicClaimSemanticsWitness, build_vm_public_claim_semantics_circuit,
@@ -60,7 +60,6 @@ mod tests {
         gen_interaction_trace as gen_input_interaction_trace,
         push_vm_public_claim_semantics_inputs,
     };
-    use crate::vm_public_io_hash_air::VmPublicIoHashRelations;
     use crate::wire::ProofKind;
     use crate::{linear_ops, qm31_mul};
 
@@ -105,10 +104,7 @@ mod tests {
 
     fn circuit_relation_sum(mut channel: Poseidon2M31Channel) -> SecureField {
         let (reference, witness, claim, statement) = circuits();
-        let relations = RecursionRelations::draw(&mut channel);
-        let claim_relations = VmPublicClaimInputRelations::draw(&mut channel);
-        let statement_relations = StatementInputRelations::draw(&mut channel);
-        let io_hash_relations = VmPublicIoHashRelations::draw(&mut channel);
+        let relations = UniversalRelations::draw(&mut channel);
         let input_preprocessing =
             VmPublicClaimSemanticsInputPreprocessed::new(&reference, CIRCUIT_ID)
                 .expect("reference input ownership is canonical");
@@ -125,10 +121,7 @@ mod tests {
             &input_table.into_witness(),
             &input_preprocessing.gen_columns(),
             ProofKind::SegmentLeaf,
-            &claim_relations,
-            &statement_relations,
             &relations,
-            &io_hash_relations,
         );
 
         let mut traces = CircuitTraces::default();
@@ -155,21 +148,18 @@ mod tests {
             + mul_sum
             + linear_sum
             + public_sum
-            + claim_source_terms(&claim, &claim_relations)
-            + statement_source_terms(&statement, &statement_relations)
-            + io_digest_source_terms(&io_hash_relations)
+            + claim_source_terms(&claim, &relations)
+            + statement_source_terms(&statement, &relations)
+            + io_digest_source_terms(&relations)
     }
 
-    fn claim_source_terms(
-        words: &[M31Word],
-        relations: &VmPublicClaimInputRelations,
-    ) -> SecureField {
+    fn claim_source_terms(words: &[M31Word], relations: &UniversalRelations) -> SecureField {
         words
             .iter()
             .copied()
             .enumerate()
             .fold(SecureField::zero(), |sum, (index, word)| {
-                let denominator: SecureField = relations.claim_word.combine(&[
+                let denominator: SecureField = relations.vm_public_claim_word.combine(&[
                     M31::from(VM_CLAIM_SEMANTICS_SCOPE),
                     M31::from(u32::try_from(index).expect("claim index fits u32")),
                     M31::from(word.as_u32()),
@@ -180,7 +170,7 @@ mod tests {
 
     fn statement_source_terms(
         words: &[M31Word; SPAN_STATEMENT_CANONICAL_WORDS],
-        relations: &StatementInputRelations,
+        relations: &UniversalRelations,
     ) -> SecureField {
         words
             .iter()
@@ -196,14 +186,14 @@ mod tests {
             })
     }
 
-    fn io_digest_source_terms(relations: &VmPublicIoHashRelations) -> SecureField {
+    fn io_digest_source_terms(relations: &UniversalRelations) -> SecureField {
         let (input_digest, output_digest) = valid_digests();
         [input_digest, output_digest]
             .into_iter()
             .enumerate()
             .flat_map(|(io_kind, digest)| {
                 digest.into_iter().enumerate().map(move |(limb, word)| {
-                    let denominator: SecureField = relations.digest.combine(&[
+                    let denominator: SecureField = relations.vm_public_io_digest.combine(&[
                         M31::from(u32::try_from(io_kind).expect("IO kind fits u32")),
                         M31::from(u32::try_from(limb).expect("digest limb fits u32")),
                         M31::from(word.as_u32()),

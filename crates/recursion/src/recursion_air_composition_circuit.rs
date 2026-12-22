@@ -24,7 +24,7 @@ use crate::recursion_air_program::RecursionAirProgram;
 use crate::roster::{UNIVERSAL_COMPONENT_COUNT, UniversalComponentLogSizes};
 use crate::statement::{SPAN_STATEMENT_CANONICAL_WORDS, canonical_layout};
 use crate::statement_input_air::PARENT_STATEMENT_SCOPE;
-use crate::universal_relations::{UNIVERSAL_RELATION_COUNT, universal_relation_descriptors};
+use crate::universal_relations::{UNIVERSAL_RELATION_COUNT, UniversalRelations};
 use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 use crate::wire::ProofKind;
 
@@ -230,7 +230,7 @@ fn build_with_programs(
         })
         .collect::<Vec<_>>();
     let relation_parameters =
-        bind_relation_parameters(&universal_relation_descriptors(), &relation_challenges)?;
+        bind_relation_parameters(&UniversalRelations::DESCRIPTORS, &relation_challenges)?;
     constrain_global_logup(
         &mut builder,
         &active,

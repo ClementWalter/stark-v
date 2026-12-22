@@ -11,7 +11,6 @@ use core::fmt;
 use air::digest::M31Word;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
@@ -19,16 +18,14 @@ use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use super::control_air::{
-    ControlRelations, LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID,
-    RIGHT_RECURSION_VERIFIER_ID, SEGMENT_VERIFIER_ID,
+    LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
+    SEGMENT_VERIFIER_ID,
 };
 use super::fixed_columns::fixed_columns;
 use super::fri_verifier_circuit::FriVerifierProfile;
-use super::fri_verifier_input_air::{FriVerifierRouteField, FriVerifierRouteRelations};
+use super::fri_verifier_input_air::FriVerifierRouteField;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
-use super::query_position_air::{
-    QueryPositionKind, QueryPositionPreprocessed, QueryPositionRelations,
-};
+use super::query_position_air::{QueryPositionKind, QueryPositionPreprocessed};
 use super::wire::ProofKind;
 
 const MIN_LOG_SIZE: u32 = 4;
@@ -301,35 +298,12 @@ fn checked_u32(field: &'static str, value: usize) -> Result<u32, FriVerifierCont
     u32::try_from(value).map_err(|_| FriVerifierControlError::IndexOutOfRange { field, value })
 }
 
-/// Relations used by the macro-generated FRI control and route adapter.
-#[derive(Clone)]
-pub struct FriVerifierControlComponentRelations {
-    pub control_step: super::control_air::VerifierStepRelation,
-    pub query_position: super::query_position_air::QueryPositionRelation,
-    pub route_word: super::fri_verifier_input_air::FriVerifierRouteWordRelation,
-}
-
-impl FriVerifierControlComponentRelations {
-    /// Combine control-step ownership with atomic and scalar query routes.
-    pub fn new(
-        control_relations: &ControlRelations,
-        query_relations: &QueryPositionRelations,
-        route_relations: &FriVerifierRouteRelations,
-    ) -> Self {
-        Self {
-            control_step: control_relations.step.clone(),
-            query_position: query_relations.position.clone(),
-            route_word: route_relations.word.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations: crate::fri_verifier_control_air::FriVerifierControlComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_fri_control_row_mask",
@@ -345,11 +319,17 @@ stwo_macros::define_air_fns! {
         tag: "recursion_fri_control_tag",
         arg: ["recursion_fri_control_arg_{}"; 4],
     },
-    embedded_params: [segment_active, binary_active, position_field, offset_field],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        position_field: FriVerifierRouteField::Position.as_u32(),
+        offset_field: FriVerifierRouteField::Offset.as_u32(),
+    },
 
-    relation control_step(7);
+    relation verifier_step(7);
     relation query_position(6);
-    relation route_word(6);
+    relation fri_verifier_route_word(6);
 
     fn fri_verifier_control(
         position, offset,
@@ -367,16 +347,16 @@ stwo_macros::define_air_fns! {
         constrain (row_mask - route_mask) * offset;
         constrain (route_mask - offset_output_mask) * offset;
 
-        consume(active * row_mask) control_step(
+        consume(active * row_mask) verifier_step(
             verifier_id, sequence, tag, arg_0, arg_1, arg_2, arg_3,
         );
         consume(active * route_mask) query_position(
             verifier_id, route_kind, item, query, position, offset,
         );
-        emit(active * route_mask) route_word(
+        emit(active * route_mask) fri_verifier_route_word(
             verifier_id, route_kind, item, query, position_field, position,
         );
-        emit(active * offset_output_mask) route_word(
+        emit(active * offset_output_mask) fri_verifier_route_word(
             verifier_id, route_kind, item, query, offset_field, offset,
         );
 
@@ -385,55 +365,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated FRI control evaluator for the selected proof kind.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    control_relations: &ControlRelations,
-    query_relations: &QueryPositionRelations,
-    route_relations: &FriVerifierRouteRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        position_field: BaseField::from(FriVerifierRouteField::Position.as_u32()),
-        offset_field: BaseField::from(FriVerifierRouteField::Offset.as_u32()),
-        relations: FriVerifierControlComponentRelations::new(
-            control_relations,
-            query_relations,
-            route_relations,
-        ),
-    }
-}
-
-/// Generate control consumers, atomic route consumers, and scalar producers.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    control_relations: &ControlRelations,
-    query_relations: &QueryPositionRelations,
-    route_relations: &FriVerifierRouteRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(FriVerifierRouteField::Position.as_u32()),
-        BaseField::from(FriVerifierRouteField::Offset.as_u32()),
-        &FriVerifierControlComponentRelations::new(
-            control_relations,
-            query_relations,
-            route_relations,
-        ),
-    )
-}
 
 /// Materializes trusted routes from canonical raw queries for the active mode.
 pub fn push_fri_verifier_control(
@@ -571,6 +502,7 @@ impl std::error::Error for FriVerifierControlError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use rstest::rstest;
     use stwo::core::pcs::TreeVec;
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
@@ -703,27 +635,13 @@ mod tests {
         .expect("fixture routes materialize");
         let trace = table.into_witness();
         let preprocessed = preprocessing.gen_columns();
-        let control_relations = ControlRelations::dummy();
-        let query_relations = QueryPositionRelations::dummy();
-        let route_relations = FriVerifierRouteRelations::dummy();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &control_relations,
-            &query_relations,
-            &route_relations,
-        );
+        let relations = UniversalRelations::dummy();
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let log_size = preprocessed[0].domain.log_size();
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            log_size,
-            kind,
-            &control_relations,
-            &query_relations,
-            &route_relations,
-        );
+        let eval = eval(log_size, kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(eval.log_size),

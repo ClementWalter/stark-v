@@ -6,14 +6,12 @@
 
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 
 use crate::circuit::LinearOpsScheduleRow;
 use crate::fixed_columns::fixed_columns;
-use crate::relations::{RecursionRelations, SharedPrimitiveRelations};
 use crate::wire::ProofKind;
 
 /// Fixed linear-operation graph committed by universal preprocessing.
@@ -91,7 +89,7 @@ stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
-    embedded_relations: crate::relations::SharedPrimitiveRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_dynamic_component: true,
     embedded_preprocessed: {
@@ -123,7 +121,12 @@ stwo_macros::define_air_fns! {
         empty_rhs_id: "recursion_linear_ops_empty_rhs_id",
         empty_uses: "recursion_linear_ops_empty_uses",
     },
-    embedded_params: [segment_active, binary_active, empty_active],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        empty_active: u32::from(proof_kind == ProofKind::EmptyLeaf),
+    },
 
     relation wire(6);
 
@@ -204,58 +207,10 @@ stwo_macros::define_air_fns! {
 
 pub use component::air::{Component, Eval};
 
-/// Construct the generated evaluator for one universal proof kind.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    recursion_relations: &RecursionRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        empty_active: BaseField::from(u32::from(proof_kind == ProofKind::EmptyLeaf)),
-        relations: SharedPrimitiveRelations::for_circuit(recursion_relations),
-    }
-}
-
-/// Generate the interaction trace from the macro-defined relation entries.
-pub fn gen_interaction_trace(
-    trace: &[stwo::prover::poly::circle::CircleEvaluation<
-        stwo::prover::backend::simd::SimdBackend,
-        stwo::core::fields::m31::BaseField,
-        stwo::prover::poly::BitReversedOrder,
-    >],
-    preprocessed: &[stwo::prover::poly::circle::CircleEvaluation<
-        stwo::prover::backend::simd::SimdBackend,
-        stwo::core::fields::m31::BaseField,
-        stwo::prover::poly::BitReversedOrder,
-    >],
-    proof_kind: ProofKind,
-    recursion_relations: &RecursionRelations,
-) -> (
-    stwo::core::ColumnVec<
-        stwo::prover::poly::circle::CircleEvaluation<
-            stwo::prover::backend::simd::SimdBackend,
-            stwo::core::fields::m31::BaseField,
-            stwo::prover::poly::BitReversedOrder,
-        >,
-    >,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(u32::from(proof_kind == ProofKind::EmptyLeaf)),
-        &SharedPrimitiveRelations::for_circuit(recursion_relations),
-    )
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::universal_relations::UniversalRelations;
     use stwo::core::pcs::TreeVec;
     use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
@@ -264,7 +219,7 @@ mod tests {
         table: LinearOpsTable,
         schedule: Vec<LinearOpsScheduleRow>,
     ) {
-        let recursion_relations = RecursionRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let trace = table.into_witness();
         let log_size = trace
             .first()
@@ -273,15 +228,11 @@ mod tests {
         let preprocessed = LinearOpsPreprocessed::new(log_size, schedule)
             .expect("linear operation schedule fits")
             .gen_columns();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            ProofKind::SegmentLeaf,
-            &recursion_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, ProofKind::SegmentLeaf, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(log_size, ProofKind::SegmentLeaf, &recursion_relations);
+        let eval = eval(log_size, ProofKind::SegmentLeaf, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(log_size),

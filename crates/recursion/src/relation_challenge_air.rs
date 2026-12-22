@@ -11,14 +11,11 @@ use core::fmt;
 use air::digest::M31Word;
 use prover::public_boundary::PUBLIC_CHALLENGES;
 use stwo::core::ColumnVec;
-use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID, SEGMENT_VERIFIER_ID,
@@ -28,7 +25,6 @@ use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::transcript::RecordingTranscriptBackend;
 use super::transcript_binding_air::UniversalTranscriptWitness;
 use super::transcript_program::VerifierTranscriptExecution;
-use super::transcript_state_air::TranscriptStateRelations;
 use super::wire::ProofKind;
 
 /// Relation-challenge words reserved for VM public LogUp arithmetic.
@@ -39,29 +35,6 @@ pub const AIR_EVALUATION_CHALLENGE_SCOPE: u32 = 1;
 const RATE: usize = 8;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-// Scoped word: verifier, consumer scope, challenge, word index, and value.
-relation!(RelationChallengeWordRelation, 5);
-
-/// Downstream ownership relation for every relation-challenge word.
-#[derive(Clone)]
-pub struct RelationChallengeRelations {
-    pub word: RelationChallengeWordRelation,
-}
-
-impl RelationChallengeRelations {
-    pub fn dummy() -> Self {
-        Self {
-            word: RelationChallengeWordRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl Channel) -> Self {
-        Self {
-            word: RelationChallengeWordRelation::draw(channel),
-        }
-    }
-}
 
 /// Trusted relation-challenge operations for all three verifier lanes.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,33 +157,12 @@ fn append_plan_rows(
     Ok(expected_challenge)
 }
 
-/// Relation instances used by the macro-generated challenge component.
-#[derive(Clone)]
-pub struct RelationChallengeComponentRelations {
-    pub draw_output: super::transcript_state_air::TranscriptDrawOutputRelation,
-    pub word: RelationChallengeWordRelation,
-}
-
-impl RelationChallengeComponentRelations {
-    /// Combine transcript-draw and scoped challenge relation instances.
-    pub fn new(
-        transcript_relations: &TranscriptStateRelations,
-        challenge_relations: &RelationChallengeRelations,
-    ) -> Self {
-        Self {
-            draw_output: transcript_relations.draw_output.clone(),
-            word: challenge_relations.word.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations:
-        crate::relation_challenge_air::RelationChallengeComponentRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_relation_challenge_row_mask",
@@ -223,10 +175,16 @@ stwo_macros::define_air_fns! {
         arg: ["recursion_relation_challenge_arg_{}"; 4],
         challenge: "recursion_relation_challenge_index",
     },
-    embedded_params: [segment_active, binary_active, air_scope, public_scope],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        air_scope: AIR_EVALUATION_CHALLENGE_SCOPE,
+        public_scope: VM_PUBLIC_LOGUP_CHALLENGE_SCOPE,
+    },
 
-    relation draw_output(15);
-    relation word(5);
+    relation transcript_draw_output(15);
+    relation relation_challenge_word(5);
 
     fn relation_challenge(
         output_0, output_1, output_2, output_3,
@@ -251,41 +209,41 @@ stwo_macros::define_air_fns! {
         constrain inactive * output_6;
         constrain inactive * output_7;
 
-        consume(enabler) draw_output(
+        consume(enabler) transcript_draw_output(
             verifier_id, sequence, tag, arg_0, arg_1, arg_2, arg_3,
             output_0, output_1, output_2, output_3,
             output_4, output_5, output_6, output_7,
         );
-        emit(air_uses) word(verifier_id, air_scope, challenge, 0, output_0);
-        emit(enabler * public_logup_mask) word(
+        emit(air_uses) relation_challenge_word(verifier_id, air_scope, challenge, 0, output_0);
+        emit(enabler * public_logup_mask) relation_challenge_word(
             verifier_id, public_scope, challenge, 0, output_0,
         );
-        emit(air_uses) word(verifier_id, air_scope, challenge, 1, output_1);
-        emit(enabler * public_logup_mask) word(
+        emit(air_uses) relation_challenge_word(verifier_id, air_scope, challenge, 1, output_1);
+        emit(enabler * public_logup_mask) relation_challenge_word(
             verifier_id, public_scope, challenge, 1, output_1,
         );
-        emit(air_uses) word(verifier_id, air_scope, challenge, 2, output_2);
-        emit(enabler * public_logup_mask) word(
+        emit(air_uses) relation_challenge_word(verifier_id, air_scope, challenge, 2, output_2);
+        emit(enabler * public_logup_mask) relation_challenge_word(
             verifier_id, public_scope, challenge, 2, output_2,
         );
-        emit(air_uses) word(verifier_id, air_scope, challenge, 3, output_3);
-        emit(enabler * public_logup_mask) word(
+        emit(air_uses) relation_challenge_word(verifier_id, air_scope, challenge, 3, output_3);
+        emit(enabler * public_logup_mask) relation_challenge_word(
             verifier_id, public_scope, challenge, 3, output_3,
         );
-        emit(air_uses) word(verifier_id, air_scope, challenge, 4, output_4);
-        emit(enabler * public_logup_mask) word(
+        emit(air_uses) relation_challenge_word(verifier_id, air_scope, challenge, 4, output_4);
+        emit(enabler * public_logup_mask) relation_challenge_word(
             verifier_id, public_scope, challenge, 4, output_4,
         );
-        emit(air_uses) word(verifier_id, air_scope, challenge, 5, output_5);
-        emit(enabler * public_logup_mask) word(
+        emit(air_uses) relation_challenge_word(verifier_id, air_scope, challenge, 5, output_5);
+        emit(enabler * public_logup_mask) relation_challenge_word(
             verifier_id, public_scope, challenge, 5, output_5,
         );
-        emit(air_uses) word(verifier_id, air_scope, challenge, 6, output_6);
-        emit(enabler * public_logup_mask) word(
+        emit(air_uses) relation_challenge_word(verifier_id, air_scope, challenge, 6, output_6);
+        emit(enabler * public_logup_mask) relation_challenge_word(
             verifier_id, public_scope, challenge, 6, output_6,
         );
-        emit(air_uses) word(verifier_id, air_scope, challenge, 7, output_7);
-        emit(enabler * public_logup_mask) word(
+        emit(air_uses) relation_challenge_word(verifier_id, air_scope, challenge, 7, output_7);
+        emit(enabler * public_logup_mask) relation_challenge_word(
             verifier_id, public_scope, challenge, 7, output_7,
         );
 
@@ -294,48 +252,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator with verifier-owned mode and scope values.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    transcript_relations: &TranscriptStateRelations,
-    challenge_relations: &RelationChallengeRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        air_scope: BaseField::from(AIR_EVALUATION_CHALLENGE_SCOPE),
-        public_scope: BaseField::from(VM_PUBLIC_LOGUP_CHALLENGE_SCOPE),
-        relations: RelationChallengeComponentRelations::new(
-            transcript_relations,
-            challenge_relations,
-        ),
-    }
-}
-
-/// Generate transcript-draw consumers and scoped word producers.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    transcript_relations: &TranscriptStateRelations,
-    challenge_relations: &RelationChallengeRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        BaseField::from(AIR_EVALUATION_CHALLENGE_SCOPE),
-        BaseField::from(VM_PUBLIC_LOGUP_CHALLENGE_SCOPE),
-        &RelationChallengeComponentRelations::new(transcript_relations, challenge_relations),
-    )
-}
 
 /// Materializes the trusted relation-challenge draws for the selected lanes.
 pub fn push_relation_challenges(
@@ -462,11 +378,13 @@ impl std::error::Error for RelationChallengeError {}
 
 #[cfg(test)]
 mod tests {
+    use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
+    use stwo::core::fields::qm31::QM31;
     use stwo::core::pcs::TreeVec;
     use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
@@ -507,25 +425,14 @@ mod tests {
         if tamper_inactive {
             table.output_0[0] = 1;
         }
-        let transcript_relations = TranscriptStateRelations::dummy();
-        let challenge_relations = RelationChallengeRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let preprocessed = preprocessing.gen_columns();
         let trace = table.into_witness();
-        let (interaction, claimed_sum) = gen_interaction_trace(
-            &trace,
-            &preprocessed,
-            kind,
-            &transcript_relations,
-            &challenge_relations,
-        );
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
         let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|column| column.interpolate());
-        let eval = eval_for_proof_kind(
-            preprocessing.log_size(),
-            kind,
-            &transcript_relations,
-            &challenge_relations,
-        );
+        let eval = eval(preprocessing.log_size(), kind, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(preprocessing.log_size()),
@@ -555,21 +462,19 @@ mod tests {
         .expect("fixture challenge draws materialize");
 
         let mut channel = Poseidon2M31Channel::default();
-        let transcript_relations = TranscriptStateRelations::draw(&mut channel);
-        let challenge_relations = RelationChallengeRelations::draw(&mut channel);
+        let relations = UniversalRelations::draw(&mut channel);
         let (_, component_sum) = gen_interaction_trace(
             &table.into_witness(),
             &preprocessing.gen_columns(),
             ProofKind::SegmentLeaf,
-            &transcript_relations,
-            &challenge_relations,
+            &relations,
         );
         component_sum
-            + transcript_source_terms(&preprocessing, &execution, &transcript_relations)
+            + transcript_source_terms(&preprocessing, &execution, &relations)
             + challenge_consumer_terms(
                 &preprocessing,
                 &execution,
-                &challenge_relations,
+                &relations,
                 swap_verifier,
                 omit_first_consumer,
             )
@@ -578,7 +483,7 @@ mod tests {
     fn transcript_source_terms(
         preprocessing: &RelationChallengePreprocessed,
         execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
-        relations: &TranscriptStateRelations,
+        relations: &UniversalRelations,
     ) -> QM31 {
         preprocessing
             .rows
@@ -597,7 +502,7 @@ mod tests {
                     M31::from(row.arg[3]),
                 ];
                 tuple.extend(draw.map(|word| M31::from(word.as_u32())));
-                let denominator: QM31 = relations.draw_output.combine(&tuple);
+                let denominator: QM31 = relations.transcript_draw_output.combine(&tuple);
                 sum + denominator.inverse()
             })
     }
@@ -605,7 +510,7 @@ mod tests {
     fn challenge_consumer_terms(
         preprocessing: &RelationChallengePreprocessed,
         execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
-        relations: &RelationChallengeRelations,
+        relations: &UniversalRelations,
         swap_verifier: bool,
         omit_first_consumer: bool,
     ) -> QM31 {
@@ -640,7 +545,7 @@ mod tests {
                     .flatten()
                     .flat_map(|scope| {
                         draw.into_iter().enumerate().map(move |(word_index, word)| {
-                            let denominator: QM31 = relations.word.combine(&[
+                            let denominator: QM31 = relations.relation_challenge_word.combine(&[
                                 M31::from(verifier_id),
                                 M31::from(scope),
                                 M31::from(row.challenge),

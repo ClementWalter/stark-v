@@ -10,14 +10,11 @@ use core::fmt;
 
 use air::digest::M31Word;
 use stwo::core::ColumnVec;
-use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
-use stwo_constraint_framework::relation;
 
 use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
@@ -25,9 +22,7 @@ use super::control_air::{
 };
 use super::fixed_columns::fixed_columns;
 use super::transcript::{HashPurpose, RecordingTranscriptBackend, TranscriptTrace};
-use super::transcript_binding_air::{
-    TranscriptBindingRelations, TranscriptCallPreprocessed, UniversalTranscriptWitness,
-};
+use super::transcript_binding_air::{TranscriptCallPreprocessed, UniversalTranscriptWitness};
 use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError};
 use super::transcript_program::{TranscriptEffect, VerifierTranscriptExecution};
 use super::wire::ProofKind;
@@ -35,34 +30,6 @@ use super::wire::ProofKind;
 const RATE: usize = 8;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-// Persistent digest state: verifier, operation boundary, and eight words.
-relation!(TranscriptDigestStateRelation, 10);
-// One protocol draw: verifier, control coordinates, and eight output words.
-relation!(TranscriptDrawOutputRelation, 15);
-
-/// Relations connecting frame state to downstream verifier gadgets.
-#[derive(Clone)]
-pub struct TranscriptStateRelations {
-    pub digest_state: TranscriptDigestStateRelation,
-    pub draw_output: TranscriptDrawOutputRelation,
-}
-
-impl TranscriptStateRelations {
-    pub fn dummy() -> Self {
-        Self {
-            digest_state: TranscriptDigestStateRelation::dummy(),
-            draw_output: TranscriptDrawOutputRelation::dummy(),
-        }
-    }
-
-    pub fn draw(channel: &mut impl Channel) -> Self {
-        Self {
-            digest_state: TranscriptDigestStateRelation::draw(channel),
-            draw_output: TranscriptDrawOutputRelation::draw(channel),
-        }
-    }
-}
 
 /// Universal frame layout derived from the exact call preprocessing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -251,33 +218,12 @@ fn append_layout_rows(
     Ok(())
 }
 
-/// Relation instances used by the macro-generated frame-state component.
-#[derive(Clone)]
-pub struct TranscriptFrameStateRelations {
-    pub frame_output: super::transcript_binding_air::TranscriptFrameOutputRelation,
-    pub draw_output: TranscriptDrawOutputRelation,
-    pub digest_state: TranscriptDigestStateRelation,
-    pub frame_word: super::transcript_binding_air::TranscriptFrameWordRelation,
-}
-
-impl TranscriptFrameStateRelations {
-    /// Combine binding and state relation instances for one universal proof.
-    pub fn new(binding: &TranscriptBindingRelations, state: &TranscriptStateRelations) -> Self {
-        Self {
-            frame_output: binding.frame_output.clone(),
-            draw_output: state.draw_output.clone(),
-            digest_state: state.digest_state.clone(),
-            frame_word: binding.frame_word.clone(),
-        }
-    }
-}
-
 stwo_macros::define_air_fns! {
     max_degree: 3,
     embedded: [],
     embedded_component: true,
     embedded_enabler_boolean: false,
-    embedded_relations: crate::transcript_state_air::TranscriptFrameStateRelations,
+    embedded_relations: crate::universal_relations::UniversalRelations,
     logup_batch: 2,
     embedded_preprocessed: {
         row_mask: "recursion_transcript_state_row_mask",
@@ -295,12 +241,16 @@ stwo_macros::define_air_fns! {
         state_produce_multiplicity: "recursion_transcript_state_produce_multiplicity",
         draw_output_mask: "recursion_transcript_state_draw_output_mask",
     },
-    embedded_params: [segment_active, binary_active],
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+    },
 
-    relation frame_output(10);
-    relation draw_output(15);
-    relation digest_state(10);
-    relation frame_word(4);
+    relation transcript_frame_output(10);
+    relation transcript_draw_output(15);
+    relation transcript_digest_state(10);
+    relation transcript_frame_word(4);
 
     fn transcript_frame_state(
         input_0, input_1, input_2, input_3,
@@ -342,34 +292,34 @@ stwo_macros::define_air_fns! {
         constrain active * initial_mask * input_6;
         constrain active * initial_mask * input_7;
 
-        consume(active) frame_output(
+        consume(active) transcript_frame_output(
             verifier_id, hash_id,
             output_0, output_1, output_2, output_3,
             output_4, output_5, output_6, output_7,
         );
-        emit(active * draw_output_mask) draw_output(
+        emit(active * draw_output_mask) transcript_draw_output(
             verifier_id, sequence, tag, arg_0, arg_1, arg_2, arg_3,
             output_0, output_1, output_2, output_3,
             output_4, output_5, output_6, output_7,
         );
-        consume(active * state_consume_mask) digest_state(
+        consume(active * state_consume_mask) transcript_digest_state(
             verifier_id, input_state_key,
             input_0, input_1, input_2, input_3,
             input_4, input_5, input_6, input_7,
         );
-        emit(active * state_produce_multiplicity) digest_state(
+        emit(active * state_produce_multiplicity) transcript_digest_state(
             verifier_id, output_state_key,
             output_0, output_1, output_2, output_3,
             output_4, output_5, output_6, output_7,
         );
-        emit(active) frame_word(verifier_id, hash_id, 0, input_0);
-        emit(active) frame_word(verifier_id, hash_id, 1, input_1);
-        emit(active) frame_word(verifier_id, hash_id, 2, input_2);
-        emit(active) frame_word(verifier_id, hash_id, 3, input_3);
-        emit(active) frame_word(verifier_id, hash_id, 4, input_4);
-        emit(active) frame_word(verifier_id, hash_id, 5, input_5);
-        emit(active) frame_word(verifier_id, hash_id, 6, input_6);
-        emit(active) frame_word(verifier_id, hash_id, 7, input_7);
+        emit(active) transcript_frame_word(verifier_id, hash_id, 0, input_0);
+        emit(active) transcript_frame_word(verifier_id, hash_id, 1, input_1);
+        emit(active) transcript_frame_word(verifier_id, hash_id, 2, input_2);
+        emit(active) transcript_frame_word(verifier_id, hash_id, 3, input_3);
+        emit(active) transcript_frame_word(verifier_id, hash_id, 4, input_4);
+        emit(active) transcript_frame_word(verifier_id, hash_id, 5, input_5);
+        emit(active) transcript_frame_word(verifier_id, hash_id, 6, input_6);
+        emit(active) transcript_frame_word(verifier_id, hash_id, 7, input_7);
 
         return (
             output_0, output_1, output_2, output_3,
@@ -379,41 +329,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-/// Construct the generated evaluator with verifier-owned mode selectors.
-pub fn eval_for_proof_kind(
-    log_size: u32,
-    proof_kind: ProofKind,
-    binding_relations: &TranscriptBindingRelations,
-    state_relations: &TranscriptStateRelations,
-) -> Eval {
-    Eval {
-        log_size,
-        segment_active: BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        binary_active: BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        relations: TranscriptFrameStateRelations::new(binding_relations, state_relations),
-    }
-}
-
-/// Generate all frame-state interaction entries from the macro-defined frame.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    proof_kind: ProofKind,
-    binding_relations: &TranscriptBindingRelations,
-    state_relations: &TranscriptStateRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    component::witness::gen_interaction_trace(
-        trace,
-        preprocessed,
-        BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf)),
-        BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode)),
-        &TranscriptFrameStateRelations::new(binding_relations, state_relations),
-    )
-}
 
 /// Materializes frame inputs and verified rate outputs for the active lanes.
 pub fn push_frame_states(
