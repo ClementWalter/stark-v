@@ -3515,42 +3515,14 @@ fn recursion_pcs_profile(
     profile: &FrozenProtocolProfile,
 ) -> Result<PcsDeepProfile, UniversalWitnessError> {
     let program = profile.recursion_program();
-    let log_blowup_factor = profile
-        .manifest()
-        .recursion_pcs()
-        .config()
-        .fri_config
-        .log_blowup_factor;
-    let mut offsets = program
-        .column_log_sizes()
-        .iter()
-        .map(|columns| vec![Vec::new(); columns.len()])
-        .collect::<Vec<_>>();
-    for (coordinate, offset) in program
-        .sample_coordinates()
-        .iter()
-        .zip(program.sample_point_offsets())
-    {
-        offsets[coordinate.tree][coordinate.column].push(*offset);
-    }
-    PcsDeepProfile::new(
-        program
-            .column_log_sizes()
-            .iter()
-            .map(|tree| {
-                tree.iter()
-                    .map(|log_size| log_size + log_blowup_factor)
-                    .collect::<Vec<_>>()
-            })
-            .collect(),
-        offsets,
+    let fri_config = profile.manifest().recursion_pcs().config().fri_config;
+    PcsDeepProfile::from_air_metadata(
+        program.column_log_sizes(),
+        program.sample_coordinates(),
+        program.sample_point_offsets(),
+        fri_config.log_blowup_factor,
         profile.manifest().recursion_shape().lifting_log_size(),
-        profile
-            .manifest()
-            .recursion_pcs()
-            .config()
-            .fri_config
-            .n_queries,
+        fri_config.n_queries,
     )
     .map_err(|error| stage("recursion PCS circuit profile", error))
 }

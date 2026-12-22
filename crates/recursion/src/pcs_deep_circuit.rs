@@ -177,7 +177,8 @@ impl PcsDeepProfile {
         )
     }
 
-    fn from_air_metadata(
+    /// Derives the quotient layout from AIR samples listed in transcript order.
+    pub(crate) fn from_air_metadata(
         column_log_sizes: &stwo::core::pcs::TreeVec<Vec<u32>>,
         sample_coordinates: &[SampleCoordinate],
         sample_point_offsets: &[CirclePointIndex],
@@ -1079,5 +1080,108 @@ mod tests {
                 .nonzero_output_count(),
             0
         );
+    }
+
+    /// Columns of several heights in four trees. Two-point columns sit below
+    /// and at the lifting size, and two columns have no sample.
+    fn mixed_profile(lifting_log_size: u32, points: [CirclePointIndex; 2]) -> PcsDeepProfile {
+        let one = || vec![CirclePointIndex::zero()];
+        let two = || points.to_vec();
+        PcsDeepProfile::new(
+            vec![
+                vec![lifting_log_size, 4, 7],
+                vec![3, 9, lifting_log_size, 6],
+                vec![lifting_log_size - 1, 4],
+                vec![lifting_log_size],
+            ],
+            vec![
+                vec![one(), Vec::new(), one()],
+                vec![one(), Vec::new(), two(), two()],
+                vec![two(), one()],
+                vec![one()],
+            ],
+            lifting_log_size,
+            4,
+        )
+        .expect("mixed DEEP profile is valid")
+    }
+
+    /// Mask offsets of a two-point column in both orders.
+    fn point_pairs(lifting_log_size: u32) -> [[CirclePointIndex; 2]; 2] {
+        let step = CanonicCoset::new(lifting_log_size - 1).step_size();
+        [
+            [-step, CirclePointIndex::zero()],
+            [CirclePointIndex::zero(), step],
+        ]
+    }
+
+    #[rstest]
+    fn circuit_matches_stwo_for_columns_of_mixed_heights(
+        #[values(10, 12, 20)] lifting_log_size: u32,
+        #[values(0, 1)] order: usize,
+    ) {
+        let profile = mixed_profile(lifting_log_size, point_pairs(lifting_log_size)[order]);
+        let sampled_values = (0..profile.sample_count as u32)
+            .map(|index| secure(1_009 + 97 * index * index))
+            .collect::<Vec<_>>();
+        let queried_values = (0..(profile.column_count * profile.query_count) as u32)
+            .map(|index| BaseField::from(2_003 + 89 * index * index))
+            .collect::<Vec<_>>();
+        let (oods_seed, randomness) = (secure(37), secure(53));
+        // High bits lie above the domain, and one query repeats.
+        let raw_queries = [0_u32, 0x7fff_fffe, 0x1234_5678, 0x1234_5678]
+            .map(|raw| M31Word::try_from(raw).expect("raw query is canonical"));
+        let answers = native_answers(
+            &profile,
+            &sampled_values,
+            &queried_values,
+            oods_seed,
+            randomness,
+            &raw_queries,
+        );
+        let circuit = build_pcs_deep_circuit(
+            &profile,
+            PcsDeepWitness {
+                active: true,
+                sampled_values: &sampled_values,
+                queried_values: &queried_values,
+                oods_seed: oods_seed.to_m31_array().map(M31Word::from),
+                deep_randomness: randomness.to_m31_array().map(M31Word::from),
+                raw_queries: &raw_queries,
+                answers: &answers,
+            },
+        )
+        .expect("mixed DEEP circuit is constructible");
+        assert_eq!(circuit.nonzero_output_count(), 0);
+    }
+
+    #[rstest]
+    #[case::canonical([(0, 0), (0, 1), (1, 0)], None)]
+    #[case::columns_swapped(
+        [(1, 0), (0, 0), (0, 1)],
+        Some(PcsDeepCircuitError::AirSampleOrderMismatch { index: 1 })
+    )]
+    #[case::points_swapped(
+        [(0, 1), (0, 0), (1, 0)],
+        Some(PcsDeepCircuitError::AirSamplePointOrderMismatch { index: 0, expected: 0, actual: 1 })
+    )]
+    fn air_samples_must_come_in_transcript_order(
+        #[case] samples: [(usize, usize); 3],
+        #[case] expected: Option<PcsDeepCircuitError>,
+    ) {
+        let coordinates = samples.map(|(column, point)| SampleCoordinate {
+            tree: 0,
+            column,
+            point,
+        });
+        let result = PcsDeepProfile::from_air_metadata(
+            &TreeVec::new(vec![vec![3, 3]]),
+            &coordinates,
+            &[CirclePointIndex::zero(); 3],
+            1,
+            4,
+            1,
+        );
+        assert_eq!(result.err(), expected);
     }
 }

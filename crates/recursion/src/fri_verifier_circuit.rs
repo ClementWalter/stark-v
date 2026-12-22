@@ -943,10 +943,13 @@ mod tests {
     use num_traits::One;
     use rstest::rstest;
     use stwo::core::circle::Coset;
-    use stwo::core::fri::{fold_circle_into_line, fold_coset};
+    use stwo::core::fri::{fold_circle_into_line, fold_coset, fold_line};
     use stwo::core::poly::circle::{CanonicCoset, CircleDomain};
     use stwo::core::poly::line::{LineDomain, LinePoly};
     use stwo::core::utils::bit_reverse_index;
+    use stwo::prover::backend::CpuBackend;
+    use stwo::prover::line::LineEvaluation;
+    use stwo::prover::poly::circle::CircleCoefficients;
 
     use super::*;
 
@@ -1235,5 +1238,142 @@ mod tests {
                 .nonzero_output_count(),
             0
         );
+    }
+
+    /// A deterministic stream of field elements.
+    fn field_stream(mut state: u64) -> impl FnMut() -> M31 {
+        move || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            M31::from((state >> 34) as u32)
+        }
+    }
+
+    /// Raw words with set high bits, both domain ends and one duplicate.
+    const CODEWORD_QUERIES: [u32; 6] = [0, 0x7fff_fffe, 0x1234_5678, 8191, 0x1234_5678, 77];
+
+    /// A low-degree codeword that stwo folds over the whole domain, opened at
+    /// `CODEWORD_QUERIES`. The last layer is stwo's own interpolation.
+    fn codeword_fixture(
+        lifting_log_size: u32,
+        log_blowup: u32,
+        last_layer_bound: u32,
+        widths: Vec<u32>,
+    ) -> Fixture {
+        let profile = FriVerifierProfile::new(
+            lifting_log_size,
+            log_blowup,
+            last_layer_bound,
+            widths,
+            CODEWORD_QUERIES.len(),
+        )
+        .expect("codeword FRI profile is valid");
+        let mut next = field_stream(0x1234_5678_9abc_def1);
+        let circle_domain = CanonicCoset::new(lifting_log_size).circle_domain();
+        let coordinates: [Vec<BaseField>; 4] = core::array::from_fn(|_| {
+            let coefficients = (0..1 << (lifting_log_size - log_blowup))
+                .map(|_| next())
+                .collect::<Vec<_>>();
+            CircleCoefficients::<CpuBackend>::new(coefficients)
+                .evaluate(circle_domain)
+                .values
+        });
+        let mut evaluation = (0..1 << lifting_log_size)
+            .map(|index| {
+                SecureField::from_m31_array(core::array::from_fn(|limb| coordinates[limb][index]))
+            })
+            .collect::<Vec<_>>();
+        let alphas = profile
+            .fold_steps
+            .iter()
+            .map(|_| SecureField::from_m31_array(core::array::from_fn(|_| next())))
+            .collect::<Vec<_>>();
+        let word = |value: u32| M31Word::try_from(value).expect("query value is canonical");
+        let queries = CODEWORD_QUERIES.map(|raw| raw & ((1 << lifting_log_size) - 1));
+        let deep_answers = queries
+            .iter()
+            .map(|&query| evaluation[query as usize])
+            .collect();
+        let mut values = Vec::new();
+        let mut positions = Vec::new();
+        let mut offsets = Vec::new();
+        let mut line_domain = LineDomain::new(Coset::half_odds(lifting_log_size - 1));
+        let mut folded_bits = 0;
+        for (layer, &fold_step) in profile.fold_steps.iter().enumerate() {
+            let width = 1_u32 << fold_step;
+            let layer_positions = queries.map(|query| query >> folded_bits);
+            values.push(
+                layer_positions
+                    .iter()
+                    .flat_map(|position| {
+                        let start = (position & !(width - 1)) as usize;
+                        evaluation[start..start + width as usize].to_vec()
+                    })
+                    .collect(),
+            );
+            positions.push(layer_positions.map(word).to_vec());
+            offsets.push(
+                layer_positions
+                    .map(|position| word(position & (width - 1)))
+                    .to_vec(),
+            );
+            let mut alpha = alphas[layer];
+            for fold in 0..fold_step {
+                if layer == 0 && fold == 0 {
+                    evaluation = fold_circle_into_line(&evaluation, circle_domain, alpha);
+                } else {
+                    (line_domain, evaluation) = fold_line(&evaluation, line_domain, alpha);
+                }
+                alpha = alpha * alpha;
+            }
+            folded_bits += fold_step;
+        }
+        let mut coefficients =
+            LineEvaluation::<CpuBackend>::new(line_domain, evaluation.into_iter().collect())
+                .interpolate()
+                .into_ordered_coefficients();
+        let high = coefficients.split_off(profile.last_layer_coefficient_count);
+        assert!(
+            high.iter().all(Zero::is_zero),
+            "the folded codeword keeps its degree bound"
+        );
+        Fixture {
+            profile,
+            deep_answers,
+            values,
+            alphas,
+            raw_queries: CODEWORD_QUERIES.map(word).to_vec(),
+            positions,
+            offsets,
+            last_positions: queries.map(|query| word(query >> folded_bits)).to_vec(),
+            coefficients: LinePoly::from_ordered_coefficients(coefficients).to_vec(),
+        }
+    }
+
+    #[rstest]
+    #[case::binary_folds(9, 1, 3, vec![2, 2, 2, 2, 2])]
+    #[case::mixed_widths(13, 1, 2, vec![16, 16, 4])]
+    #[case::constant_last_layer(14, 2, 0, vec![16, 16, 16])]
+    fn circuit_accepts_a_codeword_folded_by_stwo(
+        #[case] lifting_log_size: u32,
+        #[case] log_blowup: u32,
+        #[case] last_layer_bound: u32,
+        #[case] widths: Vec<u32>,
+    ) {
+        let fixture = codeword_fixture(lifting_log_size, log_blowup, last_layer_bound, widths);
+        assert_eq!(fixture.circuit().nonzero_output_count(), 0);
+    }
+
+    #[rstest]
+    fn changed_sibling_of_any_query_breaks_a_codeword(
+        #[values(0, 1, 2)] layer: usize,
+        #[values(0, 1, 5)] query: usize,
+    ) {
+        let mut fixture = codeword_fixture(13, 1, 2, vec![16, 16, 4]);
+        let selected = fixture.offsets[layer][query].as_u32() as usize;
+        let width = fixture.profile.fold_widths[layer];
+        fixture.values[layer][query * width + (selected ^ 1)] += SecureField::one();
+        assert_ne!(fixture.circuit().nonzero_output_count(), 0);
     }
 }
