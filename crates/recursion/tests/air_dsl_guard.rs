@@ -2,8 +2,9 @@
 //!
 //! The universal owners come from the roster itself; the inner VM roster is
 //! fixed here together with its source owners. Parsing those owners as Rust
-//! syntax keeps handwritten evaluators, standalone table macros, and wrapper
-//! macros from re-entering either recursive branch.
+//! syntax keeps handwritten evaluators, standalone table macros, wrapper
+//! macros, and hand-indexed fixed columns from re-entering either recursive
+//! branch.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -33,7 +34,13 @@ struct SourceInspection {
     standalone_table_macro_count: usize,
     wrapper_macro_count: usize,
     unexpected_item_macros: Vec<String>,
+    column_position_constants: Vec<String>,
+    handwritten_schedule_rows: Vec<String>,
+    raw_column_types: Vec<&'static str>,
 }
+
+/// SIMD storage that only the generic fixed-column transposition may fill.
+const RAW_COLUMN_TYPES: [&str; 2] = ["AlignedVec", "BaseColumn"];
 
 const VM_INVENTORY: [ComponentOwner; 27] = [
     ComponentOwner {
@@ -552,7 +559,13 @@ fn inspect_source(relative_path: &str) -> SourceInspection {
         .unwrap_or_else(|error| panic!("failed to read {}: {error}", path.display()));
     let syntax = syn::parse_file(&source)
         .unwrap_or_else(|error| panic!("failed to parse {}: {error}", path.display()));
-    let mut inspection = SourceInspection::default();
+    let mut inspection = SourceInspection {
+        raw_column_types: RAW_COLUMN_TYPES
+            .into_iter()
+            .filter(|name| source.contains(name))
+            .collect(),
+        ..SourceInspection::default()
+    };
     inspect_items(&syntax.items, &mut inspection);
     inspection
 }
@@ -582,6 +595,19 @@ fn inspect_items(items: &[Item], inspection: &mut SourceInspection) {
                 }
             }
             Item::Macro(item_macro) => inspect_macro(item_macro, inspection),
+            // Column positions follow from the DSL's declaration order.
+            Item::Const(item_const) if item_const.ident.to_string().contains("COLUMN") => {
+                inspection
+                    .column_position_constants
+                    .push(item_const.ident.to_string());
+            }
+            Item::Struct(item_struct)
+                if item_struct.ident.to_string().ends_with("PreprocessedRow") =>
+            {
+                inspection
+                    .handwritten_schedule_rows
+                    .push(item_struct.ident.to_string());
+            }
             Item::Mod(item_mod) => {
                 if let Some((_, nested)) = &item_mod.content {
                     inspect_items(nested, inspection);

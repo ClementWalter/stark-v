@@ -115,6 +115,32 @@ in source compiles to a column `c`, an emission into `cube`'s relation, and a
 row in `cube`'s table — wiring, table layout, and witness fill all from one
 line.
 
+## Fixed columns
+
+`embedded_preprocessed` is the only declaration of a component's trusted
+schedule. Each entry binds a parameter of the AIR function to a preprocessed
+column ID; repeated columns are declared once, with `{}` as the index:
+
+```rust
+embedded_preprocessed: {
+    row_mask: "leaf_row_mask",
+    control_arg: ["leaf_control_arg_{}"; 4],
+    chunk: [{
+        source_mask: "leaf_chunk_{}_source_mask",
+        constant: "leaf_chunk_{}_constant",
+    }; 8],
+},
+```
+
+The function body reads the flat parameters `row_mask`, `control_arg_0`,
+`chunk_0_source_mask`, and so on. For a function `leaf`, the macro also
+generates `LeafFixedRow` with the fields `row_mask: u32`,
+`control_arg: [u32; 4]` and `chunk: [LeafFixedChunk; 8]`. A schedule is a list
+of such rows, and `recursion::fixed_columns` transposes it into zero-padded
+columns in declaration order. `LeafFixedRow::COLUMNS` holds the position of
+every column for code that reads the preprocessed trace directly. No other
+source states a column position.
+
 ## Relation to the current DSL
 
 `define_air!` provides the table-schema path for common relations, preprocessed
