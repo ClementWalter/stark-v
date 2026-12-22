@@ -575,13 +575,16 @@ fn constrain_relation_field_bounds(
         claim_layout::INPUT_WORD_COUNT_START,
         claim_layout::OUTPUT_LENGTH_ADDRESS_START,
         claim_layout::OUTPUT_DATA_ADDRESS_START,
-        claim_layout::OUTPUT_LENGTH_START,
         claim_layout::HEADER_OUTPUT_WORD_COUNT_START,
         claim_layout::output_word_count_start(shape),
     ] {
         constrain_canonical_m31_u32(builder, gate, claim, start);
     }
     constrain_canonical_m31_u32(builder, gate, claim, claim_layout::INPUT_LENGTH_START);
+    // Below 2^30 the length equation of the output holds over the integers.
+    let output_length_bits =
+        constrain_canonical_m31_u32(builder, gate, claim, claim_layout::OUTPUT_LENGTH_START);
+    constrain_zero(builder, gate, output_length_bits[30].clone());
     let mut clock_bits = u32_bits(builder, gate, claim, claim_layout::CLOCK_START);
     // MAX_SEGMENT_CLOCK is all ones below this bit.
     for bit in &clock_bits[MAX_SEGMENT_CLOCK.count_ones() as usize..] {

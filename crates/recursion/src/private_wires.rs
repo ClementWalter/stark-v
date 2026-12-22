@@ -190,3 +190,19 @@ fn a_vm_claim_frees_only_the_wires_of_absent_slots(
         expected
     );
 }
+
+/// One data word cannot carry `p - 1` bytes, whatever padding is claimed.
+#[test]
+fn an_output_length_does_not_wrap_around_the_field() {
+    let mut data = public_data();
+    let io = &mut data.io_entries;
+    io.output_data_addr += 2;
+    io.output_len = stwo::core::fields::m31::P - 1;
+    io.output_words[0].value = io.output_len;
+    let circuit = claim_circuit(&data);
+    let private = claim_private_wires(&circuit);
+    assert!(!private.windows(2).any(|pair| accepts(
+        circuit.circuit(),
+        &[(pair[0], SecureField::one()), (pair[1], SecureField::one())]
+    )));
+}
