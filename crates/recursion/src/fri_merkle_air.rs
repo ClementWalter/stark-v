@@ -2624,4 +2624,215 @@ mod tests {
                     + root_denominator.inverse()
             })
     }
+
+    /// FRI layer trees committed by STWO's own Merkle prover, with packed
+    /// leaves, checked through the leaf, node, anchor and path relations.
+    mod stwo_openings {
+        use stwo::core::vcs_lifted::verifier::LOG_PACKED_LEAF_SIZE;
+        use stwo::prover::backend::CpuBackend;
+        use stwo::prover::vcs_lifted::prover::MerkleProverLifted;
+
+        use super::*;
+
+        const QUERY_COUNT: usize = 4;
+        const LIFTING_LOG_SIZE: u32 = 8;
+        /// The folds of the two layers: subsets of 16, then of 8 evaluations.
+        const FOLD_STEPS: [u32; FRI_LAYER_COUNT] = [4, 3];
+        /// Raw transcript words whose low eight bits are 37, 180, 180 and 215.
+        const RAW_QUERIES: [u16; QUERY_COUNT] = [0x0525, 0x01b4, 0x7fb4, 0x00d7];
+
+        fn pcs_parameters() -> PcsParameters {
+            PcsParameters {
+                fri_n_queries: M31Word::from(QUERY_COUNT as u16),
+                ..super::pcs_parameters()
+            }
+        }
+
+        fn shape() -> FixedProofShape<TABLE_COUNT, TREE_COUNT, FRI_LAYER_COUNT> {
+            FixedProofShape {
+                queried_value_count: M31Word::from((TABLE_COUNT * QUERY_COUNT) as u16),
+                trace_path_count: M31Word::from((TREE_COUNT * QUERY_COUNT) as u16),
+                raw_query_count: M31Word::from(QUERY_COUNT as u16),
+                ..super::shape()
+            }
+        }
+
+        fn plan(schema: VerifierSchema) -> VerifierControlPlan {
+            let spec = VerifierProgramSpec::new(schema, 1, 1, 1, 1)
+                .expect("fixture verifier program is valid");
+            VerifierControlPlan::new(spec, pcs_parameters(), &shape())
+                .expect("fixture verifier plan is valid")
+        }
+
+        fn preprocessing() -> (FriMerklePreprocessed, QueryPositionPreprocessed) {
+            let fri = FriMerklePreprocessed::new(
+                &plan(VerifierSchema::Vm),
+                &shape(),
+                &plan(VerifierSchema::Poseidon2),
+                &shape(),
+                &plan(VerifierSchema::Recursion),
+                &shape(),
+            )
+            .expect("fixture FRI Merkle geometry is valid");
+            let pcs = pcs_parameters()
+                .validate()
+                .expect("fixture PCS parameters are valid");
+            let query = QueryPositionPreprocessed::new(pcs, &shape(), pcs, &shape(), pcs, &shape())
+                .expect("fixture query geometry is valid");
+            (fri, query)
+        }
+
+        fn canonical(hash: Poseidon2M31Hash) -> Digest8 {
+            Digest8::try_from(hash.0).expect("Poseidon2 output words are canonical M31")
+        }
+
+        /// One FRI layer committed by STWO's Merkle prover, four evaluations a leaf.
+        struct StwoLayer {
+            values: Vec<QM31>,
+            root: Poseidon2M31Hash,
+            /// `nodes[level][index]`, packed leaves at level zero, the root left out.
+            nodes: Vec<Vec<Poseidon2M31Hash>>,
+        }
+
+        /// Commits the layer as STWO's FRI prover does: coordinate columns,
+        /// packed leaves, and an opening that carries no column.
+        fn stwo_layer(layer: usize) -> StwoLayer {
+            let log_size = LIFTING_LOG_SIZE - FOLD_STEPS[..layer].iter().sum::<u32>();
+            let values = (0..1_u32 << log_size)
+                .map(|row| {
+                    let seed = 100_000 * (layer as u32 + 1) + 4 * row;
+                    QM31::from_u32_unchecked(seed, seed + 1, seed + 2, seed + 3)
+                })
+                .collect::<Vec<_>>();
+            let coordinates: [Vec<BaseField>; 4] = core::array::from_fn(|coordinate| {
+                values
+                    .iter()
+                    .map(|value| value.to_m31_array()[coordinate])
+                    .collect()
+            });
+            let packed_log_size = log_size - LOG_PACKED_LEAF_SIZE;
+            let committed = MerkleProverLifted::<CpuBackend, Poseidon2M31MerkleHasher>::commit(
+                coordinates.iter().collect(),
+                packed_log_size,
+                LOG_PACKED_LEAF_SIZE,
+            );
+            let every_leaf = (0..1_usize << packed_log_size).collect::<Vec<_>>();
+            let (_, opening) = committed.decommit(&every_leaf, Vec::new());
+            StwoLayer {
+                values,
+                root: committed.root(),
+                nodes: opening
+                    .aux
+                    .all_node_values
+                    .iter()
+                    .map(|level| (0..level.len()).map(|index| level[&index]).collect())
+                    .collect(),
+            }
+        }
+
+        /// What STWO's FRI verifier reads of each layer for the raw queries:
+        /// the whole subset a folded query falls in, and the path above it.
+        fn opening_set() -> FriMerkleOpeningSet {
+            let layers = FOLD_STEPS
+                .iter()
+                .enumerate()
+                .map(|(layer, fold_step)| {
+                    let stwo = stwo_layer(layer);
+                    let folded = FOLD_STEPS[..layer].iter().sum::<u32>();
+                    // A subset fills whole packed leaves; its path starts above them.
+                    let local_height = (fold_step - LOG_PACKED_LEAF_SIZE) as usize;
+                    let queries = RAW_QUERIES
+                        .map(|raw| {
+                            let position = usize::from(raw) & ((1 << LIFTING_LOG_SIZE) - 1);
+                            let subset = position >> folded >> fold_step;
+                            FriMerkleQueryOpening {
+                                values: stwo.values[subset << fold_step..(subset + 1) << fold_step]
+                                    .iter()
+                                    .map(|value| Qm31Wire::from(*value))
+                                    .collect(),
+                                path: stwo.nodes[local_height..]
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(level, nodes)| canonical(nodes[(subset >> level) ^ 1]))
+                                    .collect(),
+                            }
+                        })
+                        .to_vec();
+                    FriMerkleLayerOpening {
+                        active_width: 1 << fold_step,
+                        commitment: canonical(stwo.root),
+                        queries,
+                    }
+                })
+                .collect();
+            FriMerkleOpeningSet {
+                raw_queries: RAW_QUERIES.map(M31Word::from).to_vec(),
+                layers,
+            }
+        }
+
+        /// Authenticates STWO's openings on both segment lanes and sums every
+        /// LogUp term against what the rest of the verifier holds; `differ`
+        /// changes what it holds for the first lane.
+        fn relation_sum(differ: fn(&mut FriMerkleOpeningSet)) -> QM31 {
+            let (preprocessing, query_preprocessing) = preprocessing();
+            let opening = opening_set();
+            let mut leaf = FriMerkleLeafTable::new();
+            let mut node = FriMerkleNodeTable::new();
+            let mut anchor = FriMerkleAnchorTable::new();
+            let mut path = MerklePathTable::new();
+            let mut poseidon2 = Poseidon2Table::new();
+            push_fri_merkle_authentication(
+                &mut leaf,
+                &mut node,
+                &mut anchor,
+                &mut path,
+                &mut poseidon2,
+                &preprocessing,
+                &query_preprocessing,
+                UniversalFriMerkleWitness::Segment {
+                    vm: &opening,
+                    poseidon2: &opening,
+                },
+            )
+            .expect("STWO's openings reach STWO's roots");
+            let mut held = opening.clone();
+            differ(&mut held);
+            super::relation_sum(
+                ProofKind::SegmentLeaf,
+                Materialized {
+                    preprocessing,
+                    query_preprocessing,
+                    leaf,
+                    node,
+                    anchor,
+                    path,
+                    poseidon2,
+                    vm: held,
+                    poseidon2_opening: opening.clone(),
+                    left: opening.clone(),
+                    right: opening,
+                },
+            )
+        }
+
+        #[test]
+        fn an_stwo_opening_balances_against_the_stwo_roots() {
+            assert!(relation_sum(|_| ()).is_zero());
+        }
+
+        #[rstest]
+        #[case::value(|held: &mut FriMerkleOpeningSet| {
+            held.layers[0].queries[1].values[5] = held.layers[0].queries[1].values[6];
+        })]
+        #[case::position(|held: &mut FriMerkleOpeningSet| held.raw_queries[1] = held.raw_queries[0])]
+        #[case::root(|held: &mut FriMerkleOpeningSet| {
+            held.layers[0].commitment = held.layers[1].commitment;
+        })]
+        fn a_transcript_that_differs_from_the_opening_does_not_balance(
+            #[case] differ: fn(&mut FriMerkleOpeningSet),
+        ) {
+            assert!(!relation_sum(differ).is_zero());
+        }
+    }
 }

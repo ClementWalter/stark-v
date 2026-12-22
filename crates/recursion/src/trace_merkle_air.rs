@@ -1643,4 +1643,415 @@ mod tests {
             })
         );
     }
+
+    /// Openings from STWO's own Merkle prover, checked through the leaf and
+    /// path relations.
+    mod stwo_openings {
+        use stwo::core::pcs::utils::prepare_preprocessed_query_positions;
+        use stwo::prover::backend::CpuBackend;
+        use stwo::prover::vcs_lifted::prover::MerkleProverLifted;
+
+        use super::*;
+        use crate::merkle_path;
+
+        const QUERY_COUNT: usize = 4;
+        const QUERY_VALUE_COUNT: usize = TABLE_COUNT * QUERY_COUNT;
+        const LIFTING_LOG_SIZE: u32 = 8;
+        const LOG_BLOWUP: u32 = 1;
+        const MAX_DEPTH: usize = 8;
+        /// Raw transcript words whose low eight bits are 37, 180, 180 and 183.
+        const RAW_QUERIES: [usize; QUERY_COUNT] = [0x0525, 0x01b4, 0x7fb4, 0x00b7];
+        /// The tree and query that carry the single change.
+        const CHANGED_TREE: usize = 1;
+        const CHANGED_QUERY: usize = 1;
+        /// Flipping this position bit moves to another leaf pair in every tree.
+        const MOVE: usize = 1 << 3;
+        /// The path level whose sibling a forger replaces.
+        const CHANGED_LEVEL: u32 = 3;
+
+        /// What a forger changes in an opening that is otherwise STWO's own.
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Change {
+            Nothing,
+            /// One queried value.
+            Leaf,
+            /// One sibling digest on the way up.
+            Sibling,
+            /// The valid path of a neighboring leaf, used for this query.
+            Direction,
+            /// Another raw query than the transcript's, opened consistently.
+            Position,
+            /// The transcript commits to another root.
+            Root,
+        }
+
+        fn pcs_parameters() -> PcsParameters {
+            PcsParameters {
+                fri_n_queries: M31Word::from(QUERY_COUNT as u16),
+                ..super::pcs_parameters()
+            }
+        }
+
+        fn shape() -> FixedProofShape<TABLE_COUNT, TREE_COUNT, FRI_LAYER_COUNT> {
+            FixedProofShape {
+                queried_value_count: M31Word::from(QUERY_VALUE_COUNT as u16),
+                trace_path_count: M31Word::from((TREE_COUNT * QUERY_COUNT) as u16),
+                raw_query_count: M31Word::from(QUERY_COUNT as u16),
+                ..super::shape()
+            }
+        }
+
+        fn plan(schema: VerifierSchema) -> VerifierControlPlan {
+            let spec = VerifierProgramSpec::new(schema, 1, 1, 1, 1)
+                .expect("fixture verifier program is valid");
+            VerifierControlPlan::new(spec, pcs_parameters(), &shape())
+                .expect("fixture verifier plan is valid")
+        }
+
+        fn preprocessing() -> (TraceMerklePreprocessed, QueryPositionPreprocessed) {
+            let columns = column_log_sizes();
+            let trace = TraceMerklePreprocessed::new(
+                &plan(VerifierSchema::Vm),
+                &shape(),
+                &columns,
+                &plan(VerifierSchema::Poseidon2),
+                &shape(),
+                &columns,
+                &plan(VerifierSchema::Recursion),
+                &shape(),
+                &columns,
+            )
+            .expect("fixture trace Merkle geometry is valid");
+            let pcs = pcs_parameters()
+                .validate()
+                .expect("fixture PCS parameters are valid");
+            let query = QueryPositionPreprocessed::new(pcs, &shape(), pcs, &shape(), pcs, &shape())
+                .expect("fixture query geometry is valid");
+            (trace, query)
+        }
+
+        /// One tree committed by STWO's Merkle prover and opened at every leaf.
+        struct StwoTree {
+            root: Poseidon2M31Hash,
+            /// `values[column][position]`.
+            values: Vec<Vec<BaseField>>,
+            /// `nodes[level][index]`, leaves at level zero, the root left out.
+            nodes: Vec<Vec<Poseidon2M31Hash>>,
+        }
+
+        fn stwo_tree(tree: usize) -> StwoTree {
+            let columns = column_log_sizes()[tree]
+                .iter()
+                .enumerate()
+                .map(|(column, log_size)| {
+                    (0..1_u32 << (log_size + LOG_BLOWUP))
+                        .map(|row| {
+                            BaseField::from(
+                                100_000 * (tree as u32 + 1) + 10_000 * column as u32 + row,
+                            )
+                        })
+                        .collect::<Vec<_>>()
+                })
+                .collect::<Vec<_>>();
+            let height = shape().tree_heights[tree].as_u32();
+            let committed = MerkleProverLifted::<CpuBackend, Poseidon2M31MerkleHasher>::commit(
+                columns.iter().collect(),
+                height,
+                0,
+            );
+            let every_position = (0..1_usize << height).collect::<Vec<_>>();
+            let (values, opening) = committed.decommit(&every_position, columns.iter().collect());
+            StwoTree {
+                root: committed.root(),
+                values,
+                nodes: opening
+                    .aux
+                    .all_node_values
+                    .iter()
+                    .map(|level| (0..level.len()).map(|index| level[&index]).collect())
+                    .collect(),
+            }
+        }
+
+        /// The leaf a raw query opens in `tree`, as STWO's verifier derives it.
+        fn stwo_position(tree: usize, raw: usize) -> usize {
+            let position = raw & ((1 << LIFTING_LOG_SIZE) - 1);
+            if tree == 0 {
+                prepare_preprocessed_query_positions(
+                    &[position],
+                    LIFTING_LOG_SIZE,
+                    shape().tree_heights[0].as_u32(),
+                )[0]
+            } else {
+                position
+            }
+        }
+
+        /// The leaf rows of one opening, with the STWO data they were cut from.
+        struct Leaves {
+            trees: [StwoTree; TREE_COUNT],
+            /// `opened[tree][query]`: the leaf whose values and path are used.
+            opened: [[usize; QUERY_COUNT]; TREE_COUNT],
+            table: TraceMerkleLeafTable,
+            poseidon2: Poseidon2Table,
+            claims: Vec<TraceLeafClaim>,
+            preprocessing: TraceMerklePreprocessed,
+        }
+
+        /// Hashes STWO's queried values into the leaf table, for both segment lanes.
+        fn leaves(change: Change) -> Leaves {
+            let (preprocessing, query_preprocessing) = preprocessing();
+            let trees: [StwoTree; TREE_COUNT] = core::array::from_fn(stwo_tree);
+            let mut raw = RAW_QUERIES;
+            if change == Change::Position {
+                raw[CHANGED_QUERY] ^= MOVE;
+            }
+            let mut opened: [[usize; QUERY_COUNT]; TREE_COUNT] =
+                core::array::from_fn(|tree| raw.map(|raw| stwo_position(tree, raw)));
+            if change == Change::Direction {
+                opened[CHANGED_TREE][CHANGED_QUERY] ^= MOVE;
+            }
+            let queried_values = trees
+                .iter()
+                .enumerate()
+                .flat_map(|(tree, stwo)| {
+                    stwo.values
+                        .iter()
+                        .enumerate()
+                        .flat_map(move |(column, values)| {
+                            (0..QUERY_COUNT).map(move |query| {
+                                opened_value(
+                                    change,
+                                    values,
+                                    tree,
+                                    column,
+                                    query,
+                                    opened[tree][query],
+                                )
+                            })
+                        })
+                })
+                .collect::<Vec<_>>();
+            let raw_queries =
+                raw.map(|raw| M31Word::try_from(raw as u32).expect("raw query is canonical"));
+            let opening = TraceOpeningSet {
+                queried_values: &queried_values,
+                raw_queries: &raw_queries,
+            };
+            let mut table = TraceMerkleLeafTable::new();
+            let mut poseidon2 = Poseidon2Table::new();
+            let claims = push_trace_merkle_leaves(
+                &mut table,
+                &mut poseidon2,
+                &preprocessing,
+                &query_preprocessing,
+                UniversalTraceOpeningWitness::Segment {
+                    vm: opening,
+                    poseidon2: opening,
+                },
+            )
+            .expect("STWO's values fill the leaf schedule");
+            Leaves {
+                trees,
+                opened,
+                table,
+                poseidon2,
+                claims,
+                preprocessing,
+            }
+        }
+
+        /// STWO's value of one column at `position`, off by one for a changed leaf.
+        fn opened_value(
+            change: Change,
+            values: &[BaseField],
+            tree: usize,
+            column: usize,
+            query: usize,
+            position: usize,
+        ) -> M31Word {
+            let is_changed =
+                change == Change::Leaf && (tree, column, query) == (CHANGED_TREE, 0, CHANGED_QUERY);
+            M31Word::try_from(values[position].0 + u32::from(is_changed))
+                .expect("fixture value is canonical")
+        }
+
+        /// Sums every LogUp term of the leaf, path and Poseidon2 tables against
+        /// the roots, positions and control steps of an honest transcript.
+        fn relation_sum(change: Change) -> QM31 {
+            let Leaves {
+                trees,
+                opened,
+                table,
+                mut poseidon2,
+                claims,
+                preprocessing,
+            } = leaves(change);
+
+            // The path builder recomputes every root, so rows are pushed directly.
+            let mut path_table = MerklePathTable::new();
+            for claim in &claims {
+                let (tree, query) = (claim.tree as usize, claim.query as usize);
+                let position = opened[tree][query];
+                let mut child = claim.digest;
+                for level in 0..claim.height {
+                    let is_changed = change == Change::Sibling
+                        && (tree, query, level) == (CHANGED_TREE, CHANGED_QUERY, CHANGED_LEVEL);
+                    let sibling_index = (position >> level) ^ usize::from(!is_changed);
+                    child = push_path_step(
+                        &mut path_table,
+                        &mut poseidon2,
+                        claim.tree_id,
+                        claim.height - level - 1,
+                        (position >> (level + 1)) as u32,
+                        child,
+                        PathStep {
+                            direction: ((position >> level) & 1) as u32,
+                            sibling: trees[tree].nodes[level as usize][sibling_index].0,
+                        },
+                        false,
+                    );
+                }
+            }
+
+            let mut channel = Poseidon2M31Channel::default();
+            let relations = UniversalRelations::draw(&mut channel);
+            let mut transcript = QM31::zero();
+            for row in preprocessing
+                .rows
+                .iter()
+                .map(|row| &row.fixed)
+                .filter(|row| row.segment_mask == 1)
+            {
+                let (tree, query) = (row.tree as usize, row.query as usize);
+                // DEEP reads whatever the leaf rows absorbed.
+                for chunk in row.chunk.iter().filter(|chunk| chunk.source_mask == 1) {
+                    let value = opened_value(
+                        change,
+                        &trees[tree].values[chunk.column as usize],
+                        tree,
+                        chunk.column as usize,
+                        query,
+                        opened[tree][query],
+                    );
+                    let denominator: QM31 = relations.trace_query_value.combine(&[
+                        M31::from(row.verifier_id),
+                        M31::from(row.tree),
+                        M31::from(chunk.column),
+                        M31::from(row.query),
+                        M31::from(value.as_u32()),
+                    ]);
+                    transcript -= denominator.inverse();
+                }
+                if row.last == 0 {
+                    continue;
+                }
+                let query_denominator: QM31 = relations.query_position.combine(&[
+                    M31::from(row.verifier_id),
+                    M31::from(QueryPositionKind::TraceTree.as_u32()),
+                    M31::from(row.tree),
+                    M31::from(row.query),
+                    M31::from(stwo_position(tree, RAW_QUERIES[query]) as u32),
+                    M31::from(0),
+                ]);
+                let control_denominator: QM31 = relations.verifier_step.combine(&[
+                    M31::from(row.verifier_id),
+                    M31::from(row.control_sequence),
+                    M31::from(row.control_tag),
+                    M31::from(row.control_arg[0]),
+                    M31::from(row.control_arg[1]),
+                    M31::from(row.control_arg[2]),
+                    M31::from(row.control_arg[3]),
+                ]);
+                let is_changed = change == Change::Root && tree == CHANGED_TREE;
+                let root = trees[if is_changed { tree + 1 } else { tree }].root;
+                let mut root_tuple = vec![M31::from(row.tree_id), M31::from(0), M31::from(0)];
+                root_tuple.extend(root.0.map(M31::from));
+                let root_denominator: QM31 = relations.merkle_node.combine(&root_tuple);
+                transcript += query_denominator.inverse()
+                    + control_denominator.inverse()
+                    + root_denominator.inverse();
+            }
+
+            let kind = ProofKind::SegmentLeaf;
+            let (_, leaf_sum) = gen_interaction_trace(
+                &table.into_witness(),
+                &preprocessing.gen_columns(),
+                kind,
+                &relations,
+            );
+            let (_, path_sum) = merkle_path::gen_interaction_trace(
+                &path_table.into_witness(),
+                &[],
+                kind,
+                &relations,
+            );
+            let (_, poseidon_sum) = air::poseidon2::component::witness::gen_interaction_trace(
+                &poseidon2.into_witness(),
+                &relations,
+            );
+            leaf_sum + path_sum + poseidon_sum + transcript
+        }
+
+        #[test]
+        fn an_stwo_opening_balances_against_the_stwo_roots() {
+            assert!(relation_sum(Change::Nothing).is_zero());
+        }
+
+        #[rstest]
+        #[case::leaf(Change::Leaf)]
+        #[case::sibling(Change::Sibling)]
+        #[case::direction(Change::Direction)]
+        #[case::position(Change::Position)]
+        #[case::root(Change::Root)]
+        fn a_changed_opening_does_not_balance(#[case] change: Change) {
+            assert!(!relation_sum(change).is_zero());
+        }
+
+        #[test]
+        fn the_path_builder_reaches_the_stwo_roots() {
+            let Leaves {
+                trees,
+                opened,
+                mut poseidon2,
+                claims,
+                ..
+            } = leaves(Change::Nothing);
+            let roots = trees
+                .each_ref()
+                .map(|tree| Digest8::try_from(tree.root.0).expect("root limbs are canonical"));
+            let paths = trees
+                .iter()
+                .zip(opened)
+                .flat_map(|(tree, positions)| {
+                    positions.map(|position| {
+                        let mut siblings = [Digest8::ZERO; MAX_DEPTH];
+                        for (level, nodes) in tree.nodes.iter().enumerate() {
+                            siblings[level] = Digest8::try_from(nodes[(position >> level) ^ 1].0)
+                                .expect("node limbs are canonical");
+                        }
+                        MerklePathWire::new(tree.nodes.len() as u32, siblings)
+                            .expect("the path fills its declared depth")
+                    })
+                })
+                .collect::<Vec<_>>();
+            let set = TracePathSet {
+                roots: &roots,
+                paths: &paths,
+            };
+
+            assert_eq!(
+                push_trace_merkle_paths(
+                    &mut MerklePathTable::new(),
+                    &mut poseidon2,
+                    &claims,
+                    UniversalTracePathWitness::Segment {
+                        vm: set,
+                        poseidon2: set,
+                    },
+                ),
+                Ok(())
+            );
+        }
+    }
 }
