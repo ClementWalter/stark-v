@@ -65,9 +65,10 @@ sequential unless a checked-in memory measurement establishes a safe bound.
   `define_air_fns!`, including shared and precompile components.
 - No active recursion dependency contains a handwritten `FrameworkEval` or a
   standalone `define_component_tables!` declaration.
-- Columns, constraints, witness filling, relation registration, interaction
-  traces, component claims, and composition evaluation derive from the same
-  macro definition.
+- The AIR declaration fixes columns, constraints and interaction tuples.
+  Schedules fill generated row types. Component assembly, relation draws, public
+  boundary terms and circuit inputs each have one declaration shared by their
+  consumers.
 - Protocol configuration is trusted and manifest-bound. Proof bytes never choose
   verifier phases, operation counts, table shapes, or FRI shapes.
 - Public verification accepts the expected statement and protocol and compares
@@ -78,17 +79,18 @@ sequential unless a checked-in memory measurement establishes a safe bound.
 
 ## Documentation map
 
-| Document                    | Class                         | Authority                                                                   |
-| --------------------------- | ----------------------------- | --------------------------------------------------------------------------- |
-| `docs/roadmap.md`           | Current execution ledger      | Task order, task status, completion gates, and evidence                     |
-| `README.md`                 | Current state                 | Supported user-facing behavior and measured commands                        |
-| `docs/airs.md`              | Current state                 | Active AIR architecture; source remains authoritative for exact constraints |
-| `docs/recursion.md`         | Current design                | Recursive statements, verifier architecture, and soundness invariants       |
-| `docs/felt-air-compiler.md` | Partially implemented design  | Compiler facilities and opcode/runner target                                |
-| `docs/precompiles.md`       | Current implementation design | Cross-proof hash binding and measured scheduling policy                     |
-| `docs/syscalls.md`          | Active feature design         | Implemented journal semantics and remaining root/SDK gates                  |
-| `CONTRIBUTING.md`           | Current process               | Development and submission workflow                                         |
-| `SECURITY.md`               | Current policy                | Security scope and private reporting                                        |
+| Document                       | Class                         | Authority                                                                   |
+| ------------------------------ | ----------------------------- | --------------------------------------------------------------------------- |
+| `docs/roadmap.md`              | Current execution ledger      | Task order, task status, completion gates, and evidence                     |
+| `README.md`                    | Current state                 | Supported user-facing behavior and measured commands                        |
+| `docs/airs.md`                 | Current state                 | Active AIR architecture; source remains authoritative for exact constraints |
+| `docs/recursion.md`            | Current design                | Recursive statements, verifier architecture, and soundness invariants       |
+| `docs/felt-air-compiler.md`    | Current compiler architecture | Compiler facilities, opcode execution and embedded verifier components      |
+| `docs/dsl-full-prover-path.md` | Design decisions              | Which parts of the VM and recursive proof paths share declarations and why  |
+| `docs/precompiles.md`          | Current implementation design | Cross-proof hash binding and measured scheduling policy                     |
+| `docs/syscalls.md`             | Active feature design         | Implemented journal semantics and remaining root/SDK gates                  |
+| `CONTRIBUTING.md`              | Current process               | Development and submission workflow                                         |
+| `SECURITY.md`                  | Current policy                | Security scope and private reporting                                        |
 
 A planned document is not stale merely because its feature is absent. It is
 wrong if it presents the target as implemented, references an API that no longer
@@ -161,15 +163,15 @@ set.
     and final-value tests, the macro suite, the full recursion suite, structural
     inventories, and repository hooks passed.
 - `[done] AIR-006` Enforce zero handwritten recursion AIRs.
-  - A checked-in structural guard pins all 36 universal components and all 27
-    inner VM components to 32 AIR owner files.
+  - The structural guard derives the 36 universal components from their roster,
+    checks the 27 inner VM components against the VM inventory and checks all 48
+    AIR owner files.
   - Every owner directly invokes `define_air!` or `define_air_fns!`; the guard
     rejects handwritten evaluators, standalone component-table declarations,
     wrapper macros, unexpected item macros, roster drift, and unapproved VM
     component routing.
-  - Current-state AIR, recursion, and felt-compiler documentation reflects the
-    completed migration; the syscall design remains explicitly planned and the
-    precompile design tracks its active implementation state.
+  - The AIR, recursion and felt-compiler documents cover both the generated
+    evaluators and the schedules that supply their inputs.
   - Evidence: commit `59ef6b42`; the structural guard, complete recursion suite,
     full release workspace suite, structural searches, and repository hooks
     passed.
@@ -455,6 +457,50 @@ set.
     binary node in ~364 seconds (~387 seconds for a two-node parallel wave);
     peak proving memory stays at 17.9–33.9 GiB.
   - Evidence: commits `dde3d8bf` and the REL-001 evidence entry below.
+
+## Shared AIR declarations for the VM and binary recursion
+
+These tasks extend the AIR-006 gate to the code that assembles, evaluates and
+supplies the generated components. The
+[prover design record](dsl-full-prover-path.md) explains where schedules and
+execution algorithms stay in Rust.
+
+- `[done] DSL-001` Share VM public boundary terms. In `99dfcc3`,
+  `visit_public_terms` supplies both native and circuit LogUp evaluation. The
+  schema supplies tuple widths and challenge positions. The 55 focused release
+  tests included the public boundary guard, a pinned sum and mutations that
+  reverse a sign or drop a term.
+- `[done] DSL-002` Compile both AIR programs through `AirProgram` (`7cc0211`,
+  `c7fd8b8`). VM and recursion tests compare composition values against STWO
+  point evaluation. The profiled channels share the transcript prefix in
+  `f8f142d` and check host operations against the verifier plan. The combined
+  release CI profile passed all 1,465 tests at `7be7f80`.
+- `[done] DSL-003` Generate named interaction wiring and component visits from
+  the universal roster (`92a193f`) and draw the VM bundle and local relations
+  through one registry (`c401682`). The registry tests check 48 unique
+  relations, VM order and component arities. The structural guard rejects
+  positional access. All 1,474 CI profile tests passed at `c401682`.
+- `[done] DSL-004` Generate typed fixed rows (`e980637`) and use them in
+  verifier schedules (`8967b72`, `7be7f80`, `74799f3`, `6783024`). `92b2e25`
+  checks repeated columns in both evaluation and interaction traces. At
+  `f44a2ca` the guard covers hand-indexed columns, 276 focused tests passed and
+  all 36 fixed-column digests and 587 ordered IDs matched `50bd93e`.
+- `[done] DSL-005` Share input recording, graph checks, zero-output checks and
+  lowering across seven verifier circuits (`c52d2dc`). The 307 focused tests
+  passed at that commit. `verifier_circuit_guard` checks that families use the
+  shared builder and lowering path.
+- `[done] DSL-006` Declare input sources at their supplying lookup or mark local
+  selectors and private inputs explicitly (`52b3760`). Six input AIRs serve
+  seven circuits. The compiler tests reject duplicate declarations, the guard
+  pins the local inputs and shared masks, and `d71e89f` tests which private
+  wires are inactive in each statement mode. All 1,495 CI profile tests passed
+  at `d71e89f`. See the December checkpoint for focused results and the
+  production line count.
+
+The final release gate remains open. On the final head, check the pinned
+protocol ID, rerun the release CI profile, doctests, strict Clippy and
+repository hooks, and verify real roots with one, two and three segments. Record
+the root sizes, final line count and hosted CI result for that head.
 
 ## Macro-only recursion migration
 
@@ -957,8 +1003,8 @@ Required work:
    per-level node proving time, and root verification time on the frozen
    protocol profile via the `stark-v-bench recursion` pipeline benchmark.
 4. `[done]` Update current-state documentation from checked-in results and keep
-   any unfinished design explicitly labeled (`docs/leanvm-dsl-assessment.md` and
-   `docs/dsl-full-prover-path.md` are design studies, not implementations).
+   any unfinished design explicitly labeled. `docs/leanvm-dsl-assessment.md`
+   remains a design study.
 5. `[done]` Commit and push the release evidence.
 
 Done when one expected complete-execution statement and one constant-size root
@@ -2066,6 +2112,41 @@ the recorded command without committing a machine-specific path.
   74 heavy-proofs, 5 audited ignored repetitions) and all doctests.
 - `CONTRIBUTING.md` now points contributors at the `ci` profile and reserves the
   serialized default profile for large hosts.
+
+### Shared AIR declarations — 2026-12-22
+
+- The release workspace CI profile passed 1,465 tests on `7be7f80` and 1,474 on
+  `c401682`. Hosted CI and Trunk passed on `92b2e25`. Release doctests, Clippy
+  with `--all-targets --no-deps -- -D warnings` on project crates and
+  `prek run --all-files` passed on `c401682`.
+- Before integration as `52b3760`, the input declarations passed nine compiler
+  tests and 212 focused recursion checks. These included the protocol ID and
+  profile vectors and a temporary comparison of all 36 fixed-column digests and
+  587 ordered column IDs against `50bd93e`. Every entry matched. The comparison
+  covers preprocessing only. The separate private-wire and guard run before
+  integration as `d71e89f` passed 18 tests.
+- On the pushed refactor checkpoint `d71e89f`, the release workspace CI profile
+  passed all 1,495 tests. Release Clippy on all targets, doctests and
+  `prek run --all-files` passed.
+- The CI profile excludes the heavy recursive proof tests. The 3,479,096-byte
+  size in REL-001 is the earlier measurement. The final gate requires fresh
+  one-, two- and three-segment root proofs on the release head.
+
+The same counter ran on both Git trees with
+`rust_dsl_loc.py --rev 50bd93e --rev d71e89f crates`. It counts Rust code lines
+and excludes blank lines, comments, tests (including files loaded by
+`#[cfg(test)] mod`), fixtures, benches and examples. Lines inside `define_air!`,
+`define_air_fns!`, `components!`, `relation!`, `universal_relations!`,
+`universal_roster!` and `define_relations!` invocations count as DSL. The rest,
+including the compiler, count as handwritten.
+
+| Production Rust               | `50bd93e` | `d71e89f` | Change |
+| ----------------------------- | --------: | --------: | -----: |
+| Handwritten in recursion      |    40,665 |    33,793 | −6,872 |
+| Handwritten in stwo-macros    |     8,814 |     9,287 |   +473 |
+| Handwritten in prover         |     2,437 |     2,548 |   +111 |
+| Handwritten across all crates |    56,702 |    50,414 | −6,288 |
+| DSL across all crates         |     4,731 |     4,835 |   +104 |
 
 ## Project finish line
 

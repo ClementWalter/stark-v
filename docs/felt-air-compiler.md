@@ -42,9 +42,10 @@ The generated backend contains a column list (inputs plus materialized
 intermediates), inline derived expressions, materialization equalities and
 program assertions, and LogUp entries for relation calls.
 
-The same lowered program generates the AIR evaluation and the concrete
-`BaseField` witness calls, so materialized cells and their constraints stay in
-the same order.
+The same lowered program generates AIR evaluation and concrete `BaseField`
+witness calls for executable functions. Embedded verifier components can also
+take fixed columns from a trusted schedule and witness values from a recorded
+circuit. Their evaluation and interaction traces share the lowered expressions.
 
 ## Poseidon2, the implemented reference
 
@@ -87,7 +88,8 @@ control-flow plumbing. In the AIR view those two slots disappear entirely: LogUp
 replaces sequencing. What remains per activation is exactly one natural tuple,
 `(inputs..., outputs...)`, and that tuple **is** the function's relation.
 
-- Each function is an AIR table; each activation (call) is one row.
+- Each table function has one row per activation. The compiler expands
+  `inline fn` calls in the caller's row.
 - A row starts by **consuming** its own activation tuple
   (`-enabler * fn_io(args..., rets...)`) and its constraints enforce
   `rets = body(args)`.
@@ -98,9 +100,9 @@ replaces sequencing. What remains per activation is exactly one natural tuple,
 - A recursive call is the same emission against the function's own relation:
   rows of one AIR consuming and emitting each other, telescoping exactly like
   the recursion crate's `merkle_node` paths and transcript state relations.
-- The program's public interface is the entry activations: the verifier emits
-  `+fn_io(inputs, outputs)` as public claim terms (the `RootClaim` pattern), and
-  the whole multiset must cancel.
+- The standalone verifier uses `public_activation_terms` to emit
+  `+fn_io(inputs, outputs)` for the public `Activation` values. The whole
+  multiset must cancel.
 
 Purity makes the unkeyed tuple sound: a function is a relation in the
 mathematical sense, so two activations with the same inputs have the same
@@ -117,9 +119,10 @@ line.
 
 ## Fixed columns
 
-`embedded_preprocessed` is the only declaration of a component's trusted
-schedule. Each entry binds a parameter of the AIR function to a preprocessed
-column ID; repeated columns are declared once, with `{}` as the index:
+`embedded_preprocessed` declares the fixed row layout. The host builds a
+schedule of those rows from the verifier profile. Each entry binds a parameter
+of the AIR function to a preprocessed column ID. Repeated columns use `{}` for
+the index.
 
 ```rust
 embedded_preprocessed: {
@@ -140,6 +143,28 @@ of such rows, and `recursion::fixed_columns` transposes it into zero-padded
 columns in declaration order. `LeafFixedRow::COLUMNS` holds the position of
 every column for code that reads the preprocessed trace directly. No other
 source states a column position.
+
+## Embedded verifier components
+
+The universal roster calls the generated `eval` and `gen_interaction_trace`
+constructors with the same relation bundle and proof kind. For example, the DEEP
+input component declares these parameters alongside its fixed columns.
+
+```text
+embedded_relations: crate::universal_relations::UniversalRelations,
+embedded_proof_kind: crate::wire::ProofKind,
+embedded_params: {
+    segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+    binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+},
+```
+
+In an input AIR, `input!` in a lookup weight declares the mask, typed circuit
+source and fixed coordinates. The compiler generates the source enum and its
+`InputSource::source_row` implementation, then lowers the weight with just the
+mask. `selector!` and `private_input!` declare locally checked values in
+expressions outside lookup weights. See the
+[DEEP example](recursion.md#circuit-input-declarations) for the full lookup.
 
 ## Relation to the current DSL
 
@@ -173,12 +198,12 @@ Opcode compiler capabilities, in dependency order:
 
 1. **External relation statements.** ✅ _Implemented._ A system declares
    `relation name(arity);` at the top and function bodies use `emit name(args)`
-   / `consume name(args)`; the entry is threaded through the same single-source
-   `evaluation()` seam and the positional entry→relation mapping, drawn as an
-   `AirFnRelations` field, and balanced across the proof. See the
-   `extern_relation` tests in `crates/stwo-macros/tests/air_fns.rs` (a `source`
-   function emits `pass(x)`, a `sink` consumes it, and the relation cancels).
-   LUI now wires the zkVM relations directly from its production felt function:
+   / `consume name(args)`. The generated `evaluation()` produces the entries.
+   Standalone functions draw an `AirFnRelations` bundle. Embedded components use
+   the relation bundle named by their host. See the `extern_relation` tests in
+   `crates/stwo-macros/tests/air_fns.rs` (a `source` function emits `pass(x)`, a
+   `sink` consumes it, and the relation cancels). LUI now wires the zkVM
+   relations directly from its production felt function:
 
    ```text
    fn lui(clock, pc, rd_addr, imm_0, imm_1, imm_2) {

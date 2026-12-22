@@ -106,14 +106,18 @@ active split-proof profile encodes and verifies actual segment-leaf, binary, and
 padded roots. Its fixed wire type and verifier-plan digest are independent of
 the executed segment count by construction.
 
-The live universal roster has 36 components. Every recursion-local component is
-authored directly through `define_air_fns!`; Poseidon2 uses the same macro, and
-the range-check and other inner VM components are generated through
-`define_air!`. The structural guard in `crates/recursion/tests/air_dsl_guard.rs`
-pins the universal and inner VM rosters, their owning source files, and their
-accepted macro counts. It rejects hand-written `FrameworkEval` implementations,
-standalone `define_component_tables!` declarations, and wrapper macros in those
-sources.
+In `roster.rs`, `universal_roster!` orders 36 components for commitments,
+interactions, claimed sums and composition. The declaration generates named
+`PerComponent<T>` fields, evaluator visits and interaction wiring.
+Recursion-local components, Poseidon2 and ordinary VM opcode families use
+`define_air_fns!`. The VM schema supplies the range checks and support tables
+through `define_air!`.
+
+`crates/recursion/tests/air_dsl_guard.rs` derives the universal owners from the
+roster and checks the inner VM inventory separately. It rejects positional
+roster access, hand-indexed fixed columns, handwritten `FrameworkEval`
+implementations, standalone `define_component_tables!` declarations and wrapper
+macros in component sources.
 
 The host continuation remains available for linear proof chains, but it is not
 the recursive application-verification API. Its public data does not bind
@@ -160,13 +164,25 @@ schedule from that trusted manifest. Proof bytes supply values only; they do not
 choose operation counts, transcript phases, Merkle depths, FRI widths, or
 relation closures.
 
-The universal relation registry fixes relation draw order. The VM relation
-bundle comes first so shared VM components preserve their established challenge
-layout. Recursion-local relations then connect control, transcript, statement,
-arithmetic, query, Merkle, DEEP, and FRI tables. Every branch rejects a nonzero
-global LogUp sum across the complete roster. The outer proof carries the same
-component claims and public terms, and verification recomputes the public
-relation sum before accepting the STWO proof.
+In `universal_relations.rs`, `universal_relations!` generates the local relation
+types, bundle fields, descriptors and constructors. The VM bundle comes first so
+shared components preserve their challenge layout. The same registry fixes the
+draw order and the child transcript's challenge count. Recursion-local relations
+then connect control, transcript, statement, arithmetic, query, Merkle, DEEP and
+FRI tables. Every branch rejects a nonzero global LogUp sum across the complete
+roster. The outer proof carries the same component claims and public terms, and
+verification recomputes the public relation sum before accepting the STWO proof.
+
+The segment lane and the native VM verifier both call `visit_public_terms` in
+`crates/prover/src/public_boundary.rs`. The visitor fixes signs, tuple order and
+presence gates. The VM schema supplies relation arities and challenge positions.
+The circuit supplies constrained words and masks for padded slots.
+
+The VM and recursion lanes use `AirProgram` in `air_program.rs` to map STWO
+samples to mask coordinates, compute circle offsets and evaluate composition
+over circuit wires. The VM visitor supplies generated dynamic evaluators for the
+VM and detached Poseidon2. The universal visitor replays component expressions
+and uses the dynamic evaluator for Poseidon2.
 
 ### Verifier circuit lowering
 
@@ -207,6 +223,8 @@ separate.
 checked by the composition circuit against the child statement. `private_input!`
 identifies internal witnesses of the statement and claim circuits. The
 structural guard lists all such exceptions and all shared masks.
+`private_wires.rs` changes private inputs individually and checks the number of
+unused wires for each tested statement mode and VM claim shape.
 
 The common four-lane schedule checks the lane order, node identities, source
 uniqueness, selector count, use counts, padding and active values. Rust checks
