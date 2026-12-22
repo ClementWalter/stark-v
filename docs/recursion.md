@@ -165,6 +165,11 @@ root down:
    apply to its own children;
 5. leaves verify no recursion proof: they only carry the name.
 
+`payload_declaration` states, for every source a transcript absorbs, whether it
+is a constant, a statement word, a value fixed by its consumers, or the prover's
+choice. The lookup multiplicities derive from it, and a test pins the list of
+values a prover may choose.
+
 The caller must build `RecursionPreprocessing` from the trusted profile and
 never accept it together with a proof.
 

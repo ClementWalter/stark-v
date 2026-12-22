@@ -31,7 +31,7 @@ use super::protocol::CanonicalWords;
 use super::statement::{SPAN_STATEMENT_CANONICAL_WORDS, SpanStatement};
 use super::transcript_binding_air::TranscriptCallPreprocessed;
 use super::transcript_layout::TranscriptLayout;
-use super::transcript_payload_air::VerifierInputKind;
+use super::transcript_payload_air::{CONSUME_ONCE, VerifierInputKind};
 use super::wire::ProofKind;
 use crate::universal_relations::UniversalRelations;
 
@@ -84,7 +84,8 @@ impl StatementInputPreprocessed {
             SEGMENT_STATEMENT_SCOPE,
             1,
             0,
-            1,
+            // Read by the statement semantics and by the Poseidon2 lane.
+            2,
             1,
         )?;
         append_lane_rows(
@@ -93,7 +94,8 @@ impl StatementInputPreprocessed {
             SEGMENT_STATEMENT_SCOPE,
             1,
             0,
-            0,
+            // Both lanes of a segment absorb one statement.
+            CONSUME_ONCE,
             0,
         )?;
         append_lane_rows(
@@ -677,8 +679,7 @@ mod tests {
         let relations = UniversalRelations::draw(&mut channel);
         let component =
             component_claimed_sum(StatementInputWitness::Segment(&statement), &relations);
-        // Both constituent verifier lanes consume the statement input words;
-        // only the VM lane re-emits scoped copies.
+        // The Poseidon2 lane consumes one of the VM lane's scoped copies.
         let input = input_statement_terms(&statement, SEGMENT_VERIFIER_ID, &relations)
             + input_statement_terms(&statement, POSEIDON2_VERIFIER_ID, &relations);
         let segment = statement_scope_terms(&statement, SEGMENT_STATEMENT_SCOPE, &relations)
@@ -686,6 +687,40 @@ mod tests {
         let vm_claim = statement_scope_terms(&statement, VM_CLAIM_STATEMENT_SCOPE, &relations)
             .expect("fixture statement has canonical width");
         assert_eq!(component + input - segment - vm_claim, QM31::zero());
+    }
+
+    #[rstest]
+    fn a_poseidon2_lane_over_another_statement_leaves_lookups_open() {
+        let (statement, other) = child_statements();
+        let relations = UniversalRelations::draw(&mut Poseidon2M31Channel::default());
+        let preprocessing = preprocessing();
+        let mut table = StatementInputTable::new();
+        push_statement_inputs(
+            &mut table,
+            &preprocessing,
+            StatementInputWitness::Segment(&statement),
+        )
+        .expect("fixture statement words materialize");
+        let first = preprocessing.word_row(POSEIDON2_VERIFIER_ID, 0);
+        for (offset, word) in other.canonical_words().into_iter().enumerate() {
+            table.value[first + offset] = word.as_u32();
+        }
+        let (_, component) = gen_interaction_trace(
+            &table.into_witness(),
+            &preprocessing.gen_columns(),
+            ProofKind::SegmentLeaf,
+            &relations,
+        );
+        let input = input_statement_terms(&statement, SEGMENT_VERIFIER_ID, &relations)
+            + input_statement_terms(&other, POSEIDON2_VERIFIER_ID, &relations);
+        let scoped = [SEGMENT_STATEMENT_SCOPE, VM_CLAIM_STATEMENT_SCOPE]
+            .map(|scope| {
+                statement_scope_terms(&statement, scope, &relations)
+                    .expect("fixture statement has canonical width")
+            })
+            .into_iter()
+            .fold(QM31::zero(), |sum, terms| sum + terms);
+        assert_ne!(component + input - scoped, QM31::zero());
     }
 
     #[rstest]

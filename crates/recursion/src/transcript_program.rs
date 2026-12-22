@@ -922,7 +922,10 @@ pub(crate) mod tests {
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
 
     use super::*;
-    use crate::control_air::{POSEIDON2_VERIFIER_ID, SEGMENT_VERIFIER_ID};
+    use crate::control_air::{
+        LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
+        SEGMENT_VERIFIER_ID,
+    };
     use crate::kernel::{VerifierProgramSpec, VerifierSchema};
     use crate::protocol::{FixedProofShape, OptionalM31Word, PcsParameters};
     use crate::statement::{CompleteExecutionStatement, JobContext, MachineState, SpanStatement};
@@ -935,7 +938,7 @@ pub(crate) mod tests {
     };
     use crate::transcript_layout::TranscriptLayout;
     use crate::transcript_payload_air::{
-        PayloadConstants, TranscriptPayloadPreprocessed, TranscriptPayloadTable,
+        PayloadConstants, TranscriptPayloadPreprocessed, TranscriptPayloadTable, VerifierInputKind,
         eval as transcript_payload_eval, gen_interaction_trace as gen_payload_interaction_trace,
         push_transcript_payloads,
     };
@@ -969,7 +972,13 @@ pub(crate) mod tests {
     enum PayloadTamper {
         None,
         ProtocolConstant,
-        PreprocessedRoot { verifier_id: u32 },
+        PreprocessedRoot {
+            verifier_id: u32,
+        },
+        Constant {
+            verifier_id: u32,
+            kind: VerifierInputKind,
+        },
         InactiveValue,
     }
 
@@ -1441,6 +1450,9 @@ pub(crate) mod tests {
             PayloadTamper::PreprocessedRoot { verifier_id } => {
                 table.value[preprocessing.preprocessed_root_row(verifier_id)] += 1;
             }
+            PayloadTamper::Constant { verifier_id, kind } => {
+                table.value[preprocessing.first_row_of(verifier_id, kind)] += 1;
+            }
         }
 
         let relations = UniversalRelations::dummy();
@@ -1708,6 +1720,44 @@ pub(crate) mod tests {
         assert_payload_constraints(
             ProofKind::SegmentLeaf,
             PayloadTamper::PreprocessedRoot { verifier_id },
+        );
+    }
+
+    #[rstest]
+    #[should_panic]
+    fn segment_lanes_absorb_the_profile_constants(
+        #[values(SEGMENT_VERIFIER_ID, POSEIDON2_VERIFIER_ID)] verifier_id: u32,
+        #[values(VerifierInputKind::Protocol, VerifierInputKind::PcsParameters)]
+        kind: VerifierInputKind,
+    ) {
+        assert_payload_constraints(
+            ProofKind::SegmentLeaf,
+            PayloadTamper::Constant { verifier_id, kind },
+        );
+    }
+
+    #[rstest]
+    #[should_panic]
+    fn child_lanes_absorb_the_profile_constants(
+        #[values(LEFT_RECURSION_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID)] verifier_id: u32,
+        #[values(VerifierInputKind::Protocol, VerifierInputKind::PcsParameters)]
+        kind: VerifierInputKind,
+    ) {
+        assert_payload_constraints(
+            ProofKind::BinaryNode,
+            PayloadTamper::Constant { verifier_id, kind },
+        );
+    }
+
+    #[rstest]
+    #[should_panic]
+    fn the_poseidon2_lane_absorbs_the_profile_log_size() {
+        assert_payload_constraints(
+            ProofKind::SegmentLeaf,
+            PayloadTamper::Constant {
+                verifier_id: POSEIDON2_VERIFIER_ID,
+                kind: VerifierInputKind::Poseidon2LogSize,
+            },
         );
     }
 

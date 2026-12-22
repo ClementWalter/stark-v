@@ -79,48 +79,93 @@ struct PayloadSource {
 }
 
 /// Multiplicity that turns an emission into a consumption.
-const CONSUME_ONCE: u32 = M31_MODULUS - 1;
+pub(crate) const CONSUME_ONCE: u32 = M31_MODULUS - 1;
+
+/// What keeps a prover from choosing an absorbed value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum PayloadOwner {
+    /// The payload table fixes the value.
+    Constant,
+    /// The value is a word of the statement that the verifier states.
+    Statement,
+    /// A constraint of the consumers fixes the value.
+    Checked,
+    /// The value is proof content. The reason says why that is sound.
+    ProverChosen(&'static str),
+}
+
+/// Trust declaration of one absorbed source.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PayloadDeclaration {
+    pub owner: PayloadOwner,
+    /// Tables that consume the exported input word, once per entry.
+    pub consumers: &'static [&'static str],
+}
+
+const OPENED: PayloadOwner = PayloadOwner::ProverChosen("every query opens a path to it");
+const GROUND: PayloadOwner =
+    PayloadOwner::ProverChosen("the proof-of-work check reads the challenge drawn after it");
+const EVALUATED: PayloadOwner =
+    PayloadOwner::ProverChosen("the AIR evaluation constrains it at a random point");
+const FOLDED: PayloadOwner =
+    PayloadOwner::ProverChosen("the last FRI fold compares the queries with it");
+
+/// Declares who owns each source that a lane's transcript absorbs.
+///
+/// Neither match has a wildcard on the source kind, so a new kind cannot be
+/// absorbed without a declaration.
+pub const fn payload_declaration(
+    schema: VerifierSchema,
+    kind: VerifierInputKind,
+    item_index: u32,
+    limb_index: u32,
+) -> PayloadDeclaration {
+    use PayloadOwner::{Checked, Constant, Statement};
+    use VerifierInputKind as Kind;
+    use VerifierSchema::{Poseidon2, Recursion, Vm};
+
+    let (owner, consumers): (_, &[&str]) = match (kind, schema) {
+        (Kind::Protocol | Kind::PcsParameters | Kind::Poseidon2LogSize, _) => (Constant, &[]),
+        (Kind::Statement, Recursion) if is_recursion_root_word(limb_index) => (
+            Statement,
+            &["statement_input", "transcript_payload", "merkle_root"],
+        ),
+        (Kind::Statement, _) => (Statement, &["statement_input"]),
+        (Kind::Commitment, Vm | Poseidon2) if item_index == PREPROCESSED_TREE => {
+            (Constant, &["merkle_root"])
+        }
+        (Kind::Commitment, _) => (OPENED, &["merkle_root"]),
+        (Kind::FriCommitment, _) => (OPENED, &["merkle_root"]),
+        (Kind::InteractionPowNonce, Vm | Poseidon2) => (GROUND, &["vm_public_logup_control"]),
+        (Kind::InteractionPowNonce, Recursion) => (GROUND, &[]),
+        (Kind::PcsPowNonce, _) => (GROUND, &[]),
+        (Kind::JointInteractionSeed, _) => (Checked, &["vm_public_logup_control"]),
+        (Kind::SharedRelationSum, _) => (
+            Checked,
+            &["vm_public_logup_input", "vm_public_logup_control"],
+        ),
+        (Kind::ClaimedSum, Vm) => (EVALUATED, &["vm_public_logup_input"]),
+        (Kind::ClaimedSum, Poseidon2) => (EVALUATED, &["vm_public_logup_control"]),
+        (Kind::ClaimedSum, Recursion) => (EVALUATED, &["vm_air_composition_input"]),
+        // Re-export of a claimed sum: no transcript step absorbs it.
+        (Kind::AirClaimedSum, _) => (EVALUATED, &[]),
+        (Kind::SampledValue, _) => (EVALUATED, &["vm_air_composition_input", "pcs_deep_input"]),
+        (Kind::LastLayerCoefficient, _) => (FOLDED, &["fri_verifier_input"]),
+        (Kind::VmPublicClaimDigest, _) => (Checked, &["vm_public_claim_hash"]),
+    };
+    PayloadDeclaration { owner, consumers }
+}
 
 impl PayloadSource {
-    const fn input_relation_use_count(self, verifier_id: u32) -> u32 {
+    const fn declaration(self, schema: VerifierSchema) -> PayloadDeclaration {
+        payload_declaration(schema, self.kind, self.item_index, self.limb_index)
+    }
+
+    const fn input_relation_use_count(self, schema: VerifierSchema) -> u32 {
         if self.repeats_input {
-            return CONSUME_ONCE;
-        }
-        match self.kind {
-            // Statement semantics, the absorbed commitment and the opened
-            // Merkle root all read the recursion root a child states.
-            VerifierInputKind::Statement
-                if matches!(
-                    verifier_id,
-                    LEFT_RECURSION_VERIFIER_ID | RIGHT_RECURSION_VERIFIER_ID
-                ) && is_recursion_root_word(self.limb_index) =>
-            {
-                3
-            }
-            // The AIR-composition and DEEP-quotient circuits independently
-            // consume every sampled value authenticated by the transcript.
-            VerifierInputKind::SampledValue => 2,
-            // Only segment constituents share the joint interaction nonce.
-            VerifierInputKind::InteractionPowNonce => {
-                if matches!(verifier_id, SEGMENT_VERIFIER_ID | POSEIDON2_VERIFIER_ID) {
-                    1
-                } else {
-                    0
-                }
-            }
-            VerifierInputKind::Statement
-            | VerifierInputKind::Commitment
-            | VerifierInputKind::ClaimedSum
-            | VerifierInputKind::FriCommitment
-            | VerifierInputKind::LastLayerCoefficient
-            | VerifierInputKind::VmPublicClaimDigest
-            | VerifierInputKind::JointInteractionSeed => 1,
-            VerifierInputKind::SharedRelationSum => 2,
-            VerifierInputKind::Protocol
-            | VerifierInputKind::PcsParameters
-            | VerifierInputKind::PcsPowNonce
-            | VerifierInputKind::AirClaimedSum
-            | VerifierInputKind::Poseidon2LogSize => 0,
+            CONSUME_ONCE
+        } else {
+            self.declaration(schema).consumers.len() as u32
         }
     }
 }
@@ -178,6 +223,17 @@ impl TranscriptPayloadPreprocessed {
                             && row.fixed.item_index == PREPROCESSED_TREE)
             })
             .expect("every lane absorbs a preprocessed commitment")
+    }
+
+    /// First word of one lane's payload rows of `kind`.
+    #[cfg(test)]
+    pub(crate) fn first_row_of(&self, verifier_id: u32, kind: VerifierInputKind) -> usize {
+        self.rows
+            .iter()
+            .position(|row| {
+                row.fixed.verifier_id == verifier_id && row.fixed.source_kind == kind.as_u32()
+            })
+            .expect("the lane absorbs this kind")
     }
 
     /// First limb of the recursion root that one child states.
@@ -364,6 +420,13 @@ fn append_layout_rows(
             let word_index = u32::try_from(word_index)
                 .map_err(|_| TranscriptPayloadError::WordIndexOutOfRange { word_index })?;
             let source = payload_source(lane.plan, lane.constants, operation.step(), index)?;
+            let declared = source.declaration(lane.plan.schema()).owner == PayloadOwner::Constant;
+            if declared != source.constant.is_some() {
+                return Err(TranscriptPayloadError::ConstantDeclarationMismatch {
+                    kind: source.kind,
+                    item_index: source.item_index,
+                });
+            }
             rows.push(PayloadRow {
                 fixed: TranscriptPayloadFixedRow {
                     row_mask: 1,
@@ -378,7 +441,7 @@ fn append_layout_rows(
                     item_index: source.item_index,
                     limb_index: source.limb_index,
                     constant_mask: u32::from(source.constant.is_some()),
-                    input_use_count: source.input_relation_use_count(lane.verifier_id),
+                    input_use_count: source.input_relation_use_count(lane.plan.schema()),
                     constant_value: source.constant.unwrap_or(M31Word::ZERO).as_u32(),
                     vm_air_claimed_sum_mask: u32::from(
                         matches!(
@@ -746,6 +809,10 @@ fn validated_trace<'a>(
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TranscriptPayloadError {
     Layout(TranscriptLayoutError),
+    ConstantDeclarationMismatch {
+        kind: VerifierInputKind,
+        item_index: u32,
+    },
     RowCountOverflow,
     LogSizeOutOfRange {
         log_size: u32,
@@ -807,6 +874,10 @@ impl fmt::Display for TranscriptPayloadError {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Layout(error) => write!(formatter, "invalid transcript layout: {error}"),
+            Self::ConstantDeclarationMismatch { kind, item_index } => write!(
+                formatter,
+                "{kind:?} item {item_index} is declared constant but absorbed as proof content, or the reverse"
+            ),
             Self::RowCountOverflow => write!(formatter, "transcript payload row count overflowed"),
             Self::LogSizeOutOfRange { log_size } => write!(
                 formatter,
@@ -899,6 +970,8 @@ impl std::error::Error for TranscriptPayloadError {}
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
     use rstest::rstest;
 
     use super::*;
@@ -912,16 +985,15 @@ mod tests {
             constant: None,
             repeats_input: false,
         };
-        assert_eq!(source.input_relation_use_count(SEGMENT_VERIFIER_ID), 2);
+        assert_eq!(source.input_relation_use_count(VerifierSchema::Vm), 2);
     }
 
     #[rstest]
-    #[case::vm(SEGMENT_VERIFIER_ID, 1)]
-    #[case::poseidon2(POSEIDON2_VERIFIER_ID, 1)]
-    #[case::left_recursion(LEFT_RECURSION_VERIFIER_ID, 0)]
-    #[case::right_recursion(RIGHT_RECURSION_VERIFIER_ID, 0)]
+    #[case::vm(VerifierSchema::Vm, 1)]
+    #[case::poseidon2(VerifierSchema::Poseidon2, 1)]
+    #[case::recursion(VerifierSchema::Recursion, 0)]
     fn interaction_nonce_use_matches_the_verifier_lane(
-        #[case] verifier_id: u32,
+        #[case] schema: VerifierSchema,
         #[case] expected: u32,
     ) {
         let source = PayloadSource {
@@ -931,7 +1003,114 @@ mod tests {
             constant: None,
             repeats_input: false,
         };
-        assert_eq!(source.input_relation_use_count(verifier_id), expected);
+        assert_eq!(source.input_relation_use_count(schema), expected);
+    }
+
+    fn frozen_constants(profile: &crate::profile::FrozenProtocolProfile) -> PayloadConstants {
+        PayloadConstants {
+            protocol_id: profile.manifest().protocol_id(),
+            vm_preprocessed_root: profile.vm_preprocessed_root(),
+            poseidon2_preprocessed_root: profile.poseidon2_preprocessed_root(),
+            poseidon2_log_size: M31Word::ZERO,
+        }
+    }
+
+    /// Every source that the frozen plans absorb, with one entry per tree.
+    fn frozen_declarations() -> BTreeMap<String, PayloadDeclaration> {
+        let profile = crate::profile::frozen_protocol_profile().expect("frozen profile is valid");
+        let constants = frozen_constants(&profile);
+        let mut declarations = BTreeMap::new();
+        for plan in [
+            profile.vm_plan(),
+            profile.poseidon2_plan(),
+            profile.recursion_plan(),
+        ] {
+            let schema = plan.schema();
+            let layout = TranscriptLayout::new(plan).expect("frozen plan has a layout");
+            for operation in layout.operations() {
+                for index in 0..operation.payload_word_count() {
+                    let source = payload_source(plan, &constants, operation.step(), index)
+                        .expect("every frozen payload word has a source");
+                    let tree = match source.kind {
+                        VerifierInputKind::Commitment => format!(" {}", source.item_index),
+                        _ => String::new(),
+                    };
+                    declarations.insert(
+                        format!("{schema:?} {:?}{tree}", source.kind),
+                        source.declaration(schema),
+                    );
+                }
+            }
+        }
+        declarations
+    }
+
+    /// Everything a prover may choose. A value that must match a trusted one
+    /// does not belong here.
+    #[test]
+    fn only_these_absorbed_values_are_the_provers_choice() {
+        let chosen = frozen_declarations()
+            .into_iter()
+            .filter(|(_, declared)| matches!(declared.owner, PayloadOwner::ProverChosen(_)))
+            .map(|(source, _)| source)
+            .collect::<Vec<_>>();
+        assert_eq!(
+            chosen,
+            [
+                "Poseidon2 ClaimedSum",
+                "Poseidon2 Commitment 1",
+                "Poseidon2 Commitment 2",
+                "Poseidon2 Commitment 3",
+                "Poseidon2 FriCommitment",
+                "Poseidon2 InteractionPowNonce",
+                "Poseidon2 LastLayerCoefficient",
+                "Poseidon2 PcsPowNonce",
+                "Poseidon2 SampledValue",
+                "Recursion ClaimedSum",
+                "Recursion Commitment 1",
+                "Recursion Commitment 2",
+                "Recursion Commitment 3",
+                "Recursion FriCommitment",
+                "Recursion InteractionPowNonce",
+                "Recursion LastLayerCoefficient",
+                "Recursion PcsPowNonce",
+                "Recursion SampledValue",
+                "Vm ClaimedSum",
+                "Vm Commitment 1",
+                "Vm Commitment 2",
+                "Vm Commitment 3",
+                "Vm FriCommitment",
+                "Vm InteractionPowNonce",
+                "Vm LastLayerCoefficient",
+                "Vm PcsPowNonce",
+                "Vm SampledValue",
+            ]
+        );
+    }
+
+    #[test]
+    fn every_declared_consumer_is_a_component() {
+        let unknown = frozen_declarations()
+            .into_values()
+            .flat_map(|declared| declared.consumers)
+            .filter(|name| !crate::roster::UNIVERSAL_COMPONENT_NAMES.contains(name))
+            .collect::<Vec<_>>();
+        assert_eq!(unknown, Vec::<&&str>::new());
+    }
+
+    #[test]
+    fn a_checked_value_has_a_consumer() {
+        let unchecked = frozen_declarations()
+            .into_iter()
+            .filter(|(_, declared)| {
+                matches!(
+                    declared.owner,
+                    PayloadOwner::Checked | PayloadOwner::Statement
+                ) && declared.consumers.is_empty()
+            })
+            .map(|(source, _)| source)
+            .collect::<Vec<_>>();
+        assert_eq!(unchecked, Vec::<String>::new());
     }
 
     #[rstest]
@@ -990,7 +1169,7 @@ mod tests {
             constant: None,
             repeats_input: false,
         };
-        assert_eq!(source.input_relation_use_count(SEGMENT_VERIFIER_ID), 2);
+        assert_eq!(source.input_relation_use_count(VerifierSchema::Vm), 2);
     }
 
     #[test]
@@ -1013,7 +1192,7 @@ mod tests {
             (
                 source.kind,
                 source.constant,
-                source.input_relation_use_count(POSEIDON2_VERIFIER_ID),
+                source.input_relation_use_count(VerifierSchema::Poseidon2),
             ),
             (VerifierInputKind::Poseidon2LogSize, Some(log_size), 0),
         );
