@@ -64,16 +64,13 @@ use super::air_program::{
     AirEvaluation, AirProgram, AirProgramError, ComponentProgram, CompositionInputs,
     MaskConsumptionRecorder, SampleCoordinate, validate_component_log_sizes,
 };
+use super::oods_circuit::OodsPointCircuit;
 use super::roster::{
     PerComponent, UNIVERSAL_COMPONENT_COUNT, UNIVERSAL_COMPONENT_NAMES, UniversalComponentLogSizes,
 };
-use super::oods_circuit::OodsPointCircuit;
 use super::universal_relations::UniversalRelations;
 use super::wire::ProofKind;
 use crate::recorder::Rec;
-
-/// Number of split-composition coordinate samples appended by STWO.
-pub const COMPOSITION_SAMPLE_COUNT: usize = 2 * SECURE_EXTENSION_DEGREE;
 
 /// Every preprocessed column the universal roster reads, in first-use order.
 ///
@@ -262,7 +259,10 @@ impl RecursionAirProgram {
         proof_kind: ProofKind,
         requested_max_log_degree_bound: Option<u32>,
     ) -> Result<Self, AirProgramError> {
-        validate_component_log_sizes(&UNIVERSAL_COMPONENT_NAMES, &component_log_sizes)?;
+        validate_component_log_sizes(
+            &UNIVERSAL_COMPONENT_NAMES,
+            &component_log_sizes.into_array(),
+        )?;
         let relations = UniversalRelations::dummy();
         let mut allocator = TraceLocationAllocator::new_with_preprocessed_columns(preprocessed_ids);
         let mut collector = RosterCollector::default();
