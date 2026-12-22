@@ -16,8 +16,8 @@ pub(crate) fn dispatch(cpu: &mut Cpu, tracer: &mut Tracer) -> Result<(), RunErro
     }
 
     // The generated AIR consumes these reads before journal state becomes observable.
-    let selector = cpu.read_reg(SYSCALL_ID_REGISTER, tracer);
-    let argument = cpu.read_reg(ARGUMENT_REGISTER, tracer);
+    let selector = cpu.read_reg(0, SYSCALL_ID_REGISTER, tracer);
+    let argument = cpu.read_reg(1, ARGUMENT_REGISTER, tracer);
     let journal_step = u32::try_from(tracer.commit.len()).expect("COMMIT trace length exceeds u32");
     let journal_prev_clock = tracer.commit.clock.last().copied().unwrap_or(0);
     let journal_prev = cpu.public_io_state();

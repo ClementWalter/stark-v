@@ -25,6 +25,7 @@ dependencies = [
  "stwo",
  "stwo-constraint-framework",
  "stwo-macros",
+ "tracing",
 ]
 
 [[package]]
@@ -1410,6 +1411,7 @@ dependencies = [
  "paste",
  "postcard",
  "rayon",
+ "rstest",
  "runner",
  "serde",
  "serde_json",

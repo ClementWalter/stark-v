@@ -82,13 +82,34 @@ inversion and contributes zero, so the graph is independent of the claim.
   `u32` bit patterns are representable.
 - Register zero is immutable. Writes to `x0` are discarded by the execution
   semantics and constrained accordingly.
-- Each memory or register access consumes its previous `(value, clock)` tuple
-  and emits its next tuple. Clock gaps are range checked.
+- Each memory or register access consumes its previous `(value, timestamp)`
+  tuple and emits its next tuple. The timestamp is `4 * clock + slot`, where the
+  slot numbers the accesses of one instruction in operand order. Timestamps
+  strictly increase along the chain of an address.
 - Program memory is read-only and committed separately from read-write memory.
 - Padding rows have one constrained inactive representation and contribute no
   unmatched relation entry.
 - Poseidon2 calls bind the full input and output atomically through
   `poseidon2_io`; input and output halves cannot be independently permuted.
+
+## Why access chains cannot close on themselves
+
+LogUp only checks that tuples balance. A set of accesses that consumes its own
+emissions also balances, and the values it carries are then unconstrained. The
+memory argument rules this out because every row moves strictly forward in time:
+
+- `registers_state` steps the instruction clock by one per row. The verifier
+  requires fewer rows than the field order, so those rows cannot form a cycle
+  and their clocks are exactly `1..=clock`. It also requires
+  `clock <= MAX_SEGMENT_CLOCK`, so every access timestamp is an integer below
+  2^28.
+- An access links a timestamp `t` to a previous one in `[t - 2^20, t - 1]`. The
+  range check has no zero case, so an access cannot consume its own emission.
+- A `clock_update` row links `t` to `t + 2^20 - 1` and proves `t < 2^28`.
+- A previous timestamp that wrapped below zero would lie within 2^20 of the
+  field order. No row and no public term emits one.
+
+Each link therefore increases an integer, and no cycle exists.
 
 ## Single-source requirement
 

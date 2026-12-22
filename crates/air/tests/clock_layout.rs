@@ -6,7 +6,8 @@ use air::trace::prover_columns::ClockUpdateColumns;
 
 #[test]
 fn test_clock_gap_columns_match_generated_layout() {
-    // into_columns() order: enabler, addr_space, addr, clock_prev, value_0..3.
+    // into_columns() order: enabler, addr_space, addr, clock_prev, clock_prev_high,
+    // value_0..3.
     assert_eq!(
         ClockUpdateColumns::<()>::NAMES,
         [
@@ -14,6 +15,7 @@ fn test_clock_gap_columns_match_generated_layout() {
             "addr_space",
             "addr",
             "clock_prev",
+            "clock_prev_high",
             "value_0",
             "value_1",
             "value_2",

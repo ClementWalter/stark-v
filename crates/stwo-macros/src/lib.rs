@@ -33,6 +33,9 @@ mod logup;
 mod relations;
 mod trace_tables;
 
+/// Memory accesses one row can order inside a single instruction cycle.
+pub(crate) const ACCESS_SLOTS: u32 = 4;
+
 // =============================================================================
 // Trace Table Macros (from runner-macros)
 // =============================================================================

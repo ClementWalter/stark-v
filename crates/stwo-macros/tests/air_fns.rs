@@ -1491,8 +1491,8 @@ impl EmbeddedAccessTracer {
         }
     }
 
-    fn trace_reg_access(&mut self, index: u8, prev: u32, next: u32) -> runner::Access {
-        self.access.trace_reg_access(index, prev, next)
+    fn trace_reg_access(&mut self, slot: u32, index: u8, prev: u32, next: u32) -> runner::Access {
+        self.access.trace_reg_access(slot, index, prev, next)
     }
 }
 
@@ -1500,7 +1500,7 @@ impl EmbeddedAccessTracer {
 fn test_generated_register_write_mutates_state() {
     let mut tables = access_vm::Tables::default();
     let mut state = AccessMachine::new();
-    let mut tracer = runner::Tracer::with_max_clock_diff(4);
+    let mut tracer = runner::Tracer::with_max_clock_diff(16);
     tracer.clock = 10;
 
     access_vm::call_write_register_word(
@@ -1760,12 +1760,12 @@ fn test_generated_addressed_access_proves_and_verifies() {
         before[1],
         before[2],
         before[3],
-        felt(10),
+        felt(40),
         output[0],
         output[1],
         output[2],
         output[3],
-        felt(10),
+        felt(39),
     ];
     let boundary =
         access_vm::call_close_word_access(&mut tables, &mut state, &mut tracer, boundary_inputs);
@@ -1809,12 +1809,12 @@ fn test_generated_addressed_access_rejects_non_boolean_air_row() {
         before[1],
         before[2],
         before[3],
-        felt(10),
+        felt(40),
         output[0],
         output[1],
         output[2],
         output[3],
-        felt(10),
+        felt(39),
     ];
     let boundary =
         access_vm::call_close_word_access(&mut tables, &mut state, &mut tracer, boundary_inputs);
@@ -1867,12 +1867,12 @@ fn test_generated_addressed_memory_write_at_zero_proves_and_verifies() {
         before[1],
         before[2],
         before[3],
-        felt(10),
+        felt(40),
         output[0],
         output[1],
         output[2],
         output[3],
-        felt(10),
+        felt(39),
     ];
     let boundary =
         access_vm::call_close_word_access(&mut tables, &mut state, &mut tracer, boundary_inputs);
@@ -1932,12 +1932,12 @@ fn test_generated_addressed_register_write_rejects_nonzero_x0_air_row() {
         zero[1],
         zero[2],
         zero[3],
-        felt(10),
+        felt(40),
         requested[0],
         requested[1],
         requested[2],
         requested[3],
-        felt(10),
+        felt(39),
     ];
     let boundary =
         access_vm::call_close_word_access(&mut tables, &mut state, &mut tracer, boundary_inputs);
@@ -1997,12 +1997,12 @@ fn test_generated_memory_access_proves_and_verifies() {
         before[1],
         before[2],
         before[3],
-        felt(10),
+        felt(40),
         output[0],
         output[1],
         output[2],
         output[3],
-        felt(10),
+        felt(39),
     ];
     let boundary =
         access_vm::call_close_memory_access(&mut tables, &mut state, &mut tracer, boundary_inputs);
@@ -2032,7 +2032,7 @@ fn test_generated_memory_access_proves_and_verifies() {
 fn test_generated_access_fills_clock_gaps() {
     let mut tables = access_vm::Tables::default();
     let mut state = AccessMachine::new();
-    let mut tracer = runner::Tracer::with_max_clock_diff(4);
+    let mut tracer = runner::Tracer::with_max_clock_diff(16);
     tracer.clock = 10;
 
     access_vm::call_read_register_word(&mut tables, &mut state, &mut tracer, [felt(10), felt(5)]);
@@ -2075,12 +2075,12 @@ fn test_generated_register_access_proves_and_verifies() {
             before[1],
             before[2],
             before[3],
-            felt(10),
+            felt(40),
             output[0],
             output[1],
             output[2],
             output[3],
-            felt(10),
+            felt(39),
         ],
     );
     let activations = vec![
@@ -2103,12 +2103,12 @@ fn test_generated_register_access_proves_and_verifies() {
                 before[1],
                 before[2],
                 before[3],
-                felt(10),
+                felt(40),
                 output[0],
                 output[1],
                 output[2],
                 output[3],
-                felt(10),
+                felt(39),
             ],
             outputs: boundary,
         },
@@ -2150,12 +2150,12 @@ fn test_generated_register_access_rejects_stale_clock() {
         before[1],
         before[2],
         before[3],
-        felt(10),
+        felt(40),
         output[0],
         output[1],
         output[2],
         output[3],
-        felt(10),
+        felt(39),
     ];
     let boundary =
         access_vm::call_close_access(&mut tables, &mut state, &mut tracer, boundary_inputs);
@@ -2213,12 +2213,12 @@ fn test_generated_register_access_rejects_incorrect_prior_value() {
         before[1],
         before[2],
         before[3],
-        felt(10),
+        felt(40),
         output[0],
         output[1],
         output[2],
         output[3],
-        felt(10),
+        felt(39),
     ];
     let boundary =
         access_vm::call_close_access(&mut tables, &mut state, &mut tracer, boundary_inputs);
@@ -2264,12 +2264,12 @@ fn test_generated_register_read_rejects_a_write() {
         before[1],
         before[2],
         before[3],
-        felt(10),
+        felt(40),
         forged_after[0],
         forged_after[1],
         forged_after[2],
         forged_after[3],
-        felt(10),
+        felt(39),
     ];
     let boundary =
         access_vm::call_close_access(&mut tables, &mut state, &mut tracer, boundary_inputs);
@@ -2320,12 +2320,12 @@ fn test_generated_register_write_rejects_nonzero_x0() {
         felt(0),
         felt(0),
         felt(0),
-        felt(10),
+        felt(40),
         requested[0],
         requested[1],
         requested[2],
         requested[3],
-        felt(10),
+        felt(39),
     ];
     let boundary =
         access_vm::call_close_access(&mut tables, &mut state, &mut tracer, boundary_inputs);

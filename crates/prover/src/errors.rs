@@ -15,6 +15,10 @@ pub enum VerificationError {
     InvalidSharedRelationClaim,
     #[error("VM and Poseidon2 shared-relation claims do not cancel.")]
     SharedRelationMismatch,
+    #[error("Public clock {clock} exceeds the longest segment, {max} cycles.")]
+    SegmentTooLong { clock: u32, max: u32 },
+    #[error("Trace rows can wrap the instruction clock around the field.")]
+    TraceTooLarge,
     #[error("Interaction proof of work failed.")]
     InteractionProofOfWork,
     #[error(transparent)]

@@ -9,7 +9,7 @@
 
 use simd::AlignedVec;
 
-use crate::trace::{Access, Tracer};
+use crate::trace::{Access, Tracer, access_timestamp};
 
 /// Columnar storage for synthetic clock catch-up rows.
 ///
@@ -105,8 +105,10 @@ impl ClockGapTable {
     pub fn into_columns(self) -> Vec<AlignedVec<u32>> {
         let len = self.len();
         let mut enabler = AlignedVec::with_capacity(len);
-        for _ in 0..len {
+        let mut clock_prev_high = AlignedVec::with_capacity(len);
+        for clock_prev in self.clock_prev.iter() {
             enabler.push(1);
+            clock_prev_high.push(clock_prev / (crate::schema::trace::CLOCK_GAP_MAX_DELTA + 1));
         }
 
         let mut value_0 = AlignedVec::with_capacity(len);
@@ -126,6 +128,7 @@ impl ClockGapTable {
             self.addr_space,
             self.addr,
             self.clock_prev,
+            clock_prev_high,
             value_0,
             value_1,
             value_2,
@@ -294,12 +297,13 @@ impl Tracer {
     /// Trace a register access with gap-filling.
     /// Intermediate accesses are pushed to `clock_update`.
     /// Returns only the final access.
-    pub fn trace_reg_access(&mut self, idx: u8, prev: u32, next: u32) -> Access {
+    pub fn trace_reg_access(&mut self, slot: u32, idx: u8, prev: u32, next: u32) -> Access {
         let clock_prev = self.reg_clock[idx as usize];
         let addr = idx as u32;
+        let timestamp = access_timestamp(self.clock, slot);
 
         // Generate intermediate catch-up accesses and get final clock_prev
-        let final_clock_prev = self.fill_gap(GapTable::Reg, addr, prev, clock_prev, self.clock);
+        let final_clock_prev = self.fill_gap(GapTable::Reg, addr, prev, clock_prev, timestamp);
 
         // Update the register's clock after gap-filling
         if final_clock_prev != clock_prev {
@@ -315,7 +319,7 @@ impl Tracer {
         };
 
         // Update the register's clock
-        self.reg_clock[idx as usize] = self.clock;
+        self.reg_clock[idx as usize] = timestamp;
 
         final_access
     }
@@ -324,17 +328,17 @@ impl Tracer {
     /// All memory accesses are traced at 4-byte aligned addresses.
     /// Intermediate accesses are pushed to `clock_update`.
     /// Returns only the final access.
-    pub fn trace_mem_access(&mut self, addr: u32, prev: u32, next: u32) -> Access {
+    pub fn trace_mem_access(&mut self, slot: u32, addr: u32, prev: u32, next: u32) -> Access {
         // Always use 4-byte aligned address
         let aligned_addr = addr & !3;
-
+        let timestamp = access_timestamp(self.clock, slot);
         self.mem_initial.entry(aligned_addr).or_insert(prev);
 
         let clock_prev = self.mem_clock.get(&aligned_addr).copied().unwrap_or(0);
 
         // Generate intermediate catch-up accesses and get final clock_prev
         let final_clock_prev =
-            self.fill_gap(GapTable::Mem, aligned_addr, prev, clock_prev, self.clock);
+            self.fill_gap(GapTable::Mem, aligned_addr, prev, clock_prev, timestamp);
 
         // Update mem_clock after gap-filling
         if final_clock_prev != clock_prev {
@@ -350,7 +354,7 @@ impl Tracer {
         };
 
         // Update the memory word's clock
-        self.mem_clock.insert(aligned_addr, self.clock);
+        self.mem_clock.insert(aligned_addr, timestamp);
 
         final_access
     }
@@ -380,6 +384,7 @@ impl GapTable {
 mod tests {
     use super::*;
     use crate::trace::DEFAULT_MAX_CLOCK_DIFF;
+    use crate::trace::MAX_SEGMENT_CLOCK;
 
     const MEM_ADDR: u32 = 0x2000;
 
@@ -400,8 +405,8 @@ mod tests {
 
     #[test]
     fn test_with_max_clock_diff() {
-        let tracer = Tracer::with_max_clock_diff(100);
-        assert_eq!(tracer.max_clock_diff, 100);
+        let tracer = Tracer::with_max_clock_diff(access_timestamp(100, 0));
+        assert_eq!(tracer.max_clock_diff, access_timestamp(100, 0));
         assert_eq!(tracer.clock, 0);
     }
 
@@ -416,13 +421,12 @@ mod tests {
             ..Default::default()
         };
 
-        let access = tracer.trace_mem_access(MEM_ADDR, 0x42, 0x42);
+        let access = tracer.trace_mem_access(0, MEM_ADDR, 0x42, 0x42);
 
         assert_eq!(access.addr, MEM_ADDR);
         assert_eq!(access.prev, 0x42);
         assert_eq!(access.next, 0x42);
         assert_eq!(access.clock_prev, 0);
-        // Note: access.clock is no longer stored; use tracer.clock at call site
         assert!(tracer.clock_update.is_empty());
     }
 
@@ -432,13 +436,12 @@ mod tests {
             clock: 1,
             ..Default::default()
         };
-        tracer.trace_mem_access(MEM_ADDR, 0x11, 0x11);
+        tracer.trace_mem_access(0, MEM_ADDR, 0x11, 0x11);
 
         tracer.clock = 2;
-        let access = tracer.trace_mem_access(MEM_ADDR, 0x11, 0x22);
+        let access = tracer.trace_mem_access(0, MEM_ADDR, 0x11, 0x22);
 
-        assert_eq!(access.clock_prev, 1);
-        // Note: access.clock is no longer stored; current clock is tracer.clock=2
+        assert_eq!(access.clock_prev, access_timestamp(1, 0));
         assert_eq!(access.prev, 0x11);
         assert_eq!(access.next, 0x22);
         assert!(tracer.clock_update.is_empty());
@@ -446,13 +449,13 @@ mod tests {
 
     #[test]
     fn test_trace_mem_access_gap_filling() {
-        let mut tracer = Tracer::with_max_clock_diff(100);
+        let mut tracer = Tracer::with_max_clock_diff(access_timestamp(100, 0));
 
         tracer.clock = 0;
-        tracer.trace_mem_access(MEM_ADDR, 0x42, 0x42);
+        tracer.trace_mem_access(0, MEM_ADDR, 0x42, 0x42);
 
         tracer.clock = 350;
-        let access = tracer.trace_mem_access(MEM_ADDR, 0x42, 0x42);
+        let access = tracer.trace_mem_access(0, MEM_ADDR, 0x42, 0x42);
 
         // Gap of 350 with max_diff 100 needs 3 intermediates
         assert_eq!(
@@ -466,39 +469,37 @@ mod tests {
         // Each intermediate's clock was clock_prev + max_clock_diff (now implicit)
         // Sequence: 0 -> 100 -> 200 -> 300 -> 350 (final)
         assert_eq!(tracer.clock_update.clock_prev[0], 0);
-        assert_eq!(tracer.clock_update.clock_prev[1], 100);
-        assert_eq!(tracer.clock_update.clock_prev[2], 200);
+        assert_eq!(tracer.clock_update.clock_prev[1], access_timestamp(100, 0));
+        assert_eq!(tracer.clock_update.clock_prev[2], access_timestamp(200, 0));
 
         // Final access's clock_prev should be 300 (after 3 intermediates)
-        assert_eq!(access.clock_prev, 300);
-        // Final access's clock is tracer.clock=350, diff is 50 which is <= 100
+        assert_eq!(access.clock_prev, access_timestamp(300, 0));
     }
 
     #[test]
     fn test_trace_mem_access_exact_max_diff() {
-        let mut tracer = Tracer::with_max_clock_diff(100);
+        let mut tracer = Tracer::with_max_clock_diff(access_timestamp(100, 0));
 
         tracer.clock = 0;
-        tracer.trace_mem_access(MEM_ADDR, 0, 0);
+        tracer.trace_mem_access(0, MEM_ADDR, 0, 0);
 
         tracer.clock = 100;
-        let access = tracer.trace_mem_access(MEM_ADDR, 0, 0);
+        let access = tracer.trace_mem_access(0, MEM_ADDR, 0, 0);
 
         // Exactly at max_clock_diff - no intermediate needed
         assert!(tracer.clock_update.is_empty());
         assert_eq!(access.clock_prev, 0);
-        // Note: access.clock is no longer stored; current clock is tracer.clock=100
     }
 
     #[test]
     fn test_trace_mem_access_preserves_value() {
-        let mut tracer = Tracer::with_max_clock_diff(50);
+        let mut tracer = Tracer::with_max_clock_diff(access_timestamp(50, 0));
 
         tracer.clock = 0;
-        tracer.trace_mem_access(MEM_ADDR, 0xAB, 0xAB);
+        tracer.trace_mem_access(0, MEM_ADDR, 0xAB, 0xAB);
 
         tracer.clock = 200;
-        let access = tracer.trace_mem_access(MEM_ADDR, 0xAB, 0xAB);
+        let access = tracer.trace_mem_access(0, MEM_ADDR, 0xAB, 0xAB);
 
         // All intermediate accesses should preserve the value
         for intermediate in &tracer.clock_update {
@@ -517,9 +518,12 @@ mod tests {
             ..Default::default()
         };
 
-        tracer.trace_mem_access(MEM_ADDR, 0, 0);
+        tracer.trace_mem_access(0, MEM_ADDR, 0, 0);
 
-        assert_eq!(tracer.mem_clock.get(&MEM_ADDR), Some(&10));
+        assert_eq!(
+            tracer.mem_clock.get(&MEM_ADDR),
+            Some(&access_timestamp(10, 0))
+        );
     }
 
     // =========================================================================
@@ -533,13 +537,12 @@ mod tests {
             ..Default::default()
         };
 
-        let access = tracer.trace_reg_access(5, 0x42, 0x42);
+        let access = tracer.trace_reg_access(0, 5, 0x42, 0x42);
 
         assert_eq!(access.addr, 5);
         assert_eq!(access.prev, 0x42);
         assert_eq!(access.next, 0x42);
         assert_eq!(access.clock_prev, 0);
-        // Note: access.clock is no longer stored; use tracer.clock at call site
         assert!(tracer.clock_update.is_empty());
     }
 
@@ -549,13 +552,12 @@ mod tests {
             clock: 1,
             ..Default::default()
         };
-        tracer.trace_reg_access(5, 0x11, 0x11);
+        tracer.trace_reg_access(0, 5, 0x11, 0x11);
 
         tracer.clock = 2;
-        let access = tracer.trace_reg_access(5, 0x11, 0x22);
+        let access = tracer.trace_reg_access(0, 5, 0x11, 0x22);
 
-        assert_eq!(access.clock_prev, 1);
-        // Note: access.clock is no longer stored; current clock is tracer.clock=2
+        assert_eq!(access.clock_prev, access_timestamp(1, 0));
         assert_eq!(access.prev, 0x11);
         assert_eq!(access.next, 0x22);
         assert!(tracer.clock_update.is_empty());
@@ -563,13 +565,13 @@ mod tests {
 
     #[test]
     fn test_trace_reg_access_gap_filling() {
-        let mut tracer = Tracer::with_max_clock_diff(100);
+        let mut tracer = Tracer::with_max_clock_diff(access_timestamp(100, 0));
 
         tracer.clock = 0;
-        tracer.trace_reg_access(5, 0x42, 0x42);
+        tracer.trace_reg_access(0, 5, 0x42, 0x42);
 
         tracer.clock = 350;
-        let access = tracer.trace_reg_access(5, 0x42, 0x42);
+        let access = tracer.trace_reg_access(0, 5, 0x42, 0x42);
 
         // Gap of 350 with max_diff 100 needs 3 intermediates
         assert_eq!(
@@ -583,12 +585,11 @@ mod tests {
         // Each intermediate's clock was clock_prev + max_clock_diff (now implicit)
         // Sequence: 0 -> 100 -> 200 -> 300 -> 350 (final)
         assert_eq!(tracer.clock_update.clock_prev[0], 0);
-        assert_eq!(tracer.clock_update.clock_prev[1], 100);
-        assert_eq!(tracer.clock_update.clock_prev[2], 200);
+        assert_eq!(tracer.clock_update.clock_prev[1], access_timestamp(100, 0));
+        assert_eq!(tracer.clock_update.clock_prev[2], access_timestamp(200, 0));
 
         // Final access's clock_prev should be 300 (after 3 intermediates)
-        assert_eq!(access.clock_prev, 300);
-        // Final access's clock is tracer.clock=350, diff is 50 which is <= 100
+        assert_eq!(access.clock_prev, access_timestamp(300, 0));
     }
 
     #[test]
@@ -599,7 +600,7 @@ mod tests {
         };
 
         // x0 can still be traced - the caller handles x0 semantics
-        let access = tracer.trace_reg_access(0, 0, 0);
+        let access = tracer.trace_reg_access(0, 0, 0, 0);
 
         assert_eq!(access.addr, 0);
         assert_eq!(access.prev, 0);
@@ -614,9 +615,9 @@ mod tests {
             ..Default::default()
         };
 
-        tracer.trace_reg_access(5, 0, 0);
+        tracer.trace_reg_access(0, 5, 0, 0);
 
-        assert_eq!(tracer.reg_clock[5], 10);
+        assert_eq!(tracer.reg_clock[5], access_timestamp(10, 0));
     }
 
     // =========================================================================
@@ -625,13 +626,13 @@ mod tests {
 
     #[test]
     fn test_max_clock_diff_one() {
-        let mut tracer = Tracer::with_max_clock_diff(1);
+        let mut tracer = Tracer::with_max_clock_diff(access_timestamp(1, 0));
 
         tracer.clock = 0;
-        tracer.trace_mem_access(MEM_ADDR, 0, 0);
+        tracer.trace_mem_access(0, MEM_ADDR, 0, 0);
 
         tracer.clock = 5;
-        let access = tracer.trace_mem_access(MEM_ADDR, 0, 0);
+        let access = tracer.trace_mem_access(0, MEM_ADDR, 0, 0);
 
         // With max_clock_diff=1, gap of 5 needs 4 intermediates + 1 final
         assert_eq!(tracer.clock_update.len(), 4);
@@ -639,12 +640,12 @@ mod tests {
         // Verify intermediates have correct clock_prev progression: 0, 1, 2, 3
         // Each intermediate's clock was clock_prev + 1 (now implicit)
         assert_eq!(tracer.clock_update.clock_prev[0], 0);
-        assert_eq!(tracer.clock_update.clock_prev[1], 1);
-        assert_eq!(tracer.clock_update.clock_prev[2], 2);
-        assert_eq!(tracer.clock_update.clock_prev[3], 3);
+        assert_eq!(tracer.clock_update.clock_prev[1], access_timestamp(1, 0));
+        assert_eq!(tracer.clock_update.clock_prev[2], access_timestamp(2, 0));
+        assert_eq!(tracer.clock_update.clock_prev[3], access_timestamp(3, 0));
 
         // Final access's clock_prev is 4, and tracer.clock=5, so diff is 1
-        assert_eq!(access.clock_prev, 4);
+        assert_eq!(access.clock_prev, access_timestamp(4, 0));
     }
 
     #[test]
@@ -652,10 +653,10 @@ mod tests {
         let mut tracer = Tracer::with_max_clock_diff(u32::MAX);
 
         tracer.clock = 0;
-        tracer.trace_mem_access(MEM_ADDR, 0, 0);
+        tracer.trace_mem_access(0, MEM_ADDR, 0, 0);
 
-        tracer.clock = u32::MAX - 1;
-        tracer.trace_mem_access(MEM_ADDR, 0, 0);
+        tracer.clock = MAX_SEGMENT_CLOCK;
+        tracer.trace_mem_access(0, MEM_ADDR, 0, 0);
 
         // No intermediate ever needed
         assert!(tracer.clock_update.is_empty());

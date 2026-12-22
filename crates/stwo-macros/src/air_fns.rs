@@ -953,6 +953,7 @@ enum FillStep {
         addr: Ident,
         prev: [Ident; 4],
         clock_prev: Ident,
+        slot: u32,
         next: [Ident; 4],
         desired: Option<[Ident; 4]>,
         addr_inverse: Option<Ident>,
@@ -1004,6 +1005,8 @@ struct Lowerer<'a> {
     /// External relation contributions: (relation, arg cells, emit, mult cell;
     /// mult `None` means enabler).
     relation_entries: Vec<(Ident, Vec<Ident>, bool, Option<Ident>)>,
+    /// Accesses lowered so far; each one takes the next timestamp slot.
+    access_count: u32,
     /// Common-subexpression cache for materialized cells.
     cse: HashMap<String, Ident>,
     /// Flattened signatures of table-backed functions lowered so far.
@@ -2192,6 +2195,16 @@ impl Lowerer<'_> {
             next: requested_next,
         } = access;
         let kind = *kind;
+        // Inline calls and unrolled loops lower into this same frame, so the
+        // count covers every access of the emitted row.
+        let slot = self.access_count;
+        if slot >= crate::ACCESS_SLOTS {
+            return Err(syn::Error::new(
+                name.span(),
+                format!("one row orders at most {} accesses", crate::ACCESS_SLOTS),
+            ));
+        }
+        self.access_count += 1;
         if !self.vm_access_enabled {
             return Err(syn::Error::new(
                 name.span(),
@@ -2354,6 +2367,7 @@ impl Lowerer<'_> {
             addr: addr_cell.clone(),
             prev: prev.clone(),
             clock_prev: clock_prev.clone(),
+            slot,
             next: next.clone(),
             desired: desired.clone(),
             addr_inverse: addr_inverse.clone(),
@@ -2362,6 +2376,8 @@ impl Lowerer<'_> {
         let prev_name = format_ident!("{}_prev", name);
         let next_name = format_ident!("{}_next", name);
         let clock_prev_name = format_ident!("{}_clock_prev", name);
+        let slots = crate::ACCESS_SLOTS;
+        let timestamp: Expr = syn::parse_quote!(#slots * #clock_cell + #slot);
         let addr_space: Expr = match &addr_space_cell {
             Some(cell) => syn::parse_quote!(#cell),
             None if kind.is_register() => syn::parse_quote!(0),
@@ -2385,7 +2401,7 @@ impl Lowerer<'_> {
             &[
                 syn::parse_quote!(#addr_space),
                 syn::parse_quote!(#addr_cell),
-                syn::parse_quote!(#clock_cell),
+                timestamp.clone(),
                 syn::parse_quote!(#next_name),
             ],
             true,
@@ -2393,7 +2409,9 @@ impl Lowerer<'_> {
             scope,
             budget,
         )?;
-        let clock_diff: Expr = syn::parse_quote!(#clock_cell - #clock_prev_name);
+        // Zero is excluded: an access that consumes its own emission would
+        // cancel out of LogUp and leave its value unconstrained.
+        let clock_diff: Expr = syn::parse_quote!(#timestamp - #clock_prev_name - 1);
         self.add_relation_entry(
             format_ident!("range_check_20"),
             &[clock_diff],
@@ -2767,6 +2785,7 @@ fn lower_fn(
         fill: Vec::new(),
         calls: Vec::new(),
         relation_entries: Vec::new(),
+        access_count: 0,
         cse: HashMap::new(),
         arities,
         relation_arities,
@@ -4663,6 +4682,7 @@ fn generate_access_fill_step(step: &FillStep, state_path: &Path) -> syn::Result<
             addr,
             prev,
             clock_prev,
+            slot,
             next,
             desired,
             addr_inverse,
@@ -4692,12 +4712,14 @@ fn generate_access_fill_step(step: &FillStep, state_path: &Path) -> syn::Result<
             };
             let register_trace = quote! {
                 tracer.trace_reg_access(
+                    #slot,
                     u8::try_from(#addr.0).expect("register index must fit in u8"),
                     #raw,
                     __next_word,
                 )
             };
-            let memory_trace = quote! { tracer.trace_mem_access(#addr.0, #raw, __next_word) };
+            let memory_trace =
+                quote! { tracer.trace_mem_access(#slot, #addr.0, #raw, __next_word) };
             let trace = if kind.is_dynamic() {
                 let addr_space = addr_space.as_ref().expect("dynamic access address space");
                 quote! {
@@ -5583,5 +5605,60 @@ fn generate_harness(lowered: &[LoweredFn]) -> TokenStream2 {
 
             stwo::core::verifier::verify(&verifier_refs, channel, &mut commitment_scheme, proof.stark_proof)
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Lowers one function whose row holds the given accesses.
+    fn lower_accesses(body: TokenStream2) -> syn::Result<LoweredFn> {
+        let input: AirFnsInput = syn::parse2(quote! {
+            max_degree: 3,
+            vm_access: { state: State, tracer: Tracer },
+            relation memory_access(7);
+            relation range_check_20(1);
+            fn row(clock, addr) { #body return addr; }
+        })?;
+        lower_fn(
+            &input.fns[0],
+            input.max_degree,
+            &HashMap::new(),
+            &HashMap::from([
+                ("memory_access".to_string(), 7),
+                ("range_check_20".to_string(), 1),
+            ]),
+            &HashMap::new(),
+            LowerFnOptions {
+                materialize_rets: false,
+                fixed_params: &std::collections::HashSet::new(),
+                vm_access_enabled: true,
+                materialize_relation_args: true,
+            },
+        )
+    }
+
+    #[test]
+    fn a_row_may_use_every_access_slot() {
+        let lowered = lower_accesses(quote! {
+            read_reg a(clock, addr);
+            read_reg b(clock, addr);
+            read_reg c(clock, addr);
+            read_reg d(clock, addr);
+        });
+        assert!(lowered.is_ok());
+    }
+
+    #[test]
+    fn a_row_with_more_accesses_than_slots_is_rejected() {
+        let lowered = lower_accesses(quote! {
+            read_reg a(clock, addr);
+            read_reg b(clock, addr);
+            read_reg c(clock, addr);
+            read_reg d(clock, addr);
+            read_reg e(clock, addr);
+        });
+        assert!(lowered.is_err());
     }
 }

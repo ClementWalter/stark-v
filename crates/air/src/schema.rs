@@ -26,6 +26,7 @@ stwo_macros::define_air! {
     }
     clock_gap: {
         bound_by: range_check_20,
+        high_bound_by: range_check_8_8,
         relation: memory_access,
     }
     // Fn-DSL tables folded into the `Tracer` (defined via `define_air_fns!`).
@@ -67,8 +68,11 @@ stwo_macros::define_air! {
             derived: {
                 pc_next: pc + 4,
                 clock_next: clock + 1,
-                selector_clock_diff: clock - selector_clock_prev,
-                argument_clock_diff: clock - argument_clock_prev,
+                // The two reads take the first two access slots of the cycle.
+                selector_timestamp: constant(crate::schema::trace::ACCESS_SLOTS) * clock,
+                argument_timestamp: selector_timestamp + 1,
+                selector_clock_diff_minus_one: selector_timestamp - selector_clock_prev - 1,
+                argument_clock_diff_minus_one: argument_timestamp - argument_clock_prev - 1,
                 journal_step_next: journal_step + 1,
                 journal_clock_diff_minus_one: clock - journal_prev_clock - 1,
             },
@@ -102,20 +106,20 @@ stwo_macros::define_air! {
                     selector_prev_0, selector_prev_1, selector_prev_2, selector_prev_3,
                 ),
                 enabler * memory_access(
-                    0, selector_addr, clock,
+                    0, selector_addr, selector_timestamp,
                     selector_next_0, selector_next_1, selector_next_2, selector_next_3,
                 ),
-                -enabler * range_check_20(selector_clock_diff),
+                -enabler * range_check_20(selector_clock_diff_minus_one),
                 // Read a0 to bind the committed word to the register file.
                 -enabler * memory_access(
                     0, argument_addr, argument_clock_prev,
                     argument_prev_0, argument_prev_1, argument_prev_2, argument_prev_3,
                 ),
                 enabler * memory_access(
-                    0, argument_addr, clock,
+                    0, argument_addr, argument_timestamp,
                     argument_next_0, argument_next_1, argument_next_2, argument_next_3,
                 ),
-                -enabler * range_check_20(argument_clock_diff),
+                -enabler * range_check_20(argument_clock_diff_minus_one),
                 // Journal ordinals follow execution order, so valid COMMIT
                 // rows cannot choose an independent ordering.
                 -enabler * range_check_20(journal_step),

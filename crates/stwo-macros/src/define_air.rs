@@ -22,6 +22,8 @@ struct AirInput {
 
 struct ClockGapInput {
     bound_by: Ident,
+    /// Two-byte relation bounding the high part of a gap row's start clock.
+    high_bound_by: Ident,
     relation: Ident,
     max_delta: Expr,
 }
@@ -54,6 +56,7 @@ impl ClockGapInput {
 impl Parse for ClockGapInput {
     fn parse(input: ParseStream) -> syn::Result<Self> {
         let mut bound_by = None;
+        let mut high_bound_by = None;
         let mut relation = None;
         let mut max_delta = None;
 
@@ -66,6 +69,12 @@ impl Parse for ClockGapInput {
                         return Err(syn::Error::new(key.span(), "duplicate `bound_by`"));
                     }
                     bound_by = Some(input.parse()?);
+                }
+                "high_bound_by" => {
+                    if high_bound_by.is_some() {
+                        return Err(syn::Error::new(key.span(), "duplicate `high_bound_by`"));
+                    }
+                    high_bound_by = Some(input.parse()?);
                 }
                 "relation" => {
                     if relation.is_some() {
@@ -83,7 +92,7 @@ impl Parse for ClockGapInput {
                     return Err(syn::Error::new(
                         key.span(),
                         format!(
-                            "unknown clock_gap key `{other}`, expected `bound_by`, `relation`, or `max_delta`"
+                            "unknown clock_gap key `{other}`, expected `bound_by`, `high_bound_by`, `relation`, or `max_delta`"
                         ),
                     ));
                 }
@@ -99,6 +108,12 @@ impl Parse for ClockGapInput {
                 "`clock_gap` needs `bound_by: <preprocessed_relation>`",
             )
         })?;
+        let high_bound_by = high_bound_by.ok_or_else(|| {
+            syn::Error::new(
+                proc_macro2::Span::call_site(),
+                "`clock_gap` needs `high_bound_by: <two-byte preprocessed_relation>`",
+            )
+        })?;
         let relation = relation.unwrap_or_else(|| syn::parse_quote!(memory_access));
         let max_delta = match max_delta {
             Some(expr) => expr,
@@ -106,6 +121,7 @@ impl Parse for ClockGapInput {
         };
         Ok(Self {
             bound_by,
+            high_bound_by,
             relation,
             max_delta,
         })
@@ -231,17 +247,20 @@ pub fn define_air(input: TokenStream) -> TokenStream {
     let relations_tokens = generate_relations(&relations);
     let max_clock_delta = if let Some(clock_gap) = &clock_gap {
         let bound_by = &clock_gap.bound_by;
-        if !relations
-            .preprocessed
-            .iter()
-            .any(|relation| relation.name == *bound_by)
-        {
-            return syn::Error::new(
-                bound_by.span(),
-                "`clock_gap.bound_by` must name a preprocessed relation",
-            )
-            .to_compile_error()
-            .into();
+        let high_bound_by = &clock_gap.high_bound_by;
+        for bound in [bound_by, high_bound_by] {
+            if !relations
+                .preprocessed
+                .iter()
+                .any(|relation| relation.name == *bound)
+            {
+                return syn::Error::new(
+                    bound.span(),
+                    "`clock_gap` bounds must name preprocessed relations",
+                )
+                .to_compile_error()
+                .into();
+            }
         }
         let relation = &clock_gap.relation;
         if !relations
@@ -260,12 +279,16 @@ pub fn define_air(input: TokenStream) -> TokenStream {
         let clock_update: crate::trace_tables::OpcodeDef = syn::parse_quote! {
             air clock_update: {
                 committed: {
-                    addr_space, addr, clock_prev,
+                    addr_space, addr, clock_prev, clock_prev_high,
                     value_0, value_1, value_2, value_3,
                 },
                 lookups: {
                     -enabler * #relation(addr_space, addr, clock_prev, value_0, value_1, value_2, value_3),
                     enabler * #relation(addr_space, addr, clock_prev + constant(crate::schema::trace::CLOCK_GAP_MAX_DELTA), value_0, value_1, value_2, value_3),
+                    // A bounded start keeps a chain of gap rows from wrapping
+                    // around the field.
+                    -enabler * #bound_by(clock_prev - constant(crate::schema::trace::CLOCK_GAP_MAX_DELTA + 1) * clock_prev_high),
+                    -enabler * #high_bound_by(clock_prev_high, 0),
                 },
             }
         };
@@ -286,6 +309,7 @@ pub fn define_air(input: TokenStream) -> TokenStream {
             quote! { pub use #table_type; }
         })
         .collect();
+    let access_slots = crate::ACCESS_SLOTS;
     let trace_tokens =
         generate_trace_tables(&trace_def, &externals, quote!(crate::trace::ClockGapTable));
 
@@ -315,6 +339,23 @@ pub fn define_air(input: TokenStream) -> TokenStream {
 
             /// Maximum clock delta represented by one synthetic clock-gap row.
             pub const CLOCK_GAP_MAX_DELTA: u32 = #max_clock_delta;
+
+            /// Memory accesses one instruction can order inside its cycle.
+            pub const ACCESS_SLOTS: u32 = #access_slots;
+
+            /// Memory-argument time of one access. Slots order the accesses
+            /// of a single instruction.
+            #[inline]
+            pub const fn access_timestamp(clock: u32, slot: u32) -> u32 {
+                ACCESS_SLOTS * clock + slot
+            }
+
+            /// Exclusive bound on the start clock of a gap row: one range-checked
+            /// low part and one high byte.
+            pub const CLOCK_GAP_START_BOUND: u32 = (CLOCK_GAP_MAX_DELTA + 1) << 8;
+
+            /// Last instruction clock whose accesses a gap row can still follow.
+            pub const MAX_SEGMENT_CLOCK: u32 = CLOCK_GAP_START_BOUND / ACCESS_SLOTS - 1;
 
             /// Compatibility name for runner code and tests.
             pub const DEFAULT_MAX_CLOCK_DIFF: u32 = CLOCK_GAP_MAX_DELTA;

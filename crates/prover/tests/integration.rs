@@ -506,9 +506,9 @@ fn jalr_target_lsb_mutation_leaves_a_relation_deficit() {
 
 /// A COMMIT chain cannot place a later execution clock before an earlier one.
 #[test_log::test]
-fn commit_reordered_clock_link_is_rejected_before_proving() {
+fn commit_reordered_clock_link_is_rejected() {
     use prover::e2e::{ensure_guest_built, guest_bin_dir};
-    use prover::prove_rv32im;
+    use prover::{VerificationError, prove_rv32im, verify_rv32im};
     use runner::run;
 
     ensure_guest_built();
@@ -518,11 +518,12 @@ fn commit_reordered_clock_link_is_rejected_before_proving() {
     run_result.tracer.commit.journal_prev_clock[1] = run_result.tracer.commit.clock[1];
     let config = PcsConfig::default();
     let preprocessing = prover::preprocess(config);
-    let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        prove_rv32im(run_result, config, &preprocessing)
-    }));
+    let proof = prove_rv32im(run_result, config, &preprocessing);
 
-    assert!(result.is_err());
+    assert!(matches!(
+        verify_rv32im(proof, config, &preprocessing),
+        Err(VerificationError::SharedRelationMismatch)
+    ));
 }
 
 /// The VM verifier binds the journal exit digest mixed into its transcript.

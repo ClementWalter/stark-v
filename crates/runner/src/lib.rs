@@ -17,6 +17,7 @@ mod syscalls;
 use thiserror::Error;
 
 use air::poseidon2::Poseidon2Digest;
+use air::trace::MAX_SEGMENT_CLOCK;
 
 /// Get or decode an instruction at the given PC, caching the result.
 pub(crate) fn get_or_decode(cache: &mut InstCache, mem: &Memory, pc: u32) -> Option<DecodedInst> {
@@ -56,6 +57,9 @@ pub enum RunError {
 
     #[error("Exceeded maximum cycles ({max})")]
     MaxCyclesExceeded { cycles: u64, max: u64 },
+
+    #[error("Segment exceeds {max} cycles, the longest one its access timestamps can order")]
+    SegmentTooLong { max: u32 },
 
     #[error("Input length {len} exceeds input capacity {capacity}")]
     InputTooLarge { len: usize, capacity: usize },
@@ -342,7 +346,7 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
         tracer.trace_instr_access(cpu.pc);
 
         // Update tracer clock before executing instruction
-        tracer.clock += 1;
+        tracer.clock = next_clock(tracer.clock)?;
 
         execute(&mut cpu, &mut mem, &inst, &mut tracer)?;
 
@@ -400,8 +404,7 @@ pub fn run_segments_with_input(
     max_cycles: u64,
 ) -> Result<Vec<RunResult>, RunError> {
     if let Some(n) = segment_cycles {
-        // Clock differences within a segment must stay range-checkable
-        // (RangeCheck20), and a zero-length segment cannot make progress.
+        // COMMIT range checks the instruction clock (RangeCheck20), and a zero-length segment cannot make progress.
         assert!(
             n > 0 && n < (1 << 20),
             "segment_cycles must be in 1..2^20, got {n}"
@@ -425,7 +428,7 @@ pub fn run_segments_with_input(
 /// so the fullest table bounds the segment's proving size; closing on it packs
 /// each segment near the row budget regardless of the opcode/lookup mix. The
 /// clock (one row per cycle) is itself one of the monitored quantities, so the
-/// segment always closes by `clock == max_rows`, keeping clock differences
+/// segment always closes by `clock == max_rows`, keeping the COMMIT clock
 /// range-checkable (`max_rows < 2^20`).
 /// Finalized tables are checked again because commitment construction can add
 /// rows that were absent when the live segment reached its boundary.
@@ -453,6 +456,16 @@ pub fn run_segments_by_capacity(
         Some(max_rows),
         max_cycles,
     )
+}
+
+/// Advance the instruction clock within the range the memory argument orders.
+fn next_clock(clock: u32) -> Result<u32, RunError> {
+    if clock >= MAX_SEGMENT_CLOCK {
+        return Err(RunError::SegmentTooLong {
+            max: MAX_SEGMENT_CLOCK,
+        });
+    }
+    Ok(clock + 1)
 }
 
 /// Check completed tables because finalization adds rows absent from the live tracer.
@@ -627,4 +640,27 @@ pub(crate) fn collect_output_words(
         addr = addr.wrapping_add(4);
     }
     words
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_longest_segment_reaches_the_clock_limit() {
+        assert!(matches!(
+            next_clock(MAX_SEGMENT_CLOCK - 1),
+            Ok(MAX_SEGMENT_CLOCK)
+        ));
+    }
+
+    #[test]
+    fn a_segment_past_the_clock_limit_is_an_error() {
+        assert!(matches!(
+            next_clock(MAX_SEGMENT_CLOCK),
+            Err(RunError::SegmentTooLong {
+                max: MAX_SEGMENT_CLOCK
+            })
+        ));
+    }
 }

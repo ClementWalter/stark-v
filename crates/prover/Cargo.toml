@@ -26,6 +26,7 @@ rayon.workspace = true
 
 [dev-dependencies]
 divan.workspace = true
+rstest.workspace = true
 test-log.workspace = true
 postcard.workspace = true
 sha2 = { version = "0.10", default-features = false }

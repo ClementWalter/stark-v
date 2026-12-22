@@ -1,7 +1,9 @@
 //! Verifier for RV32IM proofs.
 
+use air::trace::MAX_SEGMENT_CLOCK;
 use num_traits::Zero;
 use stwo::core::channel::{Channel, MerkleChannel};
+use stwo::core::fields::m31::P as M31_MODULUS;
 use stwo::core::pcs::{CommitmentSchemeVerifier, PcsConfig};
 use stwo::core::vcs_lifted::blake2_merkle::{Blake2sMerkleChannel, Blake2sMerkleHasher};
 use stwo::core::verifier::verify;
@@ -69,6 +71,32 @@ pub fn verify_rv32im(
     verify_rv32im_with_channel::<Blake2sMerkleChannel>(proof, config, preprocessing)
 }
 
+/// Rejects geometry in which the memory argument's timestamps can wrap.
+///
+/// Every instruction row steps the clock by one, so a cycle of rows needs a
+/// multiple of the field order. With fewer rows, instruction clocks are
+/// exactly `1..=clock`, and the bound keeps their timestamps below the field.
+pub fn check_clock_range(clock: u32, component_log_sizes: &[u32]) -> Result<(), VerificationError> {
+    if clock > MAX_SEGMENT_CLOCK {
+        return Err(VerificationError::SegmentTooLong {
+            clock,
+            max: MAX_SEGMENT_CLOCK,
+        });
+    }
+    // Counting every component over-approximates the clocked ones.
+    let rows = component_log_sizes
+        .iter()
+        .try_fold(0_u64, |rows, log_size| {
+            1_u64
+                .checked_shl(*log_size)
+                .and_then(|size| rows.checked_add(size))
+        });
+    match rows {
+        Some(rows) if rows < u64::from(M31_MODULUS) => Ok(()),
+        _ => Err(VerificationError::TraceTooLarge),
+    }
+}
+
 /// Verify an RV32IM proof with any Merkle channel.
 pub fn verify_rv32im_with_channel<MC: MerkleChannel>(
     proof: SegmentProof<MC::H>,
@@ -80,6 +108,7 @@ pub fn verify_rv32im_with_channel<MC: MerkleChannel>(
         poseidon2,
         joint_interaction,
     } = proof;
+    check_clock_range(vm.public_data.clock, &vm.claim.component_log_sizes())?;
     let (mut vm_channel, mut vm_commitment_scheme) =
         replay_vm_main::<MC>(&vm, config, preprocessing)?;
     let vm_seed = vm_channel.draw_secure_felt();
@@ -134,4 +163,26 @@ pub fn verify_rv32im_with_channel<MC: MerkleChannel>(
     poseidon2_verifier
         .verify_bound(seeds, relations)
         .map_err(VerificationError::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::longest_segment(MAX_SEGMENT_CLOCK, &[20, 20])]
+    #[case::rows_below_the_field(1, &[30, 29, 28])]
+    fn clock_range_accepts(#[case] clock: u32, #[case] log_sizes: &[u32]) {
+        assert!(check_clock_range(clock, log_sizes).is_ok());
+    }
+
+    #[rstest]
+    #[case::segment_too_long(MAX_SEGMENT_CLOCK + 1, &[20])]
+    #[case::rows_reach_the_field(1, &[30, 30])]
+    #[case::log_size_overflows(1, &[64])]
+    fn clock_range_rejects(#[case] clock: u32, #[case] log_sizes: &[u32]) {
+        assert!(check_clock_range(clock, log_sizes).is_err());
+    }
 }

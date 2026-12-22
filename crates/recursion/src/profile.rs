@@ -15,6 +15,7 @@ use air::digest::{
 use prover::components::{COMPONENT_COUNT, COMPONENT_NAMES};
 use prover::poseidon2_channel::poseidon2_hash_m31_words;
 use prover::relations::{PreProcessedTrace, Relations};
+use prover::verifier::check_clock_range;
 use stwo::core::vcs_lifted::verifier::LOG_PACKED_LEAF_SIZE;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
@@ -84,11 +85,11 @@ pub const VM_DYNAMIC_COMPONENT_LOG_SIZE: u32 = 6;
 /// these tables require more rows than its instruction tables.
 pub const VM_COMMITMENT_COMPONENT_LOG_SIZE: u32 = 11;
 /// VM table count compiled from the checked-in component roster.
-pub const VM_TABLE_COUNT: usize = 1821;
+pub const VM_TABLE_COUNT: usize = 1826;
 /// VM OODS samples compiled from the checked-in component roster.
-pub const VM_SAMPLED_VALUE_COUNT: usize = 1929;
+pub const VM_SAMPLED_VALUE_COUNT: usize = 1934;
 /// VM AIR constraints compiled from the checked-in component roster.
-pub const VM_AIR_INSTRUCTION_COUNT: usize = 764;
+pub const VM_AIR_INSTRUCTION_COUNT: usize = 765;
 /// VM preprocessing columns in canonical commitment order.
 pub const VM_PREPROCESSED_COLUMN_COUNT: usize = 14;
 /// Flat authenticated VM values across every raw query.
@@ -351,6 +352,10 @@ pub fn frozen_protocol_profile() -> Result<FrozenProtocolProfile, ProfileError> 
 fn build_frozen_protocol_profile(
     public_claim_shape: VmPublicClaimShape,
 ) -> Result<FrozenProtocolProfile, ProfileError> {
+    // Leaf traces are fixed-size, so one check covers every segment the
+    // recursion verifier accepts.
+    check_clock_range(0, &vm_component_log_sizes())
+        .map_err(|error| ProfileError::at("VM clock range", error))?;
     let vm_program = VmAirProgram::new(vm_component_log_sizes())
         .map_err(|error| ProfileError::at("VM AIR program", error))?;
     validate_vm_program_constants(&vm_program)?;
@@ -894,7 +899,7 @@ mod tests {
         ];
         assert_eq!(
             actual,
-            [1821, 4, 1929, 20, 764, 14, 2221, 4, 2365, 22, 1319, 587, 36]
+            [1826, 4, 1934, 20, 765, 14, 2221, 4, 2365, 22, 1319, 587, 36]
         );
     }
 

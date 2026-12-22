@@ -221,10 +221,13 @@ Opcode compiler capabilities, in dependency order:
 
    `write_reg rd(...)` generates the `rd_addr`, `rd_prev`, `rd_clock_prev`, and
    `rd_next` bindings, the paired `memory_access` consume/emit entries, the
-   `range_check_20` clock-diff entry, and x0-safe write constraints. `read_reg`
-   additionally proves that a read cannot mutate the value. `read_mem` and
-   `write_mem` provide the same behavior for aligned words in address space 1.
-   `read_word name(clock, address_space, address)` and
+   strict `range_check_20` timestamp-difference entry, and x0-safe write
+   constraints. The compiler numbers the accesses of a row in statement order
+   and rejects a fifth one, so an instruction's accesses are ordered. Slots are
+   counted per table function, so one instruction must be one row of one
+   function. `read_reg` additionally proves that a read cannot mutate the value.
+   `read_mem` and `write_mem` provide the same behavior for aligned words in
+   address space 1. `read_word name(clock, address_space, address)` and
    `write_word name(clock, address_space, address, limbs)` select register
    address space 0 or aligned-memory address space 1 in the felt function; the
    compiler constrains the selector to be boolean and preserves x0 semantics for

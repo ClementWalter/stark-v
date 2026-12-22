@@ -73,20 +73,20 @@ impl Cpu {
     /// Intermediate catch-ups are stored in `tracer.clock_update`.
     /// Returns the final access record.
     #[inline]
-    pub fn read_reg(&self, idx: u8, tracer: &mut Tracer) -> Access {
+    pub fn read_reg(&self, slot: u32, idx: u8, tracer: &mut Tracer) -> Access {
         let value = self.reg(idx);
-        tracer.trace_reg_access(idx, value, value)
+        tracer.trace_reg_access(slot, idx, value, value)
     }
 
     /// Write register with trace tracking.
     /// Intermediate catch-ups are stored in `tracer.clock_update`.
     /// Returns the final access record.
     #[inline]
-    pub fn write_reg(&mut self, idx: u8, val: u32, tracer: &mut Tracer) -> Access {
+    pub fn write_reg(&mut self, slot: u32, idx: u8, val: u32, tracer: &mut Tracer) -> Access {
         let prev = self.reg(idx);
         self.set_reg(idx, val);
         let next = if idx == 0 { 0 } else { val };
-        tracer.trace_reg_access(idx, prev, next)
+        tracer.trace_reg_access(slot, idx, prev, next)
     }
 }
 
@@ -94,6 +94,7 @@ impl Cpu {
 #[allow(clippy::field_reassign_with_default)]
 mod tests {
     use super::*;
+    use air::trace::access_timestamp;
 
     // =========================================================================
     // Basic CPU Operations
@@ -139,13 +140,12 @@ mod tests {
         let mut tracer = Tracer::default();
         tracer.clock = 10;
 
-        let access = cpu.read_reg(5, &mut tracer);
+        let access = cpu.read_reg(0, 5, &mut tracer);
 
         assert_eq!(access.addr, 5);
         assert_eq!(access.prev, 0x42);
         assert_eq!(access.next, 0x42);
         assert_eq!(access.clock_prev, 0);
-        // Note: access.clock is no longer stored; use tracer.clock at call site
         assert!(tracer.clock_update.is_empty());
     }
 
@@ -153,24 +153,24 @@ mod tests {
     fn test_read_reg_traced_with_gap() {
         let mut cpu = Cpu::new(0, 0, 0);
         cpu.set_reg(5, 0x42);
-        let mut tracer = Tracer::with_max_clock_diff(100);
+        let mut tracer = Tracer::with_max_clock_diff(access_timestamp(100, 0));
 
         tracer.clock = 0;
-        cpu.read_reg(5, &mut tracer);
+        cpu.read_reg(0, 5, &mut tracer);
 
         tracer.clock = 350;
-        let access = cpu.read_reg(5, &mut tracer);
+        let access = cpu.read_reg(0, 5, &mut tracer);
 
         // Gap of 350 with max_diff 100 needs 3 intermediates
         assert_eq!(tracer.clock_update.len(), 3);
 
         // Verify intermediates have correct clock_prev progression: 0, 100, 200
         assert_eq!(tracer.clock_update.clock_prev[0], 0);
-        assert_eq!(tracer.clock_update.clock_prev[1], 100);
-        assert_eq!(tracer.clock_update.clock_prev[2], 200);
+        assert_eq!(tracer.clock_update.clock_prev[1], access_timestamp(100, 0));
+        assert_eq!(tracer.clock_update.clock_prev[2], access_timestamp(200, 0));
 
         // Final access's clock_prev is 300, and tracer.clock=350, so diff is 50 which is <= 100
-        assert_eq!(access.clock_prev, 300);
+        assert_eq!(access.clock_prev, access_timestamp(300, 0));
     }
 
     #[test]
@@ -179,7 +179,7 @@ mod tests {
         let mut tracer = Tracer::default();
         tracer.clock = 5;
 
-        let access = cpu.read_reg(0, &mut tracer);
+        let access = cpu.read_reg(0, 0, &mut tracer);
 
         assert_eq!(access.addr, 0);
         assert_eq!(access.prev, 0);
@@ -198,13 +198,12 @@ mod tests {
         let mut tracer = Tracer::default();
         tracer.clock = 5;
 
-        let access = cpu.write_reg(5, 0x22, &mut tracer);
+        let access = cpu.write_reg(0, 5, 0x22, &mut tracer);
 
         assert_eq!(access.addr, 5);
         assert_eq!(access.prev, 0x11);
         assert_eq!(access.next, 0x22);
         assert_eq!(access.clock_prev, 0);
-        // Note: access.clock is no longer stored; use tracer.clock at call site
         assert!(tracer.clock_update.is_empty());
 
         // Verify register was updated
@@ -214,24 +213,24 @@ mod tests {
     #[test]
     fn test_write_reg_traced_with_gap() {
         let mut cpu = Cpu::new(0, 0, 0);
-        let mut tracer = Tracer::with_max_clock_diff(100);
+        let mut tracer = Tracer::with_max_clock_diff(access_timestamp(100, 0));
 
         tracer.clock = 0;
-        cpu.write_reg(5, 0x11, &mut tracer);
+        cpu.write_reg(0, 5, 0x11, &mut tracer);
 
         tracer.clock = 350;
-        let access = cpu.write_reg(5, 0x22, &mut tracer);
+        let access = cpu.write_reg(0, 5, 0x22, &mut tracer);
 
         // Gap of 350 with max_diff 100 needs 3 intermediates
         assert_eq!(tracer.clock_update.len(), 3);
 
         // Verify intermediates have correct clock_prev progression: 0, 100, 200
         assert_eq!(tracer.clock_update.clock_prev[0], 0);
-        assert_eq!(tracer.clock_update.clock_prev[1], 100);
-        assert_eq!(tracer.clock_update.clock_prev[2], 200);
+        assert_eq!(tracer.clock_update.clock_prev[1], access_timestamp(100, 0));
+        assert_eq!(tracer.clock_update.clock_prev[2], access_timestamp(200, 0));
 
         // Final access's clock_prev is 300, and tracer.clock=350, so diff is 50 which is <= 100
-        assert_eq!(access.clock_prev, 300);
+        assert_eq!(access.clock_prev, access_timestamp(300, 0));
     }
 
     #[test]
@@ -240,7 +239,7 @@ mod tests {
         let mut tracer = Tracer::default();
         tracer.clock = 5;
 
-        let access = cpu.write_reg(0, 0xDEADBEEF, &mut tracer);
+        let access = cpu.write_reg(0, 0, 0xDEADBEEF, &mut tracer);
 
         // Still traces the access
         assert_eq!(access.addr, 0);
@@ -258,13 +257,12 @@ mod tests {
         let mut tracer = Tracer::default();
 
         tracer.clock = 1;
-        cpu.write_reg(5, 0x11, &mut tracer);
+        cpu.write_reg(0, 5, 0x11, &mut tracer);
 
         tracer.clock = 2;
-        let access = cpu.write_reg(5, 0x22, &mut tracer);
+        let access = cpu.write_reg(0, 5, 0x22, &mut tracer);
 
-        assert_eq!(access.clock_prev, 1);
-        // Note: access.clock is no longer stored; current clock is tracer.clock=2
+        assert_eq!(access.clock_prev, access_timestamp(1, 0));
         assert_eq!(access.prev, 0x11);
         assert_eq!(access.next, 0x22);
         assert!(tracer.clock_update.is_empty());

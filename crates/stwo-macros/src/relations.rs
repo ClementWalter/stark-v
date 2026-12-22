@@ -505,20 +505,34 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
                 }
             }
 
+            /// Adds `multiplicity` to the table row at `index`.
+            ///
+            /// No row can count a value outside the table. It is left out, so
+            /// the LogUp sum of the proof cannot close and verification fails.
+            #[inline]
+            fn count(&mut self, index: u32, multiplicity: u32) {
+                const P: u64 = (1 << 31) - 1;
+                let Some(count) = self.counts.get_mut(index as usize) else {
+                    tracing::error!(
+                        table = %T::column_ids()[0].id,
+                        index,
+                        "lookup value outside its preprocessed table"
+                    );
+                    return;
+                };
+                *count = ((u64::from(*count) + u64::from(multiplicity)) % P) as u32;
+            }
+
             #[inline]
             pub fn register(&mut self, num: PackedM31, denom: &[PackedM31]) {
                 let num_arr = num.to_array();
                 // Skip lanes with zero numerator before computing indices
                 let indices = T::index(denom);
-                const P: u64 = (1 << 31) - 1;
                 for (lane, &n) in num_arr.iter().enumerate() {
                     if n.0 == 0 {
                         continue;
                     }
-                    let idx = indices[lane];
-                    debug_assert!((idx as usize) < self.counts.len(), "index {idx} out of bounds");
-                    self.counts[idx as usize] =
-                        ((self.counts[idx as usize] as u64 + n.0 as u64) % P) as u32;
+                    self.count(indices[lane], n.0);
                 }
             }
 
@@ -529,7 +543,6 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
                 let len = denom[0].len();
                 debug_assert!(num.len() == len, "num length mismatch");
                 debug_assert!(denom.iter().all(|c| c.len() == len), "column length mismatch");
-                const P: u64 = (1 << 31) - 1;
                 for i in 0..len {
                     let num_arr = num[i].to_array();
                     let values: Vec<PackedM31> = denom.iter().map(|c| c[i]).collect();
@@ -538,10 +551,7 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
                         if n.0 == 0 {
                             continue;
                         }
-                        let idx = indices[lane];
-                        debug_assert!((idx as usize) < self.counts.len(), "index {idx} out of bounds");
-                        self.counts[idx as usize] =
-                            ((self.counts[idx as usize] as u64 + n.0 as u64) % P) as u32;
+                        self.count(indices[lane], n.0);
                     }
                 }
             }

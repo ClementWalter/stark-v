@@ -9,6 +9,7 @@
 use core::fmt;
 
 use air::digest::M31Word;
+use air::trace::{ACCESS_SLOTS, MAX_SEGMENT_CLOCK};
 use num_traits::Zero;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::SecureField;
@@ -578,22 +579,25 @@ fn constrain_relation_field_bounds(
         claim_layout::HEADER_OUTPUT_WORD_COUNT_START,
         claim_layout::output_word_count_start(shape),
     ] {
-        constrain_canonical_m31_u32(builder, gate, claim, start, false);
+        constrain_canonical_m31_u32(builder, gate, claim, start);
     }
-    constrain_canonical_m31_u32(
-        builder,
-        gate,
-        claim,
-        claim_layout::INPUT_LENGTH_START,
-        false,
-    );
-    let clock_bits = u32_bits(builder, gate, claim, claim_layout::CLOCK_START);
-    reject_constant_bits(builder, gate, &clock_bits, 0x7fff_fffe);
+    constrain_canonical_m31_u32(builder, gate, claim, claim_layout::INPUT_LENGTH_START);
+    let mut clock_bits = u32_bits(builder, gate, claim, claim_layout::CLOCK_START);
+    // MAX_SEGMENT_CLOCK is all ones below this bit.
+    for bit in &clock_bits[MAX_SEGMENT_CLOCK.count_ones() as usize..] {
+        constrain_zero(builder, gate, bit.clone());
+    }
+    clock_bits.truncate(INSTRUCTION_CLOCK_BITS);
 
     for register in 0..32 {
         let start = claim_layout::REGISTER_LAST_CLOCKS_START + register * 2;
-        let last_clock_bits = constrain_canonical_m31_u32(builder, gate, claim, start, false);
-        constrain_less_equal(builder, gate, &last_clock_bits, &clock_bits);
+        let timestamp_bits = constrain_canonical_m31_u32(builder, gate, claim, start);
+        constrain_less_equal(
+            builder,
+            gate,
+            instruction_clock(&timestamp_bits),
+            &clock_bits,
+        );
     }
     for index in 0..shape.max_output_words() as usize {
         let flag = claim.value(claim_layout::output_slot_present(shape, index));
@@ -602,38 +606,43 @@ fn constrain_relation_field_bounds(
             &(gate.clone() * flag.clone()),
             claim,
             claim_layout::output_slot_address_start(shape, index),
-            false,
         );
-        let output_clock_bits = constrain_canonical_m31_u32(
+        let output_timestamp_bits = constrain_canonical_m31_u32(
             builder,
             &(gate.clone() * flag.clone()),
             claim,
             claim_layout::output_slot_clock_start(shape, index),
-            false,
         );
         constrain_less_equal(
             builder,
             &(gate.clone() * flag),
-            &output_clock_bits,
+            instruction_clock(&output_timestamp_bits),
             &clock_bits,
         );
         let _ = address_bits;
     }
 }
 
+/// Bits of a u32 timestamp above its access slot.
+const INSTRUCTION_CLOCK_BITS: usize = 32 - ACCESS_SLOTS.trailing_zeros() as usize;
+
+/// Drops the access slot, the low bits of a timestamp.
+fn instruction_clock(timestamp_bits: &[Rec]) -> &[Rec] {
+    &timestamp_bits[ACCESS_SLOTS.trailing_zeros() as usize..]
+}
+
+const _: () = assert!(ACCESS_SLOTS.is_power_of_two());
+const _: () = assert!((MAX_SEGMENT_CLOCK + 1).is_power_of_two());
+
 fn constrain_canonical_m31_u32(
     builder: &mut TrackedBuilder,
     gate: &Rec,
     words: &BoundWords,
     start: usize,
-    reject_clock_max: bool,
 ) -> Vec<Rec> {
     let bits = u32_bits(builder, gate, words, start);
     constrain_zero(builder, gate, bits[31].clone());
     reject_constant_bits(builder, gate, &bits, 0x7fff_ffff);
-    if reject_clock_max {
-        reject_constant_bits(builder, gate, &bits, 0x7fff_fffe);
-    }
     bits
 }
 
@@ -682,6 +691,7 @@ fn reject_constant_bits(builder: &mut TrackedBuilder, gate: &Rec, bits: &[Rec], 
 }
 
 fn constrain_less_equal(builder: &mut TrackedBuilder, gate: &Rec, lhs: &[Rec], rhs: &[Rec]) {
+    assert_eq!(lhs.len(), rhs.len(), "compared integers have equal widths");
     let less = less_than_bits(lhs, rhs);
     let equal = equal_bits(lhs, rhs);
     builder.constrain(gate, less + equal - constant(1));
@@ -842,6 +852,7 @@ pub(crate) mod tests {
     use crate::vm_public_claim::{
         canonical_vm_public_claim_words, public_input_digest, public_output_digest,
     };
+    use air::trace::access_timestamp;
 
     pub(crate) fn valid_words() -> (Vec<M31Word>, StatementWords) {
         let shape = shape();
@@ -1034,7 +1045,9 @@ pub(crate) mod tests {
     #[rstest]
     fn register_access_after_segment_end_fails() {
         let (mut claim, statement) = valid_words();
-        claim[claim_layout::REGISTER_LAST_CLOCKS_START + 2] = M31Word::from(9);
+        let first_late_timestamp = access_timestamp(public_data().clock + 1, 0);
+        claim[claim_layout::REGISTER_LAST_CLOCKS_START + 2] =
+            M31Word::try_from(first_late_timestamp).expect("fixture timestamp is canonical");
         assert_ne!(circuit(&claim, &statement).nonzero_output_count(), 0);
     }
 
