@@ -307,9 +307,8 @@ AIR semantics.
   offset; deciding when a value crosses rows vs stays in-row is a layout
   question the compiler eventually owns.
 - **Lookup placement** — Embedded components choose `logup_batch: 1` or
-  `logup_batch: 2` and can leave a tail of entries unpaired with
-  `logup_unbatched_tail`. Could the compiler choose batches from the degree of
-  each entry?
+  `logup_batch: 2` for all their entries. Could the compiler choose batches from
+  the degree of each entry?
 - **Cost model**: columns are committed (Merkle + FRI cost per column); inline
   expressions cost composition-evaluation work. The right objective is prover
   time, with max_degree as the hard constraint.

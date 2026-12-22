@@ -115,9 +115,9 @@ pub const POSEIDON2_QUERY_VALUE_COUNT: usize = POSEIDON2_TABLE_COUNT * FRI_QUERY
 pub const POSEIDON2_MAX_MERKLE_DEPTH: usize = 12;
 
 /// Universal table count compiled from the checked-in component roster.
-pub const RECURSION_TABLE_COUNT: usize = 2222;
+pub const RECURSION_TABLE_COUNT: usize = 2219;
 /// Universal OODS samples compiled from the checked-in component roster.
-pub const RECURSION_SAMPLED_VALUE_COUNT: usize = 2366;
+pub const RECURSION_SAMPLED_VALUE_COUNT: usize = 2363;
 /// Universal AIR constraints compiled from the checked-in component roster.
 pub const RECURSION_AIR_INSTRUCTION_COUNT: usize = 1320;
 /// Universal preprocessing columns in canonical commitment order.
@@ -937,7 +937,7 @@ mod tests {
         ];
         assert_eq!(
             actual,
-            [1806, 4, 1914, 20, 772, 14, 2222, 4, 2366, 22, 1320, 588, 36]
+            [1806, 4, 1914, 20, 772, 14, 2219, 4, 2363, 22, 1320, 588, 36]
         );
     }
 

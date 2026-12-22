@@ -244,10 +244,9 @@ set.
   - Verification binds the expected protocol, expected statement, proof kind,
     component geometry, claimed sums, public relation sum, PCS parameters,
     interaction proof of work, and every proof commitment and opening.
-  - The existing `define_air_fns!` DSL supports selectively unbatched LogUp tail
-    entries, keeping the two quadratic FRI endpoint relations inside the
-    declared cubic constraint domain without any standalone compatibility macro
-    or handwritten evaluator.
+  - The FRI leaf table commits the first packed index of its query, keeping the
+    two FRI endpoint relations inside the declared cubic constraint domain
+    without any standalone compatibility macro or handwritten evaluator.
   - Evidence: commit `396f6ade`; focused outer-proof, FRI-degree, native-STWO,
     profile, macro, mutation, DSL-guard, and release-clippy tests, the 640-test
     recursion suite, the full release workspace suite, and repository hooks

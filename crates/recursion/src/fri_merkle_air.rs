@@ -479,7 +479,6 @@ pub mod fri_merkle_leaf_dsl {
         embedded_enabler_boolean: false,
         embedded_relations: crate::universal_relations::UniversalRelations,
         logup_batch: 2,
-        logup_unbatched_tail: 2,
         embedded_preprocessed: {
             row_mask: "recursion_fri_merkle_leaf_row_mask",
             segment_mask: "recursion_fri_merkle_leaf_segment_mask",
@@ -519,7 +518,7 @@ pub mod fri_merkle_leaf_dsl {
         relation fri_merkle_local_root(11);
 
         fn fri_merkle_leaf(
-            position,
+            position, first_leaf,
             previous_0, previous_1, previous_2, previous_3,
             previous_4, previous_5, previous_6, previous_7,
             previous_8, previous_9, previous_10, previous_11,
@@ -547,7 +546,8 @@ pub mod fri_merkle_leaf_dsl {
             // Trusted lane masks are disjoint subsets of the row mask.
             let active = segment_mask * segment_active + binary_mask * binary_active;
             let final_active = active * last_mask;
-            let leaf_index = position * leaf_count + packed_index;
+            // Committed so that the endpoint entries keep a degree-one tuple.
+            let leaf_index = first_leaf + packed_index;
 
             constrain enabler - active;
             constrain (1 - active) * previous_0;
@@ -591,6 +591,7 @@ pub mod fri_merkle_leaf_dsl {
             constrain (1 - active) * output_14;
             constrain (1 - active) * output_15;
             constrain (1 - final_active) * position;
+            constrain first_leaf - position * leaf_count;
             constrain active * first_mask * previous_0;
             constrain active * first_mask * previous_1;
             constrain active * first_mask * previous_2;
@@ -1246,7 +1247,7 @@ fn push_fri_leaves(
     let mut state = [0_u32; T];
     for row in &preprocessed.leaf_rows {
         let Some(opening) = select_opening(witness, row.verifier_id)? else {
-            table.push_row(&[0; 1 + 1 + T + RATE + T]);
+            table.push_row(&[0; 1 + 2 + T + RATE + T]);
             continue;
         };
         let query_opening = opening_query(opening, row.verifier_id, row.layer, row.query)?;
@@ -1284,6 +1285,8 @@ fn push_fri_leaves(
         } else {
             0
         };
+        let first_leaf =
+            checked_mul_add_index("FRI first packed leaf index", position, row.leaf_count, 0)?;
         let previous = state;
         let mut permutation_input = previous;
         for (slot, chunk) in chunks.iter().copied().enumerate() {
@@ -1291,8 +1294,8 @@ fn push_fri_leaves(
                 .rem_euclid(u64::from(P)) as u32;
         }
         let output = poseidon2_traced_state(poseidon2, permutation_input, false, true);
-        let mut values = Vec::with_capacity(1 + 1 + T + RATE + T);
-        values.extend([1, position]);
+        let mut values = Vec::with_capacity(1 + 2 + T + RATE + T);
+        values.extend([1, position, first_leaf]);
         values.extend(previous);
         values.extend(chunks);
         values.extend(output);
@@ -2104,7 +2107,10 @@ mod tests {
     }
 
     fn assert_leaf_constraints(kind: ProofKind) {
-        let materialized = materialize(kind);
+        assert_leaf_table_constraints(kind, materialize(kind));
+    }
+
+    fn assert_leaf_table_constraints(kind: ProofKind, materialized: Materialized) {
         let relations = UniversalRelations::dummy();
         let preprocessed = materialized.preprocessing.gen_leaf_columns();
         let trace = materialized.leaf.into_witness();
@@ -2175,6 +2181,24 @@ mod tests {
     #[case::empty(ProofKind::EmptyLeaf)]
     fn every_universal_mode_satisfies_fri_leaf_constraints(#[case] kind: ProofKind) {
         assert_leaf_constraints(kind);
+    }
+
+    /// The first leaf index is a multiple of the routed position on a final
+    /// row and zero on the others.
+    #[rstest]
+    #[case::final_row(1)]
+    #[case::earlier_row(0)]
+    #[should_panic]
+    fn first_leaf_index_cannot_leave_the_routed_position(#[case] last_mask: u32) {
+        let mut materialized = materialize(ProofKind::SegmentLeaf);
+        let row = materialized
+            .preprocessing
+            .leaf_rows
+            .iter()
+            .position(|row| row.segment_mask == 1 && row.last_mask == last_mask)
+            .expect("fixture has the requested leaf row");
+        materialized.leaf.first_leaf[row] += 1;
+        assert_leaf_table_constraints(ProofKind::SegmentLeaf, materialized);
     }
 
     #[rstest]

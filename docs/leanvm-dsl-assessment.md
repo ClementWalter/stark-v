@@ -119,8 +119,7 @@ docs lines 1–140):
 - `embedded:` flag columns, `embedded_component:`, `embedded_preprocessed:`
   (trusted preprocessed columns replacing committed ones), `embedded_params:`
   (per-proof field constants, not columns), `embedded_relations:` (share one
-  relation bundle across systems), `logup_batch: 1|2` with
-  `logup_unbatched_tail`.
+  relation bundle across systems), `logup_batch: 1|2`.
 - `vm_access: { state, tracer }` plus `read_reg`/`write_reg`/`read_mem`/
   `write_mem`/`read_word`/`write_word` — witness-side architectural-state
   resolution with generated `memory_access` consume/emit pairs and

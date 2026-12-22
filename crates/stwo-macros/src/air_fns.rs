@@ -197,10 +197,6 @@ struct AirFnsInput {
     /// Number of adjacent LogUp fractions combined in one interaction column
     /// for generated embedded components.
     logup_batch: usize,
-    /// Number of trailing relation entries kept in singleton LogUp columns.
-    /// This preserves pair batching for linear relations without multiplying
-    /// higher-degree denominators together.
-    logup_unbatched_tail: usize,
     /// Whether the embedded component also exposes named-relation evaluation
     /// for compilation into another AIR.
     embedded_dynamic_component: bool,
@@ -325,27 +321,6 @@ impl Parse for AirFnsInput {
             batch
         } else {
             1
-        };
-
-        let logup_unbatched_tail = if input
-            .cursor()
-            .ident()
-            .is_some_and(|(ident, _)| ident == "logup_unbatched_tail")
-        {
-            input.parse::<Ident>()?;
-            input.parse::<Token![:]>()?;
-            let lit = input.parse::<syn::LitInt>()?;
-            input.parse::<Token![,]>()?;
-            let tail = lit.base10_parse::<usize>()?;
-            if logup_batch == 1 && tail != 0 {
-                return Err(syn::Error::new(
-                    lit.span(),
-                    "logup_unbatched_tail requires logup_batch: 2",
-                ));
-            }
-            tail
-        } else {
-            0
         };
 
         let embedded_dynamic_component = if input
@@ -486,7 +461,6 @@ impl Parse for AirFnsInput {
             embedded_enabler_boolean,
             embedded_relations,
             logup_batch,
-            logup_unbatched_tail,
             embedded_dynamic_component,
             embedded_preprocessed,
             embedded_proof_kind,
@@ -3251,7 +3225,6 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
         embedded_enabler_boolean,
         embedded_relations,
         logup_batch,
-        logup_unbatched_tail,
         embedded_dynamic_component,
         embedded_preprocessed,
         embedded_proof_kind,
@@ -3386,7 +3359,6 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
                 embedded_enabler_boolean,
                 &embedded_preprocessed,
                 &param_names,
-                logup_unbatched_tail,
             );
             component.extend(TokenStream::from(constructors));
             component.extend(TokenStream::from(sources));
@@ -3404,7 +3376,6 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
                 component: embedded_component,
                 relations_path: &embedded_relations,
                 logup_batch,
-                logup_unbatched_tail,
                 dynamic_component: embedded_dynamic_component,
                 vm_access: vm_access.as_ref(),
             },
@@ -3548,44 +3519,19 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
 /// preprocessed columns or verifier-supplied field constants. No committed
 /// table is emitted: the same lowered frame evaluates the AIR relation entries
 /// and the matching interaction trace over the fixed schedule.
-fn logup_batches(
-    entry_count: usize,
-    batch_size: usize,
-    unbatched_tail: usize,
-) -> syn::Result<Vec<Vec<usize>>> {
-    if unbatched_tail > entry_count {
-        return Err(syn::Error::new(
-            proc_macro2::Span::call_site(),
-            "logup_unbatched_tail exceeds the relation-entry count",
-        ));
-    }
-    let batched_count = entry_count - unbatched_tail;
-    let mut batches = (0..batched_count)
+fn logup_batches(entry_count: usize, batch_size: usize) -> Vec<Vec<usize>> {
+    (0..entry_count)
         .collect::<Vec<_>>()
         .chunks(batch_size)
         .map(<[usize]>::to_vec)
-        .collect::<Vec<_>>();
-    batches.extend((batched_count..entry_count).map(|index| vec![index]));
-    Ok(batches)
+        .collect()
 }
 
-fn logup_finalize(
-    batches: &[Vec<usize>],
-    batch_size: usize,
-    unbatched_tail: usize,
-) -> TokenStream2 {
-    if unbatched_tail == 0 {
-        if batch_size == 2 {
-            quote! { eval.finalize_logup_in_pairs(); }
-        } else {
-            quote! { eval.finalize_logup(); }
-        }
+fn logup_finalize(batch_size: usize) -> TokenStream2 {
+    if batch_size == 2 {
+        quote! { eval.finalize_logup_in_pairs(); }
     } else {
-        let assignments = batches
-            .iter()
-            .enumerate()
-            .flat_map(|(batch, entries)| entries.iter().map(move |_| batch));
-        quote! { eval.finalize_logup_batched(&vec![#(#assignments),*]); }
+        quote! { eval.finalize_logup(); }
     }
 }
 
@@ -3682,7 +3628,6 @@ fn generate_embedded_preprocessed(
     enabler_boolean: bool,
     fixed_columns: &FixedColumns,
     params: &[Ident],
-    logup_unbatched_tail: usize,
 ) -> TokenStream {
     let [function] = lowered else {
         return syn::Error::new(
@@ -3885,12 +3830,9 @@ fn generate_embedded_preprocessed(
         quote! { preprocessed[0].domain.log_size() }
     };
 
-    let batches = match logup_batches(n_entries, logup_batch, logup_unbatched_tail) {
-        Ok(batches) => batches,
-        Err(error) => return error.to_compile_error().into(),
-    };
+    let batches = logup_batches(n_entries, logup_batch);
     let constraint_skip = usize::from(!enabler_boolean);
-    let finalize_logup = logup_finalize(&batches, logup_batch, logup_unbatched_tail);
+    let finalize_logup = logup_finalize(logup_batch);
     let interaction_columns: Vec<TokenStream2> = batches
         .iter()
         .map(|batch| match batch.as_slice() {
@@ -4080,7 +4022,6 @@ struct EmbeddedOptions<'a> {
     component: bool,
     relations_path: &'a Path,
     logup_batch: usize,
-    logup_unbatched_tail: usize,
     dynamic_component: bool,
     vm_access: Option<&'a (Path, Path)>,
 }
@@ -4126,7 +4067,6 @@ fn generate_embedded(
                 function,
                 options.relations_path,
                 options.logup_batch,
-                options.logup_unbatched_tail,
                 options.dynamic_component,
             )
         }
@@ -4169,7 +4109,6 @@ fn generate_embedded_opcode_component(
     function: &LoweredFn,
     relations_path: &Path,
     logup_batch: usize,
-    logup_unbatched_tail: usize,
     embedded_dynamic_component: bool,
 ) -> TokenStream2 {
     let columns_type = column_struct_name(&function.name);
@@ -4202,11 +4141,8 @@ fn generate_embedded_opcode_component(
     let pp_entry_indices: Vec<usize> = preprocessed.iter().map(|(i, _)| *i).collect();
     let pp_relations: Vec<&Ident> = preprocessed.iter().map(|(_, r)| *r).collect();
     let n_preprocessed = preprocessed.len();
-    let batches = match logup_batches(n_entries, logup_batch, logup_unbatched_tail) {
-        Ok(batches) => batches,
-        Err(error) => return error.to_compile_error(),
-    };
-    let finalize_logup = logup_finalize(&batches, logup_batch, logup_unbatched_tail);
+    let batches = logup_batches(n_entries, logup_batch);
+    let finalize_logup = logup_finalize(logup_batch);
     let interaction_columns: Vec<TokenStream2> = batches
         .iter()
         .map(|batch| match batch.as_slice() {
