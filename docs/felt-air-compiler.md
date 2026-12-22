@@ -25,6 +25,9 @@ the AIR, with the **maximum constraint degree as a compiler parameter**.
 
 ## What the compiler does
 
+Parsing and loop unrolling live in the `air-syntax` crate, which fixes no field.
+`stwo-macros` lowers the parsed functions to M31, LogUp and STWO.
+
 The program is felt-valued single-assignment code over the table's input
 columns. The compiler builds the expression DAG and decides, per node, whether
 it stays **inline** (a derived expression, free) or is **materialized** (a
