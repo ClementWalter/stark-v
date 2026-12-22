@@ -106,9 +106,13 @@ pub unsafe fn write_output_bytes(data: &[u8]) {
 ///
 /// # Safety
 /// Only call from within a zkVM guest program.
-pub unsafe fn halt() {
+pub unsafe fn halt() -> ! {
     unsafe {
         let halt_addr = core::ptr::addr_of!(__halt_flag) as *mut u32;
         core::ptr::write_volatile(halt_addr, 1);
     }
+
+    // Verifiers accept only a final state that can no longer change.
+    #[allow(clippy::empty_loop)]
+    loop {}
 }
