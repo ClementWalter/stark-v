@@ -38,6 +38,8 @@ pub enum ProgramCommitmentError {
     Commitment(#[from] CommitmentError),
     #[error("__halt_flag at 0x{addr:08x} is not word-aligned")]
     MisalignedHaltFlag { addr: u32 },
+    #[error("__halt_flag at 0x{addr:08x} lies inside the public input or output")]
+    PublicHaltFlag { addr: u32 },
     #[error("the ELF initializes its input buffer at 0x{addr:08x}")]
     InitializedInput { addr: u32 },
 }
@@ -140,12 +142,23 @@ impl ProgramCommitment {
     }
 }
 
-/// The halt flag is opened as one word. The input buffer starts at zero, or the
-/// initial memory would depend on how much of it the input covers.
+/// The halt flag is opened as one word, outside the public input and output:
+/// there the input, or a guest's own output, would raise it. The input buffer
+/// starts at zero, or the initial memory would depend on how much of it the
+/// input covers.
 fn check_io_memory(loaded: &LoadedElf) -> Result<(), ProgramCommitmentError> {
     let addr = loaded.halt_flag_addr;
     if !addr.is_multiple_of(4) {
         return Err(ProgramCommitmentError::MisalignedHaltFlag { addr });
+    }
+    let is_public = [
+        (loaded.input_len_addr, loaded.input_end_addr),
+        (loaded.output_len_addr, loaded.output_end_addr),
+    ]
+    .into_iter()
+    .any(|(start, end)| addr < end && addr.saturating_add(4) > start);
+    if is_public {
+        return Err(ProgramCommitmentError::PublicHaltFlag { addr });
     }
     let buffer = loaded.input_start_addr..loaded.input_end_addr;
     match loaded
@@ -233,6 +246,38 @@ mod tests {
         change(&mut loaded);
         let error = check_io_memory(&loaded).expect_err("the IO memory is unsupported");
         assert_eq!(error.to_string(), expected);
+    }
+
+    #[rstest]
+    #[case::input_length_word(0x2000)]
+    #[case::input_data(0x2008)]
+    #[case::output_length_word(0x2010)]
+    #[case::output_data(0x2014)]
+    fn a_halt_flag_inside_the_public_io_is_refused(mut loaded: LoadedElf, #[case] addr: u32) {
+        loaded.halt_flag_addr = addr;
+        assert!(matches!(
+            check_io_memory(&loaded),
+            Err(ProgramCommitmentError::PublicHaltFlag { addr: refused }) if refused == addr
+        ));
+    }
+
+    /// The last input byte shares its word with the flag.
+    #[rstest]
+    fn a_halt_flag_in_a_partly_used_input_word_is_refused(mut loaded: LoadedElf) {
+        loaded.input_end_addr = 0x200d;
+        assert!(matches!(
+            check_io_memory(&loaded),
+            Err(ProgramCommitmentError::PublicHaltFlag { addr: 0x200c })
+        ));
+    }
+
+    #[rstest]
+    #[case::before_the_input(0x1ffc)]
+    #[case::between_input_and_output(0x200c)]
+    #[case::after_the_output(0x2020)]
+    fn a_halt_flag_next_to_the_public_io_is_accepted(mut loaded: LoadedElf, #[case] addr: u32) {
+        loaded.halt_flag_addr = addr;
+        assert!(check_io_memory(&loaded).is_ok());
     }
 
     const LOOP_PC: u32 = 0x400;
