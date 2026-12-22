@@ -8,13 +8,10 @@
 use core::fmt;
 
 use air::digest::{Digest8, M31Word};
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -23,6 +20,7 @@ use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
     SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
 use super::protocol::{FixedProofShape, ProofShapeError, ValidatedPcsParameters};
 use super::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
 use super::wire::ProofKind;
@@ -36,16 +34,6 @@ const MAX_LOG_SIZE: u32 = 30;
 const VERIFIER_TREE_STRIDE: u32 = 1 << 16;
 const FRI_TREE_OFFSET: u32 = 1 << 15;
 const TREE_INDEX_LIMIT: usize = FRI_TREE_OFFSET as usize;
-
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const BINARY_MASK_COLUMN: usize = 2;
-const VERIFIER_ID_COLUMN: usize = 3;
-const INPUT_KIND_COLUMN: usize = 4;
-const ITEM_COLUMN: usize = 5;
-const TREE_ID_COLUMN: usize = 6;
-const PATH_COUNT_COLUMN: usize = 7;
-const PREPROCESSED_COLUMN_COUNT: usize = 8;
 
 /// Transcript commitment class backing one Merkle root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -63,22 +51,11 @@ impl RootSource {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    source: RootSource,
-    item: u32,
-    tree_id: u32,
-    path_count: u32,
-}
-
 /// Trusted root layout for both segment constituents and both child lanes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MerkleRootPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<MerkleRootFixedRow>,
     vm_tree_count: usize,
     vm_fri_layer_count: usize,
     poseidon2_tree_count: usize,
@@ -181,29 +158,7 @@ impl MerkleRootPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[INPUT_KIND_COLUMN][index] = row.source.input_kind().as_u32();
-            columns[ITEM_COLUMN][index] = row.item;
-            columns[TREE_ID_COLUMN][index] = row.tree_id;
-            columns[PATH_COUNT_COLUMN][index] = row.path_count;
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().copied(), self.log_size)
     }
 }
 
@@ -216,7 +171,7 @@ fn validate_item_capacity(field: &'static str, count: usize) -> Result<(), Merkl
 }
 
 fn append_lane_rows<const N_TREES: usize, const N_FRI_LAYERS: usize>(
-    rows: &mut Vec<PreprocessedRow>,
+    rows: &mut Vec<MerkleRootFixedRow>,
     verifier_id: u32,
     segment_mask: u32,
     binary_mask: u32,
@@ -225,22 +180,24 @@ fn append_lane_rows<const N_TREES: usize, const N_FRI_LAYERS: usize>(
 ) -> Result<(), MerkleRootError> {
     let path_count = canonical_usize("Merkle path multiplicity", path_count)?;
     for (tree, &tree_height) in tree_heights.iter().enumerate() {
-        rows.push(PreprocessedRow {
+        rows.push(MerkleRootFixedRow {
+            row_mask: 1,
             segment_mask,
             binary_mask,
             verifier_id,
-            source: RootSource::Trace,
+            input_kind: RootSource::Trace.input_kind().as_u32(),
             item: canonical_usize("commitment tree", tree)?,
             tree_id: trace_tree_id(verifier_id, tree)?,
             path_count: if tree_height == 0 { 0 } else { path_count },
         });
     }
     for layer in 0..N_FRI_LAYERS {
-        rows.push(PreprocessedRow {
+        rows.push(MerkleRootFixedRow {
+            row_mask: 1,
             segment_mask,
             binary_mask,
             verifier_id,
-            source: RootSource::Fri,
+            input_kind: RootSource::Fri.input_kind().as_u32(),
             item: canonical_usize("FRI layer", layer)?,
             tree_id: fri_tree_id(verifier_id, layer)?,
             path_count,
@@ -500,7 +457,7 @@ fn validate_root_count(
 
 fn select_digest(
     witness: UniversalMerkleRootWitness<'_>,
-    row: PreprocessedRow,
+    row: MerkleRootFixedRow,
 ) -> Result<Option<Digest8>, MerkleRootError> {
     let roots = match (witness, row.verifier_id) {
         (UniversalMerkleRootWitness::Segment { vm, .. }, SEGMENT_VERIFIER_ID) => Some(vm),
@@ -523,16 +480,17 @@ fn select_digest(
     };
     roots
         .map(|roots| {
-            let items = match row.source {
-                RootSource::Trace => roots.trace,
-                RootSource::Fri => roots.fri,
+            let (source, items) = if row.input_kind == RootSource::Trace.input_kind().as_u32() {
+                (RootSource::Trace, roots.trace)
+            } else {
+                (RootSource::Fri, roots.fri)
             };
             items
                 .get(row.item as usize)
                 .copied()
                 .ok_or(MerkleRootError::RootMissing {
                     verifier_id: row.verifier_id,
-                    source: row.source,
+                    source,
                     item: row.item,
                 })
         })
@@ -617,6 +575,7 @@ mod tests {
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
     use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
     use stwo::prover::backend::Column;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
 
@@ -809,7 +768,7 @@ mod tests {
                     .fold(QM31::zero(), |sum, (limb, word)| {
                         let denominator: QM31 = verifier_input_relations.input_word.combine(&[
                             M31::from(row.verifier_id),
-                            M31::from(row.source.input_kind().as_u32()),
+                            M31::from(row.input_kind),
                             M31::from(row.item),
                             M31::from(u32::try_from(limb).expect("digest limb fits u32")),
                             *word,

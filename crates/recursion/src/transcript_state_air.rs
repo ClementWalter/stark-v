@@ -9,14 +9,11 @@
 use core::fmt;
 
 use air::digest::M31Word;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -26,6 +23,7 @@ use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
     SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
 use super::transcript::{HashPurpose, RecordingTranscriptBackend, TranscriptTrace};
 use super::transcript_binding_air::{
     TranscriptBindingRelations, TranscriptCallPreprocessed, UniversalTranscriptWitness,
@@ -37,25 +35,6 @@ use super::wire::ProofKind;
 const RATE: usize = 8;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const BINARY_MASK_COLUMN: usize = 2;
-const VERIFIER_ID_COLUMN: usize = 3;
-const SEQUENCE_COLUMN: usize = 4;
-const TAG_COLUMN: usize = 5;
-const ARG_0_COLUMN: usize = 6;
-const ARG_1_COLUMN: usize = 7;
-const ARG_2_COLUMN: usize = 8;
-const ARG_3_COLUMN: usize = 9;
-const HASH_ID_COLUMN: usize = 10;
-const INPUT_STATE_KEY_COLUMN: usize = 11;
-const OUTPUT_STATE_KEY_COLUMN: usize = 12;
-const INITIAL_MASK_COLUMN: usize = 13;
-const STATE_CONSUME_MASK_COLUMN: usize = 14;
-const STATE_PRODUCE_MULTIPLICITY_COLUMN: usize = 15;
-const DRAW_OUTPUT_MASK_COLUMN: usize = 16;
-const PREPROCESSED_COLUMN_COUNT: usize = 17;
 
 // Persistent digest state: verifier, operation boundary, and eight words.
 relation!(TranscriptDigestStateRelation, 10);
@@ -85,28 +64,11 @@ impl TranscriptStateRelations {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    sequence: u32,
-    tag: u32,
-    args: [u32; 4],
-    hash_id: u32,
-    input_state_key: u32,
-    output_state_key: u32,
-    initial_mask: u32,
-    state_consume_mask: u32,
-    state_produce_multiplicity: u32,
-    draw_output_mask: u32,
-}
-
 /// Universal frame layout derived from the exact call preprocessing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TranscriptStatePreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<TranscriptFrameStateFixedRow>,
     vm_layout: TranscriptLayout,
     poseidon2_layout: TranscriptLayout,
     recursion_layout: TranscriptLayout,
@@ -187,43 +149,12 @@ impl TranscriptStatePreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[SEQUENCE_COLUMN][index] = row.sequence;
-            columns[TAG_COLUMN][index] = row.tag;
-            columns[ARG_0_COLUMN][index] = row.args[0];
-            columns[ARG_1_COLUMN][index] = row.args[1];
-            columns[ARG_2_COLUMN][index] = row.args[2];
-            columns[ARG_3_COLUMN][index] = row.args[3];
-            columns[HASH_ID_COLUMN][index] = row.hash_id;
-            columns[INPUT_STATE_KEY_COLUMN][index] = row.input_state_key;
-            columns[OUTPUT_STATE_KEY_COLUMN][index] = row.output_state_key;
-            columns[INITIAL_MASK_COLUMN][index] = row.initial_mask;
-            columns[STATE_CONSUME_MASK_COLUMN][index] = row.state_consume_mask;
-            columns[STATE_PRODUCE_MULTIPLICITY_COLUMN][index] = row.state_produce_multiplicity;
-            columns[DRAW_OUTPUT_MASK_COLUMN][index] = row.draw_output_mask;
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().copied(), self.log_size)
     }
 }
 
 fn append_layout_rows(
-    rows: &mut Vec<PreprocessedRow>,
+    rows: &mut Vec<TranscriptFrameStateFixedRow>,
     layout: &TranscriptLayout,
     verifier_id: u32,
     segment_mask: u32,
@@ -289,13 +220,14 @@ fn append_layout_rows(
             let is_mix = frame_offset == 0;
             let has_draw = frame_count == 2;
             let has_next = operation_index + 1 < operation_count;
-            rows.push(PreprocessedRow {
+            rows.push(TranscriptFrameStateFixedRow {
+                row_mask: 1,
                 segment_mask,
                 binary_mask,
                 verifier_id,
                 sequence: operation.sequence(),
                 tag: encoded.tag(),
-                args: encoded.args(),
+                arg: encoded.args(),
                 hash_id: frame.hash_id(),
                 input_state_key: if is_mix {
                     operation.ordinal()
@@ -354,10 +286,7 @@ stwo_macros::define_air_fns! {
         verifier_id: "recursion_transcript_state_verifier_id",
         sequence: "recursion_transcript_state_sequence",
         tag: "recursion_transcript_state_tag",
-        arg_0: "recursion_transcript_state_arg_0",
-        arg_1: "recursion_transcript_state_arg_1",
-        arg_2: "recursion_transcript_state_arg_2",
-        arg_3: "recursion_transcript_state_arg_3",
+        arg: ["recursion_transcript_state_arg_{}"; 4],
         hash_id: "recursion_transcript_state_hash_id",
         input_state_key: "recursion_transcript_state_input_key",
         output_state_key: "recursion_transcript_state_output_key",

@@ -10,14 +10,11 @@ use core::fmt;
 
 use air::digest::M31Word;
 use prover::public_boundary::PUBLIC_CHALLENGES;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -26,6 +23,7 @@ use stwo_constraint_framework::relation;
 use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID, SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::transcript::RecordingTranscriptBackend;
 use super::transcript_binding_air::UniversalTranscriptWitness;
@@ -41,20 +39,6 @@ pub const AIR_EVALUATION_CHALLENGE_SCOPE: u32 = 1;
 const RATE: usize = 8;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const BINARY_MASK_COLUMN: usize = 2;
-const PUBLIC_LOGUP_MASK_COLUMN: usize = 3;
-const VERIFIER_ID_COLUMN: usize = 4;
-const SEQUENCE_COLUMN: usize = 5;
-const TAG_COLUMN: usize = 6;
-const ARG_0_COLUMN: usize = 7;
-const ARG_1_COLUMN: usize = 8;
-const ARG_2_COLUMN: usize = 9;
-const ARG_3_COLUMN: usize = 10;
-const CHALLENGE_COLUMN: usize = 11;
-const PREPROCESSED_COLUMN_COUNT: usize = 12;
 
 // Scoped word: verifier, consumer scope, challenge, word index, and value.
 relation!(RelationChallengeWordRelation, 5);
@@ -79,23 +63,11 @@ impl RelationChallengeRelations {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    public_logup_mask: u32,
-    verifier_id: u32,
-    sequence: u32,
-    tag: u32,
-    args: [u32; 4],
-    challenge: u32,
-}
-
 /// Trusted relation-challenge operations for all three verifier lanes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RelationChallengePreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<RelationChallengeFixedRow>,
     vm_challenge_count: u32,
     recursion_challenge_count: u32,
 }
@@ -162,38 +134,12 @@ impl RelationChallengePreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[PUBLIC_LOGUP_MASK_COLUMN][index] = row.public_logup_mask;
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[SEQUENCE_COLUMN][index] = row.sequence;
-            columns[TAG_COLUMN][index] = row.tag;
-            columns[ARG_0_COLUMN][index] = row.args[0];
-            columns[ARG_1_COLUMN][index] = row.args[1];
-            columns[ARG_2_COLUMN][index] = row.args[2];
-            columns[ARG_3_COLUMN][index] = row.args[3];
-            columns[CHALLENGE_COLUMN][index] = row.challenge;
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().copied(), self.log_size)
     }
 }
 
 fn append_plan_rows(
-    rows: &mut Vec<PreprocessedRow>,
+    rows: &mut Vec<RelationChallengeFixedRow>,
     plan: &VerifierControlPlan,
     verifier_id: u32,
     segment_mask: u32,
@@ -213,7 +159,8 @@ fn append_plan_rows(
         let sequence = u32::try_from(sequence)
             .map_err(|_| RelationChallengeError::SequenceOutOfRange { sequence })?;
         let encoded = step.encode();
-        rows.push(PreprocessedRow {
+        rows.push(RelationChallengeFixedRow {
+            row_mask: 1,
             segment_mask,
             binary_mask,
             public_logup_mask: u32::from(
@@ -222,7 +169,7 @@ fn append_plan_rows(
             verifier_id,
             sequence,
             tag: encoded.tag(),
-            args: encoded.args(),
+            arg: encoded.args(),
             challenge,
         });
         expected_challenge = expected_challenge
@@ -273,10 +220,7 @@ stwo_macros::define_air_fns! {
         verifier_id: "recursion_relation_challenge_verifier_id",
         sequence: "recursion_relation_challenge_sequence",
         tag: "recursion_relation_challenge_tag",
-        arg_0: "recursion_relation_challenge_arg_0",
-        arg_1: "recursion_relation_challenge_arg_1",
-        arg_2: "recursion_relation_challenge_arg_2",
-        arg_3: "recursion_relation_challenge_arg_3",
+        arg: ["recursion_relation_challenge_arg_{}"; 4],
         challenge: "recursion_relation_challenge_index",
     },
     embedded_params: [segment_active, binary_active, air_scope, public_scope],
@@ -423,7 +367,7 @@ pub fn push_relation_challenges(
 
 fn challenge_draw(
     execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
-    row: &PreprocessedRow,
+    row: &RelationChallengeFixedRow,
 ) -> Result<[M31Word; RATE], RelationChallengeError> {
     let operation = execution
         .operations()
@@ -524,6 +468,7 @@ mod tests {
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
     use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
 
     use super::*;
@@ -646,10 +591,10 @@ mod tests {
                     M31::from(row.verifier_id),
                     M31::from(row.sequence),
                     M31::from(row.tag),
-                    M31::from(row.args[0]),
-                    M31::from(row.args[1]),
-                    M31::from(row.args[2]),
-                    M31::from(row.args[3]),
+                    M31::from(row.arg[0]),
+                    M31::from(row.arg[1]),
+                    M31::from(row.arg[2]),
+                    M31::from(row.arg[3]),
                 ];
                 tuple.extend(draw.map(|word| M31::from(word.as_u32())));
                 let denominator: QM31 = relations.draw_output.combine(&tuple);

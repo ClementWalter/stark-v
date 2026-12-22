@@ -9,19 +9,17 @@
 
 use core::fmt;
 
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 use stwo_constraint_framework::relation;
 
+use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::wire::ProofKind;
 
@@ -32,17 +30,6 @@ pub const RIGHT_RECURSION_VERIFIER_ID: u32 = 3;
 
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-const CONTROL_COLUMN_COUNT: usize = 10;
-const SEGMENT_MASK_COLUMN: usize = 0;
-const BINARY_MASK_COLUMN: usize = 1;
-const VERIFIER_ID_COLUMN: usize = 2;
-const SEQUENCE_COLUMN: usize = 3;
-const TAG_COLUMN: usize = 4;
-const ARG_0_COLUMN: usize = 5;
-const ARG_1_COLUMN: usize = 6;
-const ARG_2_COLUMN: usize = 7;
-const ARG_3_COLUMN: usize = 8;
-const TERMINAL_MASK_COLUMN: usize = 9;
 
 relation!(VerifierStepRelation, 7);
 
@@ -65,22 +52,11 @@ impl ControlRelations {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct ControlRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    sequence: u32,
-    tag: u32,
-    args: [u32; 4],
-    terminal_mask: u32,
-}
-
 /// Preprocessed control columns derived only from the two trusted verifier plans.
 #[derive(Clone, Debug)]
 pub struct ControlPreprocessed {
     log_size: u32,
-    rows: Vec<ControlRow>,
+    rows: Vec<ControlFixedRow>,
     vm_step_count: usize,
     poseidon2_step_count: usize,
     recursion_step_count: usize,
@@ -161,31 +137,7 @@ impl ControlPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..CONTROL_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[SEQUENCE_COLUMN][index] = row.sequence;
-            columns[TAG_COLUMN][index] = row.tag;
-            columns[ARG_0_COLUMN][index] = row.args[0];
-            columns[ARG_1_COLUMN][index] = row.args[1];
-            columns[ARG_2_COLUMN][index] = row.args[2];
-            columns[ARG_3_COLUMN][index] = row.args[3];
-            columns[TERMINAL_MASK_COLUMN][index] = row.terminal_mask;
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().copied(), self.log_size)
     }
 
     pub const fn active_step_count(&self, kind: ProofKind) -> usize {
@@ -198,7 +150,7 @@ impl ControlPreprocessed {
 }
 
 fn append_plan_rows(
-    rows: &mut Vec<ControlRow>,
+    rows: &mut Vec<ControlFixedRow>,
     plan: &VerifierControlPlan,
     verifier_id: u32,
     segment_mask: u32,
@@ -208,13 +160,13 @@ fn append_plan_rows(
         let sequence = u32::try_from(sequence)
             .map_err(|_| ControlLayoutError::SequenceOutOfRange { sequence })?;
         let encoded = step.encode();
-        rows.push(ControlRow {
+        rows.push(ControlFixedRow {
             segment_mask,
             binary_mask,
             verifier_id,
             sequence,
             tag: encoded.tag(),
-            args: encoded.args(),
+            arg: encoded.args(),
             terminal_mask: u32::from(matches!(
                 step,
                 VerifierStep::CloseRelation { .. } | VerifierStep::Complete
@@ -235,10 +187,7 @@ stwo_macros::define_air_fns! {
         verifier_id: "recursion_control_verifier_id",
         sequence: "recursion_control_sequence",
         tag: "recursion_control_tag",
-        arg_0: "recursion_control_arg_0",
-        arg_1: "recursion_control_arg_1",
-        arg_2: "recursion_control_arg_2",
-        arg_3: "recursion_control_arg_3",
+        arg: ["recursion_control_arg_{}"; 4],
         terminal_mask: "recursion_control_terminal_mask",
     },
     embedded_params: [segment_active, binary_active],
@@ -363,6 +312,7 @@ mod tests {
     use air::digest::M31Word;
     use rstest::rstest;
     use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
 
     use super::*;

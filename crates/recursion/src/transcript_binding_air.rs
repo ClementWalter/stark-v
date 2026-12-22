@@ -9,14 +9,11 @@
 
 use core::fmt;
 
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -26,6 +23,7 @@ use super::control_air::{
     ControlRelations, LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID,
     RIGHT_RECURSION_VERIFIER_ID, SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema};
 use super::transcript::{HashPurpose, RecordingTranscriptBackend, SpongeRow, TranscriptError};
 use super::transcript_air::TranscriptAirRelations;
@@ -36,26 +34,6 @@ use super::wire::ProofKind;
 const RATE: usize = 8;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const BINARY_MASK_COLUMN: usize = 2;
-const VERIFIER_ID_COLUMN: usize = 3;
-const SEQUENCE_COLUMN: usize = 4;
-const TAG_COLUMN: usize = 5;
-const ARG_0_COLUMN: usize = 6;
-const ARG_1_COLUMN: usize = 7;
-const ARG_2_COLUMN: usize = 8;
-const ARG_3_COLUMN: usize = 9;
-const CALL_ID_COLUMN: usize = 10;
-const HASH_ID_COLUMN: usize = 11;
-const HASH_STEP_COLUMN: usize = 12;
-const IS_FIRST_COLUMN: usize = 13;
-const IS_LAST_COLUMN: usize = 14;
-const IS_DRAW_COLUMN: usize = 15;
-const IS_OPERATION_FIRST_COLUMN: usize = 16;
-const POW_FINAL_MASK_COLUMN: usize = 17;
-const PREPROCESSED_COLUMN_COUNT: usize = 18;
 
 // One padded frame word: verifier, hash session, word index, and value.
 relation!(TranscriptFrameWordRelation, 4);
@@ -90,29 +68,11 @@ impl TranscriptBindingRelations {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    sequence: u32,
-    tag: u32,
-    args: [u32; 4],
-    call_id: u32,
-    hash_id: u32,
-    hash_step: u32,
-    is_first: u32,
-    is_last: u32,
-    is_draw: u32,
-    is_operation_first: u32,
-    pow_final_mask: u32,
-}
-
 /// Universal call layout derived from one VM plan and one recursion plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TranscriptCallPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<TranscriptCallBindingFixedRow>,
     vm_plan: VerifierControlPlan,
     poseidon2_plan: VerifierControlPlan,
     recursion_plan: VerifierControlPlan,
@@ -250,44 +210,12 @@ impl TranscriptCallPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[SEQUENCE_COLUMN][index] = row.sequence;
-            columns[TAG_COLUMN][index] = row.tag;
-            columns[ARG_0_COLUMN][index] = row.args[0];
-            columns[ARG_1_COLUMN][index] = row.args[1];
-            columns[ARG_2_COLUMN][index] = row.args[2];
-            columns[ARG_3_COLUMN][index] = row.args[3];
-            columns[CALL_ID_COLUMN][index] = row.call_id;
-            columns[HASH_ID_COLUMN][index] = row.hash_id;
-            columns[HASH_STEP_COLUMN][index] = row.hash_step;
-            columns[IS_FIRST_COLUMN][index] = row.is_first;
-            columns[IS_LAST_COLUMN][index] = row.is_last;
-            columns[IS_DRAW_COLUMN][index] = row.is_draw;
-            columns[IS_OPERATION_FIRST_COLUMN][index] = row.is_operation_first;
-            columns[POW_FINAL_MASK_COLUMN][index] = row.pow_final_mask;
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().copied(), self.log_size)
     }
 }
 
 fn append_layout_rows(
-    rows: &mut Vec<PreprocessedRow>,
+    rows: &mut Vec<TranscriptCallBindingFixedRow>,
     layout: &TranscriptLayout,
     verifier_id: u32,
     segment_mask: u32,
@@ -320,13 +248,14 @@ fn append_layout_rows(
                     sequence: operation.sequence(),
                 });
             }
-            rows.push(PreprocessedRow {
+            rows.push(TranscriptCallBindingFixedRow {
+                row_mask: 1,
                 segment_mask,
                 binary_mask,
                 verifier_id,
                 sequence: operation.sequence(),
                 tag: encoded.tag(),
-                args: encoded.args(),
+                arg: encoded.args(),
                 call_id: call.call_id(),
                 hash_id: call.hash_id(),
                 hash_step: call.step(),
@@ -386,10 +315,7 @@ stwo_macros::define_air_fns! {
         verifier_id: "recursion_transcript_call_verifier_id",
         sequence: "recursion_transcript_call_sequence",
         tag: "recursion_transcript_call_tag",
-        arg_0: "recursion_transcript_call_arg_0",
-        arg_1: "recursion_transcript_call_arg_1",
-        arg_2: "recursion_transcript_call_arg_2",
-        arg_3: "recursion_transcript_call_arg_3",
+        arg: ["recursion_transcript_call_arg_{}"; 4],
         call_id: "recursion_transcript_call_call_id",
         hash_id: "recursion_transcript_call_hash_id",
         hash_step: "recursion_transcript_call_hash_step",

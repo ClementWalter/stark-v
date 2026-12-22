@@ -8,14 +8,11 @@
 
 use core::fmt;
 
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -25,6 +22,7 @@ use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
     SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
 use super::transcript::{RecordingTranscriptBackend, TranscriptTrace};
 use super::transcript_binding_air::{
     TranscriptBindingRelations, TranscriptCallPreprocessed, UniversalTranscriptWitness,
@@ -36,23 +34,6 @@ use super::wire::ProofKind;
 const DIGEST_WORDS: usize = 8;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const BINARY_MASK_COLUMN: usize = 2;
-const VERIFIER_ID_COLUMN: usize = 3;
-const SEQUENCE_COLUMN: usize = 4;
-const TAG_COLUMN: usize = 5;
-const ARG_0_COLUMN: usize = 6;
-const ARG_1_COLUMN: usize = 7;
-const ARG_2_COLUMN: usize = 8;
-const ARG_3_COLUMN: usize = 9;
-const HASH_ID_COLUMN: usize = 10;
-const WORD_INDEX_COLUMN: usize = 11;
-const IS_PAYLOAD_COLUMN: usize = 12;
-const PAYLOAD_INDEX_COLUMN: usize = 13;
-const CONSTANT_COLUMN: usize = 14;
-const PREPROCESSED_COLUMN_COUNT: usize = 15;
 
 // One typed payload word scoped by verifier and exact control coordinates.
 relation!(TranscriptPayloadWordRelation, 9);
@@ -77,26 +58,11 @@ impl TranscriptWordRelations {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    sequence: u32,
-    tag: u32,
-    args: [u32; 4],
-    hash_id: u32,
-    word_index: u32,
-    is_payload: u32,
-    payload_index: u32,
-    constant: u32,
-}
-
 /// Universal non-digest word layout derived from the exact call preprocessing.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TranscriptWordPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<TranscriptWordFixedRow>,
     vm_layout: TranscriptLayout,
     poseidon2_layout: TranscriptLayout,
     recursion_layout: TranscriptLayout,
@@ -190,36 +156,7 @@ impl TranscriptWordPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[SEQUENCE_COLUMN][index] = row.sequence;
-            columns[TAG_COLUMN][index] = row.tag;
-            columns[ARG_0_COLUMN][index] = row.args[0];
-            columns[ARG_1_COLUMN][index] = row.args[1];
-            columns[ARG_2_COLUMN][index] = row.args[2];
-            columns[ARG_3_COLUMN][index] = row.args[3];
-            columns[HASH_ID_COLUMN][index] = row.hash_id;
-            columns[WORD_INDEX_COLUMN][index] = row.word_index;
-            columns[IS_PAYLOAD_COLUMN][index] = row.is_payload;
-            columns[PAYLOAD_INDEX_COLUMN][index] = row.payload_index;
-            columns[CONSTANT_COLUMN][index] = row.constant;
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().copied(), self.log_size)
     }
 }
 
@@ -237,7 +174,7 @@ fn non_digest_word_count(layout: &TranscriptLayout) -> Result<usize, TranscriptW
 }
 
 fn append_layout_rows(
-    rows: &mut Vec<PreprocessedRow>,
+    rows: &mut Vec<TranscriptWordFixedRow>,
     layout: &TranscriptLayout,
     verifier_id: u32,
     segment_mask: u32,
@@ -283,7 +220,7 @@ fn append_layout_rows(
             {
                 let word_index_u32 = u32::try_from(word_index)
                     .map_err(|_| TranscriptWordError::WordIndexOutOfRange { word_index })?;
-                let (is_payload, payload_index, constant) = match source {
+                let (is_payload, payload_index, constant_value) = match source {
                     TranscriptWordSource::Digest { .. } => {
                         return Err(TranscriptWordError::DigestOutsidePrefix {
                             hash_id: frame.hash_id(),
@@ -305,18 +242,19 @@ fn append_layout_rows(
                     }
                     TranscriptWordSource::Constant(value) => (0, 0, value.as_u32()),
                 };
-                rows.push(PreprocessedRow {
+                rows.push(TranscriptWordFixedRow {
+                    row_mask: 1,
                     segment_mask,
                     binary_mask,
                     verifier_id,
                     sequence: operation.sequence(),
                     tag: encoded.tag(),
-                    args: encoded.args(),
+                    arg: encoded.args(),
                     hash_id: frame.hash_id(),
                     word_index: word_index_u32,
                     is_payload,
                     payload_index,
-                    constant,
+                    constant_value,
                 });
             }
         }
@@ -362,10 +300,7 @@ stwo_macros::define_air_fns! {
         verifier_id: "recursion_transcript_word_verifier_id",
         sequence: "recursion_transcript_word_sequence",
         tag: "recursion_transcript_word_tag",
-        arg_0: "recursion_transcript_word_arg_0",
-        arg_1: "recursion_transcript_word_arg_1",
-        arg_2: "recursion_transcript_word_arg_2",
-        arg_3: "recursion_transcript_word_arg_3",
+        arg: ["recursion_transcript_word_arg_{}"; 4],
         hash_id: "recursion_transcript_word_hash_id",
         word_index: "recursion_transcript_word_index",
         is_payload: "recursion_transcript_word_is_payload",

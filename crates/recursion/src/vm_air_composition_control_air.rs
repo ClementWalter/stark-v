@@ -9,18 +9,16 @@
 
 use core::fmt;
 
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use super::control_air::ControlRelations;
+use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::vm_air_composition_circuit::VmAirCompositionProfile;
 use super::wire::ProofKind;
@@ -28,31 +26,11 @@ use super::wire::ProofKind;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const VERIFIER_ID_COLUMN: usize = 2;
-const SEQUENCE_COLUMN: usize = 3;
-const TAG_COLUMN: usize = 4;
-const ARG_0_COLUMN: usize = 5;
-const ARG_1_COLUMN: usize = 6;
-const ARG_2_COLUMN: usize = 7;
-const ARG_3_COLUMN: usize = 8;
-const PREPROCESSED_COLUMN_COUNT: usize = 9;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    segment_mask: u32,
-    verifier_id: u32,
-    sequence: u32,
-    tag: u32,
-    args: [u32; 4],
-}
-
 /// Trusted universal AIR-composition control rows for fixed circuit profiles.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VmAirCompositionControlPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<VmAirCompositionControlFixedRow>,
     vm_air_instruction_count: u32,
     vm_sampled_value_count: u32,
     recursion_air_instruction_count: u32,
@@ -183,30 +161,7 @@ impl VmAirCompositionControlPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[SEQUENCE_COLUMN][index] = row.sequence;
-            columns[TAG_COLUMN][index] = row.tag;
-            columns[ARG_0_COLUMN][index] = row.args[0];
-            columns[ARG_1_COLUMN][index] = row.args[1];
-            columns[ARG_2_COLUMN][index] = row.args[2];
-            columns[ARG_3_COLUMN][index] = row.args[3];
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().copied(), self.log_size)
     }
 }
 
@@ -215,7 +170,7 @@ fn validated_rows(
     air_instruction_count: u32,
     sampled_value_count: u32,
     verifier_id: u32,
-) -> Result<Vec<PreprocessedRow>, VmAirCompositionControlError> {
+) -> Result<Vec<VmAirCompositionControlFixedRow>, VmAirCompositionControlError> {
     let mut rows = Vec::new();
     let mut expected_instruction = 0_u32;
     let mut previous_instruction_sequence = None;
@@ -300,11 +255,12 @@ fn encoded_row(
     sequence: usize,
     step: VerifierStep,
     verifier_id: u32,
-) -> Result<PreprocessedRow, VmAirCompositionControlError> {
+) -> Result<VmAirCompositionControlFixedRow, VmAirCompositionControlError> {
     let sequence = u32::try_from(sequence)
         .map_err(|_| VmAirCompositionControlError::SequenceOutOfRange { sequence })?;
     let encoded = step.encode();
-    Ok(PreprocessedRow {
+    Ok(VmAirCompositionControlFixedRow {
+        row_mask: 1,
         segment_mask: u32::from(matches!(
             verifier_id,
             super::control_air::SEGMENT_VERIFIER_ID | super::control_air::POSEIDON2_VERIFIER_ID
@@ -312,7 +268,7 @@ fn encoded_row(
         verifier_id,
         sequence,
         tag: encoded.tag(),
-        args: encoded.args(),
+        arg: encoded.args(),
     })
 }
 
@@ -327,10 +283,7 @@ stwo_macros::define_air_fns! {
         verifier_id: "recursion_vm_air_composition_control_verifier_id",
         sequence: "recursion_vm_air_composition_control_sequence",
         tag: "recursion_vm_air_composition_control_tag",
-        arg_0: "recursion_vm_air_composition_control_arg_0",
-        arg_1: "recursion_vm_air_composition_control_arg_1",
-        arg_2: "recursion_vm_air_composition_control_arg_2",
-        arg_3: "recursion_vm_air_composition_control_arg_3",
+        arg: ["recursion_vm_air_composition_control_arg_{}"; 4],
     },
     embedded_params: [segment_active, binary_active],
 
@@ -458,6 +411,7 @@ mod tests {
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
     use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
 
     use super::*;
@@ -571,10 +525,10 @@ mod tests {
                     M31::from(row.verifier_id),
                     M31::from(row.sequence),
                     M31::from(row.tag),
-                    M31::from(row.args[0]),
-                    M31::from(row.args[1]),
-                    M31::from(row.args[2]),
-                    M31::from(row.args[3]),
+                    M31::from(row.arg[0]),
+                    M31::from(row.arg[1]),
+                    M31::from(row.arg[2]),
+                    M31::from(row.arg[3]),
                 ]);
                 sum + denominator.inverse()
             })
