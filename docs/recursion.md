@@ -135,17 +135,38 @@ constant-size or fully statement-bound proof system.
 - public input and output digests;
 - total cycle count.
 
-`JobContext` adds the prover-internal segment count and derives the unique
-minimal binary-tree height. `SpanStatement` binds one exact slot range inside
-that tree. An executed span carries its first segment, number of segments, first
-cycle, number of cycles, entry and exit state, and optional input/output edge
-claims. An empty span has one canonical representation.
+`JobContext` adds the prover-internal segment count, derives the unique minimal
+binary-tree height, and names the Merkle root of the recursion AIR's fixed
+columns. `SpanStatement` binds one exact slot range inside that tree. An
+executed span carries its first segment, number of segments, first cycle, number
+of cycles, entry and exit state, and optional input/output edge claims. An empty
+span has one canonical representation.
 
 A valid binary node has two adjacent children of equal height. They must share
 one job, occupy the exact left and right child slots, and agree at their
 machine-state boundary. Folding them yields the unique parent span. Padding is
 represented by canonical empty leaves, not by omitted children or proof-selected
 tree shapes.
+
+### Trusted fixed columns
+
+A proof is only as good as the fixed columns it is verified against. The VM and
+Poseidon2 roots are constants of the profile. The recursion AIR cannot hold the
+root of its own columns, so every statement names it, and it is checked from the
+root down:
+
+1. the native verifier requires the root statement to name the trusted root, and
+   the root proof to commit to it;
+2. a binary node requires both children to share its job, so they name the same
+   root;
+3. each child transcript absorbs the root its statement names, and each child
+   opening is checked against that same root;
+4. so each child is verified against the trusted columns, and steps 2 and 3
+   apply to its own children;
+5. leaves verify no recursion proof: they only carry the name.
+
+The caller must build `RecursionPreprocessing` from the trusted profile and
+never accept it together with a proof.
 
 ## Universal verifier
 

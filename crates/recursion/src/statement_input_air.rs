@@ -52,6 +52,14 @@ pub struct StatementInputPreprocessed {
 }
 
 impl StatementInputPreprocessed {
+    #[cfg(test)]
+    pub(crate) fn word_row(&self, verifier_id: u32, word_index: u32) -> usize {
+        self.rows
+            .iter()
+            .position(|row| row.verifier_id == verifier_id && row.word_index == word_index)
+            .expect("every lane consumes its whole statement")
+    }
+
     pub fn new(calls: &TranscriptCallPreprocessed) -> Result<Self, StatementInputError> {
         validate_statement_layout("VM", calls.vm_layout())?;
         validate_statement_layout("Poseidon2", calls.poseidon2_layout())?;
@@ -452,6 +460,7 @@ mod tests {
     use crate::statement::{
         CompleteExecutionStatement, EdgeClaim, ExecutedSpan, JobContext, MachineState,
     };
+    use crate::test_fixtures::recursion_root;
 
     fn word(value: u16) -> M31Word {
         M31Word::from(value)
@@ -529,7 +538,8 @@ mod tests {
             10,
         )
         .expect("fixture execution is nonempty");
-        let job = JobContext::new(complete, 2).expect("fixture job has two segments");
+        let job =
+            JobContext::new(complete, 2, recursion_root()).expect("fixture job has two segments");
         let left_span = ExecutedSpan::new(
             0,
             1,

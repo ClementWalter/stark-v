@@ -1,7 +1,7 @@
 //! Transcript-owned Merkle roots for every fixed PCS authentication path.
 //!
 //! Each active commitment digest is consumed exactly once from the typed
-//! transcript payload relation and expanded into one root-node claim per raw
+//! verifier input relation and expanded into one root-node claim per raw
 //! query. Tree identifiers separate verifier lanes and trace versus FRI trees,
 //! so no path can terminate at another child or another commitment class.
 
@@ -21,7 +21,7 @@ use super::control_air::{
 };
 use super::fixed_columns::fixed_columns;
 use super::protocol::{FixedProofShape, ProofShapeError, ValidatedPcsParameters};
-use super::transcript_payload_air::VerifierInputKind;
+use super::transcript_payload_air::{RECURSION_ROOT_START, VerifierInputKind};
 use super::wire::ProofKind;
 
 const DIGEST_WORDS: usize = 8;
@@ -33,10 +33,12 @@ const VERIFIER_TREE_STRIDE: u32 = 1 << 16;
 const FRI_TREE_OFFSET: u32 = 1 << 15;
 const TREE_INDEX_LIMIT: usize = FRI_TREE_OFFSET as usize;
 
-/// Transcript commitment class backing one Merkle root.
+/// Verifier input class backing one Merkle root.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RootSource {
     Trace,
+    /// Preprocessed root named by a child's statement.
+    Statement,
     Fri,
 }
 
@@ -44,6 +46,7 @@ impl RootSource {
     const fn input_kind(self) -> VerifierInputKind {
         match self {
             Self::Trace => VerifierInputKind::Commitment,
+            Self::Statement => VerifierInputKind::Statement,
             Self::Fri => VerifierInputKind::FriCommitment,
         }
     }
@@ -178,13 +181,20 @@ fn append_lane_rows<const N_TREES: usize, const N_FRI_LAYERS: usize>(
 ) -> Result<(), MerkleRootError> {
     let path_count = canonical_usize("Merkle path multiplicity", path_count)?;
     for (tree, &tree_height) in tree_heights.iter().enumerate() {
+        // A child's fixed columns are the ones its statement names.
+        let (source, first_limb) = if tree == 0 && binary_mask == 1 {
+            (RootSource::Statement, RECURSION_ROOT_START)
+        } else {
+            (RootSource::Trace, 0)
+        };
         rows.push(MerkleRootFixedRow {
             row_mask: 1,
             segment_mask,
             binary_mask,
             verifier_id,
-            input_kind: RootSource::Trace.input_kind().as_u32(),
+            input_kind: source.input_kind().as_u32(),
             item: canonical_usize("commitment tree", tree)?,
+            first_limb,
             tree_id: trace_tree_id(verifier_id, tree)?,
             path_count: if tree_height == 0 { 0 } else { path_count },
         });
@@ -197,6 +207,7 @@ fn append_lane_rows<const N_TREES: usize, const N_FRI_LAYERS: usize>(
             verifier_id,
             input_kind: RootSource::Fri.input_kind().as_u32(),
             item: canonical_usize("FRI layer", layer)?,
+            first_limb: 0,
             tree_id: fri_tree_id(verifier_id, layer)?,
             path_count,
         });
@@ -259,6 +270,7 @@ stwo_macros::define_air_fns! {
         verifier_id: "recursion_merkle_root_verifier_id",
         input_kind: "recursion_merkle_root_input_kind",
         item: "recursion_merkle_root_item",
+        first_limb: "recursion_merkle_root_first_limb",
         tree_id: "recursion_merkle_root_tree_id",
         path_count: "recursion_merkle_root_path_count",
     },
@@ -275,7 +287,7 @@ stwo_macros::define_air_fns! {
         digest_0, digest_1, digest_2, digest_3,
         digest_4, digest_5, digest_6, digest_7,
         row_mask, segment_mask, binary_mask, verifier_id,
-        input_kind, item, tree_id, path_count,
+        input_kind, item, first_limb, tree_id, path_count,
         segment_active, binary_active,
     ) {
         // Trusted lane masks are disjoint subsets of the row mask.
@@ -291,14 +303,30 @@ stwo_macros::define_air_fns! {
         constrain (1 - active) * digest_6;
         constrain (1 - active) * digest_7;
 
-        consume(active) verifier_input_word(verifier_id, input_kind, item, 0, digest_0);
-        consume(active) verifier_input_word(verifier_id, input_kind, item, 1, digest_1);
-        consume(active) verifier_input_word(verifier_id, input_kind, item, 2, digest_2);
-        consume(active) verifier_input_word(verifier_id, input_kind, item, 3, digest_3);
-        consume(active) verifier_input_word(verifier_id, input_kind, item, 4, digest_4);
-        consume(active) verifier_input_word(verifier_id, input_kind, item, 5, digest_5);
-        consume(active) verifier_input_word(verifier_id, input_kind, item, 6, digest_6);
-        consume(active) verifier_input_word(verifier_id, input_kind, item, 7, digest_7);
+        consume(active) verifier_input_word(
+            verifier_id, input_kind, item, first_limb, digest_0,
+        );
+        consume(active) verifier_input_word(
+            verifier_id, input_kind, item, first_limb + 1, digest_1,
+        );
+        consume(active) verifier_input_word(
+            verifier_id, input_kind, item, first_limb + 2, digest_2,
+        );
+        consume(active) verifier_input_word(
+            verifier_id, input_kind, item, first_limb + 3, digest_3,
+        );
+        consume(active) verifier_input_word(
+            verifier_id, input_kind, item, first_limb + 4, digest_4,
+        );
+        consume(active) verifier_input_word(
+            verifier_id, input_kind, item, first_limb + 5, digest_5,
+        );
+        consume(active) verifier_input_word(
+            verifier_id, input_kind, item, first_limb + 6, digest_6,
+        );
+        consume(active) verifier_input_word(
+            verifier_id, input_kind, item, first_limb + 7, digest_7,
+        );
         emit(active * path_count) merkle_node(
             tree_id, 0, 0,
             digest_0, digest_1, digest_2, digest_3,
@@ -447,10 +475,10 @@ fn select_digest(
     };
     roots
         .map(|roots| {
-            let (source, items) = if row.input_kind == RootSource::Trace.input_kind().as_u32() {
-                (RootSource::Trace, roots.trace)
-            } else {
+            let (source, items) = if row.input_kind == RootSource::Fri.input_kind().as_u32() {
                 (RootSource::Fri, roots.fri)
+            } else {
+                (RootSource::Trace, roots.trace)
             };
             items
                 .get(row.item as usize)
@@ -702,7 +730,9 @@ mod tests {
                             M31::from(row.verifier_id),
                             M31::from(row.input_kind),
                             M31::from(row.item),
-                            M31::from(u32::try_from(limb).expect("digest limb fits u32")),
+                            M31::from(
+                                row.first_limb + u32::try_from(limb).expect("digest limb fits u32"),
+                            ),
                             *word,
                         ]);
                         sum + denominator.inverse()

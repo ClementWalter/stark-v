@@ -1084,6 +1084,9 @@ mod tests {
     #[derive(Clone, Copy)]
     enum FoldTamper {
         RightJob,
+        LeftRecursionRoot,
+        RightRecursionRoot,
+        ParentRecursionRoot,
         RightNode,
         ParentNode,
         RightHeight,
@@ -1103,6 +1106,15 @@ mod tests {
         let mut parent = statement_words(&parent).expect("parent statement width is canonical");
         match tamper {
             FoldTamper::RightJob => right[layout::PROTOCOL_START] = M31Word::from(99),
+            FoldTamper::LeftRecursionRoot => {
+                left[layout::JOB_RECURSION_ROOT_START + 7] = M31Word::from(99)
+            }
+            FoldTamper::RightRecursionRoot => {
+                right[layout::JOB_RECURSION_ROOT_START] = M31Word::from(99)
+            }
+            FoldTamper::ParentRecursionRoot => {
+                parent[layout::JOB_RECURSION_ROOT_START] = M31Word::from(99)
+            }
             FoldTamper::RightNode => right[layout::SLOT_NODE_INDEX_START] = M31Word::from(2),
             FoldTamper::ParentNode => parent[layout::SLOT_NODE_INDEX_START] = M31Word::from(1),
             FoldTamper::RightHeight => right[layout::SLOT_HEIGHT] = M31Word::from(1),
@@ -1335,6 +1347,9 @@ mod tests {
 
     #[rstest]
     #[case::job(FoldTamper::RightJob)]
+    #[case::left_recursion_root(FoldTamper::LeftRecursionRoot)]
+    #[case::right_recursion_root(FoldTamper::RightRecursionRoot)]
+    #[case::parent_recursion_root(FoldTamper::ParentRecursionRoot)]
     #[case::right_node(FoldTamper::RightNode)]
     #[case::parent_node(FoldTamper::ParentNode)]
     #[case::right_height(FoldTamper::RightHeight)]

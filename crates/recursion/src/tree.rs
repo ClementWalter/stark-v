@@ -26,7 +26,9 @@ use crate::statement::{
     StatementError,
 };
 use crate::vm_public_claim::{VmPublicClaimError, public_input_digest, public_output_digest};
-use air::digest::{Digest8, IoDigest, MemoryDigest, ProgramDigest, VmPublicClaimDigest};
+use air::digest::{
+    Digest8, IoDigest, MemoryDigest, ProgramDigest, RecursionPreprocessedRoot, VmPublicClaimDigest,
+};
 use prover::poseidon2_channel::Poseidon2M31MerkleHasher;
 use prover::{
     Preprocessing, PublicData, SegmentProofChannels, VmTranscriptProvingError,
@@ -111,7 +113,13 @@ pub fn prove_recursive_segments(
             .ok_or(TreeProverError::TotalCycleCountOverflow)
     })?;
     let public_data = run_results.iter().map(PublicData::new).collect::<Vec<_>>();
-    let job = execution_job(profile, &public_data, total_cycles, plan.segment_count)?;
+    let job = execution_job(
+        profile,
+        &public_data,
+        total_cycles,
+        plan.segment_count,
+        recursion_preprocessing.root()?,
+    )?;
     // The span carries the executed cycle total so subscribers can derive leaf
     // throughput from the stage's wall time alone.
     let leaves = {
@@ -434,6 +442,7 @@ pub(crate) fn execution_job(
     public_data: &[PublicData],
     total_cycles: u64,
     segment_count: u32,
+    recursion_root: RecursionPreprocessedRoot,
 ) -> Result<JobContext, TreeProverError> {
     let first = public_data
         .first()
@@ -454,7 +463,7 @@ pub(crate) fn execution_job(
         public_output,
         total_cycles,
     )?;
-    Ok(JobContext::new(complete, segment_count)?)
+    Ok(JobContext::new(complete, segment_count, recursion_root)?)
 }
 
 fn machine_state(
@@ -710,8 +719,14 @@ mod tests {
                 .expect("final journal state is canonical"),
         );
         let profile = crate::profile::frozen_protocol_profile().expect("frozen profile is valid");
-        let job = execution_job(&profile, &[public_data], cycles, 1)
-            .expect("the COMMIT execution forms one complete job");
+        let job = execution_job(
+            &profile,
+            &[public_data],
+            cycles,
+            1,
+            RecursionPreprocessedRoot::default(),
+        )
+        .expect("the COMMIT execution forms one complete job");
 
         assert_eq!(
             (

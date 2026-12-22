@@ -1,6 +1,8 @@
 //! Shared typed fixtures for recursion component tests.
 
-use air::digest::{Digest8, IoDigest, M31Word, MemoryDigest, ProgramDigest, ProtocolId};
+use air::digest::{
+    Digest8, IoDigest, M31Word, MemoryDigest, ProgramDigest, ProtocolId, RecursionPreprocessedRoot,
+};
 use stwo::core::fields::qm31::SecureField;
 use stwo::core::pcs::TreeVec;
 
@@ -13,6 +15,11 @@ pub(crate) fn digest(seed: u16) -> Digest8 {
     Digest8::new(core::array::from_fn(|offset| {
         M31Word::from(seed + offset as u16)
     }))
+}
+
+/// Preprocessed root that every fixture statement names.
+pub(crate) fn recursion_root() -> RecursionPreprocessedRoot {
+    RecursionPreprocessedRoot::from(digest(80))
 }
 
 pub(crate) fn state(seed: u32) -> MachineState {
@@ -38,7 +45,7 @@ pub(crate) fn job(segment_count: u32, total_cycles: u64) -> JobContext {
         total_cycles,
     )
     .expect("fixture execution is nonempty");
-    JobContext::new(complete, segment_count).expect("fixture job has segments")
+    JobContext::new(complete, segment_count, recursion_root()).expect("fixture job has segments")
 }
 
 pub(crate) fn leaf(

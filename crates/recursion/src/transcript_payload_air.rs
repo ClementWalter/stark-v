@@ -12,7 +12,7 @@ use core::fmt;
 
 use air::digest::{Digest8, M31Word, ProtocolId};
 use stwo::core::ColumnVec;
-use stwo::core::fields::m31::BaseField;
+use stwo::core::fields::m31::{BaseField, P as M31_MODULUS};
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
@@ -25,6 +25,7 @@ use super::control_air::{
 use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::protocol::CanonicalWords;
+use super::statement::canonical_layout;
 use super::transcript::{RecordingTranscriptBackend, TranscriptTrace};
 use super::transcript_binding_air::{TranscriptCallPreprocessed, UniversalTranscriptWitness};
 use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError, TranscriptWordSource};
@@ -36,6 +37,8 @@ const MAX_LOG_SIZE: u32 = 30;
 const DIGEST_WORDS: usize = 8;
 const QM31_WORDS: u32 = 4;
 const PREPROCESSED_TREE: u32 = 0;
+/// Statement word that starts the recursion root.
+pub const RECURSION_ROOT_START: u32 = canonical_layout::JOB_RECURSION_ROOT_START as u32;
 
 /// Non-interchangeable source classes for transcript payload words.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,11 +73,30 @@ struct PayloadSource {
     item_index: u32,
     limb_index: u32,
     constant: Option<M31Word>,
+    /// Consumes the input word that another payload slot exports, which
+    /// makes both slots hold one value.
+    repeats_input: bool,
 }
+
+/// Multiplicity that turns an emission into a consumption.
+const CONSUME_ONCE: u32 = M31_MODULUS - 1;
 
 impl PayloadSource {
     const fn input_relation_use_count(self, verifier_id: u32) -> u32 {
+        if self.repeats_input {
+            return CONSUME_ONCE;
+        }
         match self.kind {
+            // Statement semantics, the absorbed commitment and the opened
+            // Merkle root all read the recursion root a child states.
+            VerifierInputKind::Statement
+                if matches!(
+                    verifier_id,
+                    LEFT_RECURSION_VERIFIER_ID | RIGHT_RECURSION_VERIFIER_ID
+                ) && is_recursion_root_word(self.limb_index) =>
+            {
+                3
+            }
             // The AIR-composition and DEEP-quotient circuits independently
             // consume every sampled value authenticated by the transcript.
             VerifierInputKind::SampledValue => 2,
@@ -112,6 +134,10 @@ pub struct PayloadConstants {
     pub poseidon2_log_size: M31Word,
 }
 
+const fn is_recursion_root_word(word_index: u32) -> bool {
+    word_index >= RECURSION_ROOT_START && word_index < RECURSION_ROOT_START + DIGEST_WORDS as u32
+}
+
 #[derive(Clone, Copy)]
 struct LaneContext<'a> {
     plan: &'a VerifierControlPlan,
@@ -147,10 +173,25 @@ impl TranscriptPayloadPreprocessed {
             .iter()
             .position(|row| {
                 row.fixed.verifier_id == verifier_id
-                    && row.fixed.source_kind == VerifierInputKind::Commitment.as_u32()
-                    && row.fixed.item_index == PREPROCESSED_TREE
+                    && (row.fixed.input_use_count == CONSUME_ONCE
+                        || row.fixed.source_kind == VerifierInputKind::Commitment.as_u32()
+                            && row.fixed.item_index == PREPROCESSED_TREE)
             })
             .expect("every lane absorbs a preprocessed commitment")
+    }
+
+    /// First limb of the recursion root that one child states.
+    #[cfg(test)]
+    pub(crate) fn stated_root_row(&self, verifier_id: u32) -> usize {
+        self.rows
+            .iter()
+            .position(|row| {
+                row.fixed.verifier_id == verifier_id
+                    && row.fixed.source_kind == VerifierInputKind::Statement.as_u32()
+                    && row.fixed.limb_index == RECURSION_ROOT_START
+                    && row.fixed.input_use_count != CONSUME_ONCE
+            })
+            .expect("every lane absorbs its statement")
     }
 
     pub fn new(
@@ -375,12 +416,14 @@ fn payload_source(
         item_index,
         limb_index,
         constant: None,
+        repeats_input: false,
     };
     let constant = |kind, value| PayloadSource {
         kind,
         item_index: 0,
         limb_index: payload_index,
         constant: Some(value),
+        repeats_input: false,
     };
     let source = match step {
         VerifierStep::BindProtocol => constant(
@@ -402,18 +445,28 @@ fn payload_source(
         ),
         VerifierStep::AbsorbTraceCommitment { tree, .. } => {
             require_payload_width("commitment", payload_index, DIGEST_WORDS as u32)?;
-            // The preprocessed columns are the verifier's lookup tables, so
-            // their root is never the proof's to choose.
-            let trusted_root = match plan.schema() {
-                VerifierSchema::Vm => Some(&constants.vm_preprocessed_root),
-                VerifierSchema::Poseidon2 => Some(&constants.poseidon2_preprocessed_root),
-                VerifierSchema::Recursion => None,
+            // The preprocessed columns are the verifier's own tables, so their
+            // root is never the proof's to choose.
+            let trusted_root = |root: Digest8| {
+                indexed_word("preprocessed root", root.words(), payload_index)
+                    .map(|word| constant(VerifierInputKind::Commitment, word))
             };
-            match trusted_root {
-                Some(root) if tree == PREPROCESSED_TREE => constant(
-                    VerifierInputKind::Commitment,
-                    indexed_word("preprocessed root", root.words(), payload_index)?,
-                ),
+            match (tree, plan.schema()) {
+                (PREPROCESSED_TREE, VerifierSchema::Vm) => {
+                    trusted_root(constants.vm_preprocessed_root)?
+                }
+                (PREPROCESSED_TREE, VerifierSchema::Poseidon2) => {
+                    trusted_root(constants.poseidon2_preprocessed_root)?
+                }
+                // A fixed column cannot hold the root of the fixed columns, so
+                // the statement carries it up to the native verifier.
+                (PREPROCESSED_TREE, VerifierSchema::Recursion) => PayloadSource {
+                    kind: VerifierInputKind::Statement,
+                    item_index: 0,
+                    limb_index: RECURSION_ROOT_START + payload_index,
+                    constant: None,
+                    repeats_input: true,
+                },
                 _ => dynamic(VerifierInputKind::Commitment, tree, payload_index),
             }
         }
@@ -517,6 +570,7 @@ fn indexed_qm31_source(
         item_index: payload_index / QM31_WORDS,
         limb_index: payload_index % QM31_WORDS,
         constant: None,
+        repeats_input: false,
     })
 }
 
@@ -856,6 +910,7 @@ mod tests {
             item_index: 0,
             limb_index: 0,
             constant: None,
+            repeats_input: false,
         };
         assert_eq!(source.input_relation_use_count(SEGMENT_VERIFIER_ID), 2);
     }
@@ -874,6 +929,7 @@ mod tests {
             item_index: 0,
             limb_index: 0,
             constant: None,
+            repeats_input: false,
         };
         assert_eq!(source.input_relation_use_count(verifier_id), expected);
     }
@@ -932,6 +988,7 @@ mod tests {
             item_index: 0,
             limb_index: 0,
             constant: None,
+            repeats_input: false,
         };
         assert_eq!(source.input_relation_use_count(SEGMENT_VERIFIER_ID), 2);
     }

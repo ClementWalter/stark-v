@@ -926,6 +926,7 @@ pub(crate) mod tests {
     use crate::kernel::{VerifierProgramSpec, VerifierSchema};
     use crate::protocol::{FixedProofShape, OptionalM31Word, PcsParameters};
     use crate::statement::{CompleteExecutionStatement, JobContext, MachineState, SpanStatement};
+    use crate::test_fixtures::recursion_root;
     use crate::transcript::{NativeTranscriptBackend, RecordingTranscriptBackend};
     use crate::transcript_binding_air::{
         TranscriptCallBindingTable, TranscriptCallPreprocessed, UniversalTranscriptWitness,
@@ -988,7 +989,7 @@ pub(crate) mod tests {
         Qm31Wire::new(core::array::from_fn(|offset| word(seed + offset as u16)))
     }
 
-    fn pcs() -> PcsParameters {
+    pub(crate) fn pcs() -> PcsParameters {
         PcsParameters {
             interaction_pow_bits: M31Word::ZERO,
             pow_bits: M31Word::ZERO,
@@ -1000,7 +1001,7 @@ pub(crate) mod tests {
         }
     }
 
-    fn shape(claimed_sum_count: u16) -> FixedProofShape<1, 4, 2> {
+    pub(crate) fn shape(claimed_sum_count: u16) -> FixedProofShape<1, 4, 2> {
         FixedProofShape {
             claimed_sum_count: word(claimed_sum_count),
             sampled_value_count: word(1),
@@ -1056,7 +1057,7 @@ pub(crate) mod tests {
         .expect("fixture keeps the zero register immutable")
     }
 
-    fn statement(seed: u16) -> SpanStatement {
+    pub(crate) fn statement(seed: u16) -> SpanStatement {
         let complete = CompleteExecutionStatement::new(
             ProtocolId::from(digest(1)),
             ProgramDigest::from(digest(2)),
@@ -1067,7 +1068,8 @@ pub(crate) mod tests {
             12,
         )
         .expect("fixture execution has cycles");
-        let job = JobContext::new(complete, 3).expect("fixture job has three segments");
+        let job =
+            JobContext::new(complete, 3, recursion_root()).expect("fixture job has three segments");
         SpanStatement::empty_leaf(job, 3).expect("slot three is canonical suffix padding")
     }
 
@@ -1396,7 +1398,7 @@ pub(crate) mod tests {
     }
 
     /// The values the fixture executions absorb.
-    fn payload_constants() -> PayloadConstants {
+    pub(crate) fn payload_constants() -> PayloadConstants {
         PayloadConstants {
             protocol_id: ProtocolId::from(digest(9)),
             vm_preprocessed_root: digest(80),
@@ -1515,8 +1517,8 @@ pub(crate) mod tests {
     }
 
     #[rstest]
-    #[case::segment(ProofKind::SegmentLeaf, 303)]
-    #[case::binary(ProofKind::BinaryNode, 288)]
+    #[case::segment(ProofKind::SegmentLeaf, 305)]
+    #[case::binary(ProofKind::BinaryNode, 290)]
     #[case::empty(ProofKind::EmptyLeaf, 0)]
     fn proof_kind_activates_only_its_transcript_calls(
         #[case] kind: ProofKind,
@@ -1607,8 +1609,8 @@ pub(crate) mod tests {
     }
 
     #[rstest]
-    #[case::segment(ProofKind::SegmentLeaf, 1_896, 1_037)]
-    #[case::binary(ProofKind::BinaryNode, 1_808, 1_008)]
+    #[case::segment(ProofKind::SegmentLeaf, 1_912, 1_053)]
+    #[case::binary(ProofKind::BinaryNode, 1_824, 1_024)]
     #[case::empty(ProofKind::EmptyLeaf, 0, 0)]
     fn proof_kind_activates_only_its_typed_transcript_words(
         #[case] kind: ProofKind,
@@ -1667,8 +1669,8 @@ pub(crate) mod tests {
     // Binary lanes absorb the interaction-PoW nonce into their child
     // transcripts without publishing typed verifier-input words, so the binary
     // input count excludes both lanes' four nonce limbs.
-    #[case::segment(ProofKind::SegmentLeaf, 1_037, 980)]
-    #[case::binary(ProofKind::BinaryNode, 1_008, 944)]
+    #[case::segment(ProofKind::SegmentLeaf, 1_053, 996)]
+    #[case::binary(ProofKind::BinaryNode, 1_024, 960)]
     #[case::empty(ProofKind::EmptyLeaf, 0, 0)]
     fn proof_kind_activates_only_its_semantic_payload_sources(
         #[case] kind: ProofKind,
@@ -1877,7 +1879,7 @@ pub(crate) mod tests {
                 layout.frames().len(),
                 layout.calls().len(),
             ),
-            (25, 35, 157)
+            (25, 35, 158)
         );
     }
 

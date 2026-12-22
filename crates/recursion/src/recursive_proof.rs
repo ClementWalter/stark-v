@@ -8,7 +8,7 @@
 use core::fmt;
 use std::sync::Arc;
 
-use air::digest::ProtocolId;
+use air::digest::{Digest8, ProtocolId, RecursionPreprocessedRoot};
 use num_traits::Zero;
 use prover::poseidon2_channel::{Poseidon2M31MerkleChannel, Poseidon2M31MerkleHasher};
 use stwo::core::air::Components as CoreComponents;
@@ -95,6 +95,19 @@ impl RecursionPreprocessing {
     }
 }
 
+impl RecursionPreprocessing {
+    /// Trusted root of the fixed columns, as built from the frozen profile.
+    pub fn root(&self) -> Result<RecursionPreprocessedRoot, RecursionProofError> {
+        let root = self
+            .cached
+            .commitment_root()
+            .ok_or(RecursionProofError::MissingPreprocessingCommitment)?;
+        Digest8::try_from(root.0)
+            .map(RecursionPreprocessedRoot::from)
+            .map_err(|_| RecursionProofError::Geometry("non-canonical preprocessing root"))
+    }
+}
+
 /// Public component geometry selecting one universal predicate branch.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RecursionComponentClaim {
@@ -128,13 +141,23 @@ pub fn preprocess_recursion(
     profile: &FrozenProtocolProfile,
 ) -> Result<RecursionPreprocessing, RecursionProofError> {
     let universal = UniversalPreprocessing::new(profile).map_err(RecursionProofError::Witness)?;
+    let fixed_columns = universal
+        .preprocessed_components(&profile.recursion_program().column_log_sizes()[0])
+        .map_err(RecursionProofError::Witness)?
+        .into_iter()
+        .flatten()
+        .collect();
+    commit_fixed_columns(profile, universal, fixed_columns)
+}
+
+fn commit_fixed_columns(
+    profile: &FrozenProtocolProfile,
+    universal: UniversalPreprocessing,
+    trace: UniversalTrace,
+) -> Result<RecursionPreprocessing, RecursionProofError> {
     let column_log_sizes = profile.recursion_program().column_log_sizes().clone();
     let component_log_sizes = *profile.recursion_program().component_log_sizes();
     let ids = recursion_preprocessed_column_ids();
-    let components = universal
-        .preprocessed_components(&column_log_sizes[0])
-        .map_err(RecursionProofError::Witness)?;
-    let trace = components.into_iter().flatten().collect::<UniversalTrace>();
     if trace.len() != ids.len() {
         return Err(RecursionProofError::Geometry(
             "preprocessing column count differs from the frozen registry",
@@ -162,6 +185,7 @@ pub fn prove_segment_leaf(
     leaf: &VmSegmentLeafWire,
 ) -> Result<RecursionProof, RecursionProofError> {
     validate_preprocessing(profile, preprocessing)?;
+    check_recursion_root(preprocessing, leaf.statement())?;
     let main = prepare_segment_leaf(profile, leaf, &preprocessing.universal)
         .map_err(RecursionProofError::Witness)?;
     prove_prepared(profile, preprocessing, *leaf.statement(), main)
@@ -174,6 +198,7 @@ pub fn prove_empty_leaf(
     statement: &SpanStatement,
 ) -> Result<RecursionProof, RecursionProofError> {
     validate_preprocessing(profile, preprocessing)?;
+    check_recursion_root(preprocessing, statement)?;
     let main = prepare_empty_leaf(profile, statement, &preprocessing.universal)
         .map_err(RecursionProofError::Witness)?;
     prove_prepared(profile, preprocessing, *statement, main)
@@ -189,6 +214,7 @@ pub fn prove_binary_node(
     validate_preprocessing(profile, preprocessing)?;
     let statement = SpanStatement::fold(left.statement(), right.statement())
         .map_err(|error| RecursionProofError::StatementFold(error.to_string()))?;
+    check_recursion_root(preprocessing, &statement)?;
     let main = prepare_binary_node(profile, left, right, &preprocessing.universal)
         .map_err(RecursionProofError::Witness)?;
     prove_prepared(profile, preprocessing, statement, main)
@@ -317,6 +343,8 @@ pub fn verify_recursion_proof(
     if expected_statement.job().complete().protocol() != expected_protocol {
         return Err(RecursionProofError::StatementProtocolMismatch);
     }
+    // Every proof below was verified against the fixed columns named here.
+    check_recursion_root(preprocessing, expected_statement)?;
     let expected_kind = proof_kind_for_statement(expected_statement);
     if proof.component_claim.proof_kind != expected_kind {
         return Err(RecursionProofError::ProofKindMismatch);
@@ -449,6 +477,16 @@ fn validate_preprocessing(
     Ok(())
 }
 
+fn check_recursion_root(
+    preprocessing: &RecursionPreprocessing,
+    statement: &SpanStatement,
+) -> Result<(), RecursionProofError> {
+    statement
+        .job()
+        .check_recursion_root(preprocessing.root()?)
+        .map_err(|_| RecursionProofError::RecursionRootMismatch)
+}
+
 fn proof_kind_for_statement(statement: &SpanStatement) -> ProofKind {
     if statement.slots().height() == 0 {
         if statement.body().is_empty() {
@@ -518,6 +556,7 @@ pub enum RecursionProofError {
     ProtocolMismatch,
     StatementMismatch,
     StatementProtocolMismatch,
+    RecursionRootMismatch,
     StatementFold(String),
     ProofKindMismatch,
     ComponentLogSizesMismatch,
@@ -546,6 +585,10 @@ impl fmt::Display for RecursionProofError {
                     "statement protocol does not match the expected protocol"
                 )
             }
+            Self::RecursionRootMismatch => write!(
+                formatter,
+                "the statement names other recursion fixed columns than the trusted ones"
+            ),
             Self::StatementFold(detail) => write!(formatter, "invalid binary fold: {detail}"),
             Self::ProofKindMismatch => write!(formatter, "proof kind does not match the statement"),
             Self::ComponentLogSizesMismatch => {
@@ -588,6 +631,8 @@ mod tests {
     use num_traits::One;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
+    use stwo::core::fields::m31::BaseField;
+    use stwo::prover::backend::Column;
 
     use super::*;
     use crate::statement::{CompleteExecutionStatement, EdgeClaim, ExecutedSpan, JobContext};
@@ -605,7 +650,17 @@ mod tests {
         assert!(Arc::ptr_eq(&preprocessing.cached, &parallel.cached));
     }
 
-    fn empty_statement(profile: &FrozenProtocolProfile, program_seed: u16) -> SpanStatement {
+    fn trusted_root(preprocessing: &RecursionPreprocessing) -> RecursionPreprocessedRoot {
+        preprocessing
+            .root()
+            .expect("the preprocessing has a canonical root")
+    }
+
+    fn empty_statement(
+        profile: &FrozenProtocolProfile,
+        recursion_root: RecursionPreprocessedRoot,
+        program_seed: u16,
+    ) -> SpanStatement {
         let complete = CompleteExecutionStatement::new(
             profile.manifest().protocol_id(),
             ProgramDigest::from(digest(program_seed)),
@@ -616,11 +671,15 @@ mod tests {
             12,
         )
         .expect("fixture execution is nonempty");
-        let job = JobContext::new(complete, 3).expect("fixture job has three segments");
+        let job =
+            JobContext::new(complete, 3, recursion_root).expect("fixture job has three segments");
         SpanStatement::empty_leaf(job, 3).expect("slot three is canonical padding")
     }
 
-    fn binary_statement(profile: &FrozenProtocolProfile) -> SpanStatement {
+    fn binary_statement(
+        profile: &FrozenProtocolProfile,
+        recursion_root: RecursionPreprocessedRoot,
+    ) -> SpanStatement {
         let complete = CompleteExecutionStatement::new(
             profile.manifest().protocol_id(),
             ProgramDigest::from(digest(2)),
@@ -631,7 +690,8 @@ mod tests {
             2,
         )
         .expect("fixture execution is nonempty");
-        let job = JobContext::new(complete, 2).expect("fixture job has two segments");
+        let job =
+            JobContext::new(complete, 2, recursion_root).expect("fixture job has two segments");
         let left_span = ExecutedSpan::new(
             0,
             1,
@@ -663,6 +723,7 @@ mod tests {
 
     fn padding_pair(
         profile: &FrozenProtocolProfile,
+        recursion_root: RecursionPreprocessedRoot,
     ) -> (SpanStatement, SpanStatement, SpanStatement) {
         let complete = CompleteExecutionStatement::new(
             profile.manifest().protocol_id(),
@@ -674,7 +735,8 @@ mod tests {
             20,
         )
         .expect("fixture execution is nonempty");
-        let job = JobContext::new(complete, 5).expect("fixture job has five segments");
+        let job =
+            JobContext::new(complete, 5, recursion_root).expect("fixture job has five segments");
         let left = SpanStatement::empty_leaf(job, 6).expect("slot six is suffix padding");
         let right = SpanStatement::empty_leaf(job, 7).expect("slot seven is suffix padding");
         let parent = SpanStatement::fold(&left, &right).expect("padding children fold");
@@ -699,7 +761,8 @@ mod tests {
                 crate::profile::frozen_protocol_profile().expect("frozen profile is valid");
             let preprocessing =
                 preprocess_recursion(&profile).expect("universal preprocessing is valid");
-            let (left_statement, right_statement, parent_statement) = padding_pair(&profile);
+            let (left_statement, right_statement, parent_statement) =
+                padding_pair(&profile, trusted_root(&preprocessing));
             #[cfg(feature = "parallel")]
             let (left, right) = {
                 let parallel = preprocessing
@@ -788,7 +851,7 @@ mod tests {
         let mut stark = fixture.left.stark().clone();
         match mutation {
             ChildMutation::Statement => {
-                statement = empty_statement(&fixture.profile, 20);
+                statement = empty_statement(&fixture.profile, statement.job().recursion_root(), 20);
             }
             ChildMutation::Commitment => {
                 let mut words = stark.commitments[1].into_words();
@@ -852,7 +915,10 @@ mod tests {
             .expect("slot five is valid suffix padding");
         let gap_left = child_with_statement(left, gap_left_statement);
         let overlap_right = child_with_statement(right, *left.statement());
-        let mismatched_right = child_with_statement(right, empty_statement(profile, 20));
+        let mismatched_right = child_with_statement(
+            right,
+            empty_statement(profile, trusted_root(preprocessing), 20),
+        );
 
         let rejects_fold = |result: Result<RecursionProof, RecursionProofError>| {
             matches!(result, Err(RecursionProofError::StatementFold(_)))
@@ -946,7 +1012,8 @@ mod tests {
         let profile = crate::profile::frozen_protocol_profile().expect("frozen profile is valid");
         let preprocessing =
             preprocess_recursion(&profile).expect("universal preprocessing is valid");
-        let statement = empty_statement(&profile, 2);
+        let recursion_root = trusted_root(&preprocessing);
+        let statement = empty_statement(&profile, recursion_root, 2);
         let proof = prove_empty_leaf(&profile, &preprocessing, &statement)
             .expect("canonical padding proves");
         let protocol = profile.manifest().protocol_id();
@@ -979,7 +1046,7 @@ mod tests {
         )
         .is_err();
 
-        let other_statement = empty_statement(&profile, 20);
+        let other_statement = empty_statement(&profile, recursion_root, 20);
         let expected_statement_rejected = verify_recursion_proof(
             &profile,
             &preprocessing,
@@ -988,6 +1055,21 @@ mod tests {
             proof.clone(),
         )
         .is_err();
+        // Refused before the transcript: the proof itself stays untouched.
+        let foreign_root_statement =
+            empty_statement(&profile, RecursionPreprocessedRoot::default(), 2);
+        let mut foreign_root = proof.clone();
+        foreign_root.statement = foreign_root_statement;
+        let foreign_root_rejected = matches!(
+            verify_recursion_proof(
+                &profile,
+                &preprocessing,
+                protocol,
+                &foreign_root_statement,
+                foreign_root,
+            ),
+            Err(RecursionProofError::RecursionRootMismatch)
+        );
         let mut statement_claim = proof.clone();
         statement_claim.statement = other_statement;
         let statement_claim_rejected = verify_recursion_proof(
@@ -1004,7 +1086,7 @@ mod tests {
         let proof_kind_rejected =
             verify_recursion_proof(&profile, &preprocessing, protocol, &statement, proof_kind)
                 .is_err();
-        let binary_statement = binary_statement(&profile);
+        let binary_statement = binary_statement(&profile, recursion_root);
         let mut binary_claim_without_binary_proof = proof.clone();
         binary_claim_without_binary_proof.statement = binary_statement;
         binary_claim_without_binary_proof.component_claim.proof_kind = ProofKind::BinaryNode;
@@ -1131,6 +1213,7 @@ mod tests {
                 protocol_claim_rejected,
                 expected_statement_rejected,
                 statement_claim_rejected,
+                foreign_root_rejected,
                 proof_kind_rejected,
                 binary_claim_without_binary_proof_rejected,
                 component_geometry_rejected,
@@ -1146,7 +1229,7 @@ mod tests {
                 composition_commitment_rejected,
                 sampled_value_rejected,
             ],
-            [true; 19]
+            [true; 20]
         );
     }
 
@@ -1213,6 +1296,79 @@ mod tests {
         let witness = finish_prepared_witness(&preprocessing.universal, main, &relations)
             .expect("binary witness relations close");
         assert!(witness.global_relation_sum().is_zero());
+    }
+
+    /// Fixed columns with one Merkle root cell changed. Padding leaves verify
+    /// no proof, so they never look that cell up and still prove.
+    fn foreign_preprocessing(profile: &FrozenProtocolProfile) -> RecursionPreprocessing {
+        let universal = UniversalPreprocessing::new(profile).expect("fixed tables are valid");
+        let mut columns = universal
+            .preprocessed_components(&profile.recursion_program().column_log_sizes()[0])
+            .expect("fixed columns fit the profile")
+            .into_iter()
+            .flatten()
+            .collect::<UniversalTrace>();
+        let item = recursion_preprocessed_column_ids()
+            .iter()
+            .position(|id| id.id == "recursion_merkle_root_item")
+            .expect("the Merkle root table has an item column");
+        let honest = columns[item].values.at(0);
+        columns[item].values.set(0, honest + BaseField::one());
+        commit_fixed_columns(profile, universal, columns).expect("foreign columns commit")
+    }
+
+    /// Whether a binary node over two padding children satisfies every
+    /// constraint, when the children are proven over `child_columns`.
+    fn node_accepts_children_over(
+        child_columns: fn(&FrozenProtocolProfile) -> RecursionPreprocessing,
+    ) -> bool {
+        let _assembly_guard = crate::segment_leaf::tests::universal_assembly_guard();
+        let profile = crate::profile::frozen_protocol_profile().expect("frozen profile is valid");
+        let trusted = preprocess_recursion(&profile).expect("universal preprocessing is valid");
+        let children = child_columns(&profile);
+        let (left, right, _) = padding_pair(&profile, trusted_root(&trusted));
+        let [left, right] = [left, right].map(|statement| {
+            // `prove_empty_leaf` refuses columns that the statement does not name.
+            let main = prepare_empty_leaf(&profile, &statement, &children.universal)
+                .expect("padding statement prepares");
+            let proof =
+                prove_prepared(&profile, &children, statement, main).expect("padding leaf proves");
+            crate::recursion_child::adapt_recursion_child(&profile, &proof)
+                .expect("proof adapts to the child wire")
+        });
+        drop(children);
+        let relations = UniversalRelations::draw(&mut Poseidon2M31Channel::default());
+        let Ok(witness) = prepare_binary_node(&profile, &left, &right, &trusted.universal)
+            .and_then(|main| finish_prepared_witness(&trusted.universal, main, &relations))
+        else {
+            return false;
+        };
+        // The constraint gate panics on the first component that rejects.
+        let components = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            crate::recursion_air_program::assert_universal_constraints(
+                witness.traces(),
+                witness.preprocessing_ids(),
+                &relations,
+                witness.proof_kind(),
+                witness.component_log_sizes(),
+                witness.claimed_sums(),
+            )
+        }));
+        witness.global_relation_sum().is_zero()
+            && matches!(components, Ok(crate::roster::UNIVERSAL_COMPONENT_COUNT))
+    }
+
+    #[rstest]
+    #[case::trusted(
+        |profile: &FrozenProtocolProfile| preprocess_recursion(profile).expect("universal preprocessing is valid"),
+        true
+    )]
+    #[case::foreign(foreign_preprocessing, false)]
+    fn binary_node_accepts_only_children_over_the_trusted_fixed_columns(
+        #[case] child_columns: fn(&FrozenProtocolProfile) -> RecursionPreprocessing,
+        #[case] accepted: bool,
+    ) {
+        assert_eq!(node_accepts_children_over(child_columns), accepted);
     }
 
     #[rstest]

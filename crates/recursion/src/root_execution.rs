@@ -127,6 +127,7 @@ fn digest(words: Poseidon2Digest) -> Result<Digest8, RootExecutionError> {
 
 #[cfg(test)]
 mod tests {
+    use air::digest::RecursionPreprocessedRoot;
     use prover::PublicData;
     use prover::e2e::{ensure_guest_built, guest_bin_dir};
     use prover::program_binding::HaltState;
@@ -174,8 +175,14 @@ mod tests {
         let run = fib(5);
         let data = PublicData::new(&run);
         let profile = frozen_protocol_profile().expect("frozen profile is valid");
-        let job = execution_job(&profile, std::slice::from_ref(&data), run.cycles, 1)
-            .expect("an honest run has a statement");
+        let job = execution_job(
+            &profile,
+            std::slice::from_ref(&data),
+            run.cycles,
+            1,
+            RecursionPreprocessedRoot::default(),
+        )
+        .expect("an honest run has a statement");
         Received {
             execution: *job.complete(),
             program: ProgramCommitment::from_elf(&guest_elf("fib_input"))

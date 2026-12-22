@@ -1424,7 +1424,7 @@ pub(crate) mod tests {
     use std::hash::{Hash, Hasher};
     use std::sync::{Mutex, MutexGuard, OnceLock};
 
-    use air::digest::{MemoryDigest, ProgramDigest, ProtocolId};
+    use air::digest::{MemoryDigest, ProgramDigest, ProtocolId, RecursionPreprocessedRoot};
     use num_traits::{One, Zero};
     use prover::components::COMPONENT_COUNT;
     use prover::e2e::{ensure_guest_built, guest_bin_dir};
@@ -1633,6 +1633,17 @@ pub(crate) mod tests {
         })
     }
 
+    /// The root that an honest prover of this profile names.
+    fn trusted_recursion_root(profile: &FrozenProtocolProfile) -> RecursionPreprocessedRoot {
+        static ROOT: OnceLock<RecursionPreprocessedRoot> = OnceLock::new();
+        *ROOT.get_or_init(|| {
+            crate::recursive_proof::preprocess_recursion(profile)
+                .expect("universal preprocessing is valid")
+                .root()
+                .expect("the preprocessing has a canonical root")
+        })
+    }
+
     fn complete_job(
         profile: &FrozenProtocolProfile,
         public_data: &[PublicData],
@@ -1661,7 +1672,8 @@ pub(crate) mod tests {
             total_cycles,
         )
         .expect("fixture execution is nonempty");
-        JobContext::new(complete, segment_count).expect("fixture has at least one segment")
+        JobContext::new(complete, segment_count, trusted_recursion_root(profile))
+            .expect("fixture has at least one segment")
     }
 
     fn machine_state(public_data: &PublicData, initial: bool) -> MachineState {
@@ -2209,8 +2221,8 @@ pub(crate) mod tests {
             2,
         )
         .expect("the synthetic execution has two cycles");
-        let job =
-            JobContext::new(synthetic_complete, 2).expect("two segments define a height-one job");
+        let job = JobContext::new(synthetic_complete, 2, fixture.job.recursion_root())
+            .expect("two segments define a height-one job");
         let left_span = ExecutedSpan::new(
             0,
             1,
@@ -2455,8 +2467,12 @@ pub(crate) mod tests {
             complete.total_cycles(),
         )
         .expect("replacement complete statement is valid");
-        let job = JobContext::new(complete, fixture.job.segment_count())
-            .expect("replacement job is valid");
+        let job = JobContext::new(
+            complete,
+            fixture.job.segment_count(),
+            fixture.job.recursion_root(),
+        )
+        .expect("replacement job is valid");
         assert_eq!(
             adapt_vm_segment_leaf(&fixture.profile, &fixture.proof, &fixture.metadata, job),
             Err(SegmentLeafError::ProtocolMismatch)

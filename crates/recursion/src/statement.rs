@@ -8,7 +8,9 @@
 use core::fmt;
 use core::num::{NonZeroU32, NonZeroU64};
 
-use air::digest::{Digest8, IoDigest, M31Word, MemoryDigest, ProgramDigest, ProtocolId};
+use air::digest::{
+    Digest8, IoDigest, M31Word, MemoryDigest, ProgramDigest, ProtocolId, RecursionPreprocessedRoot,
+};
 
 use super::protocol::{CanonicalTag, CanonicalWords};
 
@@ -18,7 +20,7 @@ const SLOT_BOUND: u64 = 1_u64 << MAX_SLOT_HEIGHT;
 pub const MACHINE_STATE_CANONICAL_WORDS: usize = 1 + 2 + 32 * 2 + 8 + 8;
 pub const COMPLETE_EXECUTION_CANONICAL_WORDS: usize =
     1 + 8 + 8 + 2 * MACHINE_STATE_CANONICAL_WORDS + 8 + 8 + 4;
-pub const JOB_CONTEXT_CANONICAL_WORDS: usize = 1 + COMPLETE_EXECUTION_CANONICAL_WORDS + 2 + 1;
+pub const JOB_CONTEXT_CANONICAL_WORDS: usize = 1 + COMPLETE_EXECUTION_CANONICAL_WORDS + 2 + 8 + 1;
 pub const SLOT_SPAN_CANONICAL_WORDS: usize = 1 + 4 + 1;
 pub const EDGE_CLAIM_CANONICAL_WORDS: usize = 1 + 8;
 pub const EXECUTED_SPAN_CANONICAL_WORDS: usize =
@@ -47,7 +49,9 @@ pub mod canonical_layout {
     pub const PUBLIC_OUTPUT_START: usize = PUBLIC_INPUT_START + 8;
     pub const TOTAL_CYCLES_START: usize = PUBLIC_OUTPUT_START + 8;
     pub const JOB_SEGMENT_COUNT_START: usize = TOTAL_CYCLES_START + 4;
-    pub const JOB_SLOT_HEIGHT: usize = JOB_SEGMENT_COUNT_START + 2;
+    /// Fixed columns under which every recursion proof below is verified.
+    pub const JOB_RECURSION_ROOT_START: usize = JOB_SEGMENT_COUNT_START + 2;
+    pub const JOB_SLOT_HEIGHT: usize = JOB_RECURSION_ROOT_START + 8;
 
     pub const SLOT_START: usize = JOB_START + JOB_CONTEXT_CANONICAL_WORDS;
     pub const SLOT_TAG: usize = SLOT_START;
@@ -220,6 +224,7 @@ impl CompleteExecutionStatement {
 pub struct JobContext {
     complete: CompleteExecutionStatement,
     segment_count: NonZeroU32,
+    recursion_root: RecursionPreprocessedRoot,
     slot_height: u8,
 }
 
@@ -228,6 +233,7 @@ impl JobContext {
     pub fn new(
         complete: CompleteExecutionStatement,
         segment_count: u32,
+        recursion_root: RecursionPreprocessedRoot,
     ) -> Result<Self, StatementError> {
         let segment_count =
             NonZeroU32::new(segment_count).ok_or(StatementError::ZeroSegmentCount)?;
@@ -235,6 +241,7 @@ impl JobContext {
         Ok(Self {
             complete,
             segment_count,
+            recursion_root,
             slot_height,
         })
     }
@@ -245,6 +252,24 @@ impl JobContext {
 
     pub const fn segment_count(&self) -> u32 {
         self.segment_count.get()
+    }
+
+    /// Fixed columns that the job's recursion proofs claim to use. Only a
+    /// comparison with a trusted root makes the claim meaningful.
+    pub const fn recursion_root(&self) -> RecursionPreprocessedRoot {
+        self.recursion_root
+    }
+
+    /// Requires the claimed fixed columns to be the trusted ones.
+    pub fn check_recursion_root(
+        &self,
+        trusted: RecursionPreprocessedRoot,
+    ) -> Result<(), StatementError> {
+        if self.recursion_root == trusted {
+            Ok(())
+        } else {
+            Err(StatementError::RecursionRootMismatch)
+        }
     }
 
     pub const fn total_cycles(&self) -> u64 {
@@ -732,6 +757,7 @@ impl CanonicalWords for JobContext {
         output.push(CanonicalTag::JobContext.word());
         self.complete.append_canonical_words(output);
         append_raw_u32(output, self.segment_count.get());
+        append_digest(output, self.recursion_root.into_digest());
         output.push(M31Word::from(self.slot_height as u16));
     }
 }
@@ -807,6 +833,7 @@ pub enum StatementError {
     ZeroRegisterIsNonZero,
     ZeroTotalCycles,
     ZeroSegmentCount,
+    RecursionRootMismatch,
     SlotHeightOutOfRange,
     SlotRangeOverflow,
     SlotsMisaligned,
@@ -864,6 +891,7 @@ mod tests {
     use prover::poseidon2_channel::poseidon2_hash_m31_words;
 
     use super::*;
+    use crate::test_fixtures::recursion_root;
 
     const STATEMENT_ENCODING_HASH_DOMAIN: u16 = 0x5354;
 
@@ -906,8 +934,12 @@ mod tests {
     }
 
     fn job(segment_count: u32, total_cycles: u64) -> JobContext {
-        JobContext::new(complete(state(segment_count), total_cycles), segment_count)
-            .expect("fixture job has segments")
+        JobContext::new(
+            complete(state(segment_count), total_cycles),
+            segment_count,
+            recursion_root(),
+        )
+        .expect("fixture job has segments")
     }
 
     fn leaf(
@@ -1472,5 +1504,16 @@ mod tests {
         #[case] expected: StatementError,
     ) {
         assert_eq!(overflow_error(attack), expected);
+    }
+
+    #[rstest]
+    #[case::trusted(digest(80), Ok(()))]
+    #[case::foreign(digest(81), Err(StatementError::RecursionRootMismatch))]
+    fn a_job_must_name_the_trusted_recursion_root(
+        #[case] trusted: Digest8,
+        #[case] expected: Result<(), StatementError>,
+    ) {
+        let trusted = RecursionPreprocessedRoot::from(trusted);
+        assert_eq!(job(2, 10).check_recursion_root(trusted), expected);
     }
 }

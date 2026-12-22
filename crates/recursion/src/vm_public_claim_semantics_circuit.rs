@@ -889,6 +889,7 @@ pub(crate) mod tests {
         SpanStatement,
     };
     use crate::statement_semantics_circuit::statement_words;
+    use crate::test_fixtures::recursion_root;
     use crate::vm_public_claim::tests::{public_data, shape};
     use crate::vm_public_claim::{
         canonical_vm_public_claim_words, public_input_digest, public_output_digest,
@@ -943,7 +944,7 @@ pub(crate) mod tests {
             u64::from(claim.clock),
         )
         .expect("fixture execution is nonempty");
-        let job = JobContext::new(complete, 1).expect("fixture has one segment");
+        let job = JobContext::new(complete, 1, recursion_root()).expect("fixture has one segment");
         let span = ExecutedSpan::new(
             0,
             1,

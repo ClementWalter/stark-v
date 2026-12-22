@@ -10,6 +10,7 @@ use core::fmt;
 
 use air::digest::{
     Digest8, IoDigest, M31Word, MemoryDigest, NonCanonicalM31Word, ProgramDigest, ProtocolId,
+    RecursionPreprocessedRoot,
 };
 use stwo::core::fields::m31::M31;
 use stwo::core::fields::qm31::SecureField;
@@ -31,7 +32,7 @@ pub const QM31_BYTES: usize = 4 * M31_WORD_BYTES;
 pub const MACHINE_STATE_BYTES: usize = U32_BYTES + 32 * U32_BYTES + 2 * DIGEST_BYTES;
 pub const COMPLETE_EXECUTION_BYTES: usize =
     2 * DIGEST_BYTES + 2 * MACHINE_STATE_BYTES + 2 * DIGEST_BYTES + U64_BYTES;
-pub const JOB_CONTEXT_BYTES: usize = COMPLETE_EXECUTION_BYTES + U32_BYTES;
+pub const JOB_CONTEXT_BYTES: usize = COMPLETE_EXECUTION_BYTES + U32_BYTES + DIGEST_BYTES;
 pub const SLOT_SPAN_BYTES: usize = U64_BYTES + U32_BYTES;
 pub const EDGE_CLAIM_BYTES: usize = U32_BYTES + DIGEST_BYTES;
 pub const EXECUTED_SPAN_BYTES: usize =
@@ -853,6 +854,7 @@ fn write_fri_layer<const N_QUERIES: usize, const FOLD_WIDTH: usize, const MAX_DE
 fn write_span_statement(writer: &mut Writer, statement: &SpanStatement) {
     write_complete_execution(writer, statement.job().complete());
     writer.write_u32(statement.job().segment_count());
+    writer.write_digest(statement.job().recursion_root().into_digest());
     writer.write_u64(statement.slots().first());
     writer.write_u32(u32::from(statement.slots().height()));
     match statement.body().executed_span() {
@@ -985,7 +987,8 @@ fn read_fri_layer<const N_QUERIES: usize, const FOLD_WIDTH: usize, const MAX_DEP
 fn read_span_statement(reader: &mut Reader<'_>) -> Result<SpanStatement, WireError> {
     let complete = read_complete_execution(reader)?;
     let segment_count = reader.read_u32()?;
-    let job = JobContext::new(complete, segment_count)?;
+    let recursion_root = RecursionPreprocessedRoot::from(reader.read_digest()?);
+    let job = JobContext::new(complete, segment_count, recursion_root)?;
     let first = reader.read_u64()?;
     let height_offset = reader.offset();
     let height_word = reader.read_u32()?;
@@ -1531,6 +1534,7 @@ mod tests {
     use stwo::core::fields::m31::P as M31_MODULUS;
 
     use super::*;
+    use crate::test_fixtures::recursion_root;
 
     const N_COMMITMENTS: usize = 1;
     const N_CLAIMED_SUMS: usize = 1;
@@ -1630,7 +1634,8 @@ mod tests {
 
     fn segment_statement(final_register: u32) -> SpanStatement {
         let complete = complete(final_register, 7);
-        let job = JobContext::new(complete, 1).expect("the fixture contains one segment");
+        let job = JobContext::new(complete, 1, recursion_root())
+            .expect("the fixture contains one segment");
         let span = ExecutedSpan::new(
             0,
             1,
@@ -1646,12 +1651,14 @@ mod tests {
     }
 
     fn empty_statement() -> SpanStatement {
-        let job = JobContext::new(complete(3, 12), 3).expect("the fixture contains segments");
+        let job = JobContext::new(complete(3, 12), 3, recursion_root())
+            .expect("the fixture contains segments");
         SpanStatement::empty_leaf(job, 3).expect("the last slot is canonical padding")
     }
 
     fn interior_statement() -> SpanStatement {
-        let job = JobContext::new(complete(3, 12), 3).expect("the fixture contains segments");
+        let job = JobContext::new(complete(3, 12), 3, recursion_root())
+            .expect("the fixture contains segments");
         let span = ExecutedSpan::new(
             1,
             1,
@@ -1668,7 +1675,8 @@ mod tests {
 
     fn binary_statement() -> SpanStatement {
         let complete = complete(2, 8);
-        let job = JobContext::new(complete, 2).expect("the fixture contains two segments");
+        let job = JobContext::new(complete, 2, recursion_root())
+            .expect("the fixture contains two segments");
         let middle = state(1, 20);
         let left_span = ExecutedSpan::new(
             0,
@@ -1766,7 +1774,7 @@ mod tests {
 
     #[rstest]
     fn fixed_profile_has_a_stable_exact_length() {
-        assert_eq!(TEST_PROOF_BYTES, 1_348);
+        assert_eq!(TEST_PROOF_BYTES, 1_380);
     }
 
     #[rstest]

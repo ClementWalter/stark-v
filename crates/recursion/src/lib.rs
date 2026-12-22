@@ -98,6 +98,8 @@ mod fri_verifier_binding_tests;
 #[cfg(test)]
 mod private_wires;
 #[cfg(test)]
+mod recursion_root_tests;
+#[cfg(test)]
 pub(crate) mod test_fixtures;
 #[cfg(test)]
 mod vm_leaf_binding_tests;

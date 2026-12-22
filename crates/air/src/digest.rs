@@ -177,6 +177,10 @@ semantic_digest!(
     "Commitment to the recursion verifier's trusted preprocessing."
 );
 semantic_digest!(
+    RecursionPreprocessedRoot,
+    "Merkle root of the recursion AIR's fixed columns."
+);
+semantic_digest!(
     VmAirProgramDigest,
     "Commitment to the fixed VM AIR evaluation program."
 );
