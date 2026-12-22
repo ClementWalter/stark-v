@@ -676,6 +676,14 @@ mod repeated_preprocessed_schedule {
         pub pass: PassRelation,
     }
 
+    impl Relations {
+        pub fn dummy() -> Self {
+            Self {
+                pass: PassRelation::dummy(),
+            }
+        }
+    }
+
     stwo_macros::define_air_fns! {
         max_degree: 3,
         embedded: [],
@@ -831,6 +839,52 @@ fn test_preprocessed_component_shares_air_and_interaction_frame() {
     let eval = preprocessed_schedule::component::air::Eval {
         log_size,
         active: felt(1),
+        relations,
+    };
+    assert_constraints_on_polys(
+        &trace_polys,
+        CanonicCoset::new(log_size),
+        |row| {
+            eval.evaluate(row);
+        },
+        claimed_sum,
+    );
+}
+
+#[test]
+fn test_repeated_columns_share_air_and_interaction_frame() {
+    use simd::AlignedVec;
+    use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
+    use stwo::prover::backend::simd::SimdBackend;
+    use stwo::prover::backend::simd::column::BaseColumn;
+    use stwo::prover::poly::BitReversedOrder;
+    use stwo::prover::poly::circle::CircleEvaluation;
+    use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
+
+    let log_size = 4;
+    let domain = CanonicCoset::new(log_size).circle_domain();
+    // Distinct values make any swapped column change the emitted tuple.
+    let preprocessed = [1, 2, 3, 5, 7, 11, 13, 17]
+        .map(|value| {
+            let mut data = AlignedVec::with_capacity(1 << log_size);
+            data.resize(1 << log_size, value);
+            CircleEvaluation::<SimdBackend, BaseField, BitReversedOrder>::new(
+                domain,
+                BaseColumn::from(data),
+            )
+        })
+        .to_vec();
+    let relations = repeated_preprocessed_schedule::Relations::dummy();
+    let (interaction, claimed_sum) =
+        repeated_preprocessed_schedule::component::witness::gen_interaction_trace(
+            &preprocessed,
+            &relations,
+        );
+    let traces = TreeVec::new(vec![preprocessed, vec![], interaction]);
+    let trace_polys = traces.map_cols(|column| column.interpolate());
+    let eval = repeated_preprocessed_schedule::component::air::Eval {
+        log_size,
         relations,
     };
     assert_constraints_on_polys(
