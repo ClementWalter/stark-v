@@ -319,7 +319,7 @@ fn test_permute_matches_runner_on_random_states() {
     use rand::{Rng, SeedableRng};
     let mut rng = SmallRng::seed_from_u64(42);
     for _ in 0..16 {
-        let state: [u32; 16] = std::array::from_fn(|_| rng.gen_range(0..(1u32 << 31) - 1));
+        let state: [u32; 16] = std::array::from_fn(|_| rng.random_range(0..(1u32 << 31) - 1));
         let (actual, expected) = run_poseidon_both(state);
         assert_eq!(actual, expected);
     }

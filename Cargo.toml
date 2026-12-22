@@ -13,7 +13,8 @@ members = [
   "crates/simd",
   "guest/guest-lib",
 ]
-exclude = ["guest/guest-bin"]
+# STWO inherits its edition and dependencies from its own workspace root.
+exclude = ["external/stwo", "guest/guest-bin"]
 
 [workspace.package]
 version = "0.0.1"
@@ -44,7 +45,7 @@ rayon = "1.10.0"
 serde_json = "1.0.132"
 std-shims = { path = "external/stwo/crates/std-shims", default-features = false }
 test-log = { version = "0.2.15", features = ["trace"] }
-rand = { version = "0.8.5", default-features = false, features = ["small_rng"] }
+rand = { version = "0.9", default-features = false, features = ["small_rng"] }
 rstest = "0.26.1"
 
 # CLI

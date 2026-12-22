@@ -466,7 +466,7 @@ mod tests {
 
     fn random_secure(rng: &mut SmallRng) -> SecureField {
         SecureField::from_m31_array(std::array::from_fn(|_| {
-            BaseField::from_u32_unchecked(rng.gen_range(0..(1 << 30)))
+            BaseField::from_u32_unchecked(rng.random_range(0..(1 << 30)))
         }))
     }
 

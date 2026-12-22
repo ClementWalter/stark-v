@@ -1842,7 +1842,7 @@ mod tests {
         let trace = materialized.leaf.into_witness();
         let log_size = materialized.preprocessing.leaf_log_size();
         let config = PcsConfig {
-            lifting_log_size: Some(log_size + 2),
+            min_lifting_log_size: log_size + 2,
             ..PcsConfig::default()
         };
         let twiddles = SimdBackend::precompute_twiddles(

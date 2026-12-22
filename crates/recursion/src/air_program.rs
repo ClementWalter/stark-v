@@ -531,10 +531,9 @@ impl EvalAtRow for MaskConsumptionRecorder {
         self.open_fracs += 1;
     }
 
-    fn finalize_logup_batched(&mut self, batching: &Vec<usize>) {
-        assert_eq!(batching.len(), self.open_fracs);
-        let last_batch = *batching.iter().max().expect("LogUp requires a fraction");
-        for _ in 0..last_batch {
+    fn finalize_logup_batched(&mut self, batch_size: usize) {
+        assert!(self.open_fracs > 0, "LogUp requires a fraction");
+        for _ in 1..self.open_fracs.div_ceil(batch_size) {
             self.next_extension_interaction_mask(INTERACTION_TRACE_IDX, [0]);
             self.constraint_count += 1;
         }
@@ -544,13 +543,11 @@ impl EvalAtRow for MaskConsumptionRecorder {
     }
 
     fn finalize_logup(&mut self) {
-        let batches = (0..self.open_fracs).collect();
-        self.finalize_logup_batched(&batches)
+        self.finalize_logup_batched(1)
     }
 
     fn finalize_logup_in_pairs(&mut self) {
-        let batches = (0..self.open_fracs).map(|index| index / 2).collect();
-        self.finalize_logup_batched(&batches)
+        self.finalize_logup_batched(2)
     }
 }
 

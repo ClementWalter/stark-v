@@ -120,14 +120,15 @@ impl PcsParameters {
         if !(1..=MAX_FRI_FOLD_STEP).contains(&fold_step) {
             return Err(PcsParameterError::FriFoldStepOutOfRange { value: fold_step });
         }
-        let lifting_log_size = match self.lifting_log_size {
-            OptionalM31Word::None => None,
+        // STWO reads zero as "lift each tree to its largest column".
+        let min_lifting_log_size = match self.lifting_log_size {
+            OptionalM31Word::None => 0,
             OptionalM31Word::Some(value) => {
                 let value = value.as_u32();
                 if !(MIN_CIRCLE_DOMAIN_LOG_SIZE..=MAX_CIRCLE_DOMAIN_LOG_SIZE).contains(&value) {
                     return Err(PcsParameterError::LiftingLogSizeOutOfRange { value });
                 }
-                Some(value)
+                value
             }
         };
 
@@ -142,7 +143,7 @@ impl PcsParameters {
             config: PcsConfig {
                 pow_bits,
                 fri_config,
-                lifting_log_size,
+                min_lifting_log_size,
             },
         })
     }
@@ -236,11 +237,14 @@ impl<const N_TABLES: usize, const N_TREES: usize, const N_FRI_LAYERS: usize>
             .last()
             .ok_or(ProofShapeError::EmptyTreeLayout)?
             .as_u32();
-        let lifting_log_size = config
-            .lifting_log_size
-            .unwrap_or(described_lifting_log_size);
+        let is_lifted_to_largest_column = config.min_lifting_log_size == 0;
+        let lifting_log_size = if is_lifted_to_largest_column {
+            described_lifting_log_size
+        } else {
+            config.min_lifting_log_size
+        };
         validate_log_size("lifting", 0, lifting_log_size, false)?;
-        let first_full_domain_tree = usize::from(config.lifting_log_size.is_none());
+        let first_full_domain_tree = usize::from(is_lifted_to_largest_column);
         for (tree, actual) in self
             .tree_heights
             .iter()

@@ -194,10 +194,10 @@ mod tests {
 
     fn random_qm31(rng: &mut SmallRng) -> QM31 {
         QM31::from_u32_unchecked(
-            rng.gen_range(0..(1 << 30)),
-            rng.gen_range(0..(1 << 30)),
-            rng.gen_range(0..(1 << 30)),
-            rng.gen_range(0..(1 << 30)),
+            rng.random_range(0..(1 << 30)),
+            rng.random_range(0..(1 << 30)),
+            rng.random_range(0..(1 << 30)),
+            rng.random_range(0..(1 << 30)),
         )
     }
 

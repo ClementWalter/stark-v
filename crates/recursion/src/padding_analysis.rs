@@ -236,7 +236,7 @@ impl RowRecorder {
 
     /// Nonzero values keep the recorder from folding an input away.
     fn input(&mut self) -> (Var, Rec) {
-        let value = BaseField::from_u32_unchecked(self.rng.gen_range(1..P));
+        let value = BaseField::from_u32_unchecked(self.rng.random_range(1..P));
         self.builder.input(value.into())
     }
 }
@@ -280,7 +280,7 @@ impl EvalAtRow for RowRecorder {
         self.multiplicities.push(fraction.numerator);
     }
 
-    fn finalize_logup_batched(&mut self, _: &Vec<usize>) {}
+    fn finalize_logup_batched(&mut self, _: usize) {}
     fn finalize_logup(&mut self) {}
     fn finalize_logup_in_pairs(&mut self) {}
 }

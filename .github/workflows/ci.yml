@@ -69,3 +69,16 @@ jobs:
       # nextest does not run doctests; the workspace has a handful of fast ones.
       - name: Run doctests (release)
         run: cargo test --release --doc --workspace
+
+      # The submodule is its own workspace, so `--workspace` does not reach it.
+      - name: Run Stwo tests (release)
+        run: >-
+          cargo nextest run --release --locked --manifest-path
+          external/stwo/Cargo.toml --target-dir target --package stwo --package
+          stwo-constraint-framework --features prover
+
+      - name: Run Stwo doctests (release)
+        run: >-
+          cargo test --release --doc --locked --manifest-path
+          external/stwo/Cargo.toml --target-dir target --package stwo --package
+          stwo-constraint-framework --features prover

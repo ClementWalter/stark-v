@@ -189,10 +189,10 @@ mod tests {
     fn random_nonzero_qm31(rng: &mut SmallRng) -> QM31 {
         loop {
             let value = QM31::from_u32_unchecked(
-                rng.gen_range(0..(1 << 30)),
-                rng.gen_range(0..(1 << 30)),
-                rng.gen_range(0..(1 << 30)),
-                rng.gen_range(0..(1 << 30)),
+                rng.random_range(0..(1 << 30)),
+                rng.random_range(0..(1 << 30)),
+                rng.random_range(0..(1 << 30)),
+                rng.random_range(0..(1 << 30)),
             );
             if !value.is_zero() {
                 return value;

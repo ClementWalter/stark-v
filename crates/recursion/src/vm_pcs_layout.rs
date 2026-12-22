@@ -261,17 +261,14 @@ fn expected_tree_heights(
                 .ok_or(VmPcsLayoutError::ArithmeticOverflow {
                     field: "extended column log size",
                 })?;
-            if let Some(lifting) = config.lifting_log_size {
-                if natural > lifting {
-                    return Err(VmPcsLayoutError::TreeExceedsLiftingDomain {
-                        tree,
-                        natural,
-                        lifting,
-                    });
-                }
-                Ok(lifting)
-            } else {
-                Ok(natural)
+            match config.min_lifting_log_size {
+                0 => Ok(natural),
+                lifting if natural > lifting => Err(VmPcsLayoutError::TreeExceedsLiftingDomain {
+                    tree,
+                    natural,
+                    lifting,
+                }),
+                lifting => Ok(lifting),
             }
         })
         .collect()

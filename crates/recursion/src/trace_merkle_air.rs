@@ -250,7 +250,7 @@ fn validate_profile<const N_TABLES: usize, const N_TREES: usize, const N_FRI_LAY
             .ok_or(TraceMerkleError::ArithmeticOverflow {
                 field: "trace tree height",
             })?;
-        let expected = pcs.config().lifting_log_size.unwrap_or(natural);
+        let expected = pcs.config().min_lifting_log_size.max(natural);
         if expected != height.as_u32() {
             return Err(TraceMerkleError::TreeHeightMismatch {
                 profile,

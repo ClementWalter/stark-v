@@ -91,7 +91,7 @@ pub fn secure_pcs_config() -> PcsConfig {
         //     to ~6. Saves ~1.5 MB of Merkle auth paths at the cost of opening 16
         //     siblings per round instead of 2.
         fri_config: FriConfig::new(0, 1, 193, 4),
-        lifting_log_size: None,
+        min_lifting_log_size: 0,
     }
 }
 
@@ -107,7 +107,7 @@ mod tests {
         assert_eq!(config.fri_config.log_blowup_factor, 1);
         assert_eq!(config.fri_config.n_queries, 193);
         assert_eq!(config.fri_config.fold_step, 4);
-        assert_eq!(config.lifting_log_size, None);
+        assert_eq!(config.min_lifting_log_size, 0);
     }
 
     #[test]

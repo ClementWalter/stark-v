@@ -46,7 +46,7 @@ fn bench_fibonacci<const N: u32>(bencher: divan::Bencher, par_iter: usize) {
     let config = PcsConfig {
         pow_bits: 24,
         fri_config: FriConfig::new(0, 1, 70, 1),
-        lifting_log_size: None,
+        min_lifting_log_size: 0,
     };
     // Preprocessing is a cached artifact shared across proofs; keep it out of
     // the timed section so the bench measures proving, not preprocessing.
