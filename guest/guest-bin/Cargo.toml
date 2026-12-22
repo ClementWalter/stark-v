@@ -10,3 +10,6 @@ links = "guest_bin"
 guest-lib = { path = "../guest-lib" }
 postcard = { version = "1", default-features = false }
 serde = { version = "1", default-features = false }
+
+# Standalone root: a checkout nested in another one must not adopt its workspace.
+[workspace]
