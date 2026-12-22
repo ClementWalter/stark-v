@@ -20,7 +20,9 @@ The active definition is split across these source files:
   detached proof.
 - `crates/runner/src/ops/` holds decode adapters that call generated felt
   functions; it contains no second opcode-semantics implementation.
-- `crates/prover/src/public_data.rs` defines verifier-owned boundary terms.
+- `crates/prover/src/public_boundary.rs` defines the ordered public LogUp terms
+  for the native verifier and the recursive segment leaf. The VM relation
+  declarations supply tuple widths and transcript challenge positions.
 
 When prose and generated source disagree, the generated source is authoritative.
 Changes to a relation, table, or constraint must update tests rather than add a
@@ -64,6 +66,13 @@ ordering:
 The verifier mixes public data before relation challenges are drawn. Component
 claimed sums plus verifier-owned public terms must add to zero before the STWO
 proof is accepted.
+
+`visit_public_terms` owns the tuple contents, signs and optional slots. Only the
+claim representation and arithmetic differ between its two callers. `PublicData`
+supplies native words and batches the inversions for present terms. The
+recursive circuit reads constrained limbs and records every slot at the
+verifier's fixed capacity. An inactive slot selects denominator one before
+inversion and contributes zero, so the graph is independent of the claim.
 
 ## Representation invariants
 

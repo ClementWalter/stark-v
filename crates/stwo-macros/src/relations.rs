@@ -91,10 +91,11 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
         preprocessed,
     } = input;
     // Generate relation wrapper types
-    let relation_wrapper_types = relations.iter().map(|rel| {
+    let relation_wrapper_types = relations.iter().enumerate().map(|(index, rel)| {
         let name = &rel.name;
         let attrs = &rel.attrs;
         let field_count = rel.fields.len();
+        let challenge = u32::try_from(index).expect("relation index fits u32");
         quote! {
             #(#attrs)*
             #[derive(Clone, Debug, PartialEq)]
@@ -103,6 +104,10 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
             );
 
             impl #name {
+                /// Position in the transcript draw shared by both verifiers.
+                pub const CHALLENGE_INDEX: u32 = #challenge;
+                pub const ARITY: usize = #field_count;
+
                 pub fn dummy() -> Self {
                     Self(stwo_constraint_framework::logup::LookupElements::dummy())
                 }

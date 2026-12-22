@@ -4,7 +4,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use num_traits::{One, Zero};
+use num_traits::One;
 use stwo::core::channel::Channel;
 use stwo::core::fields::FieldExpOps;
 use stwo::core::fields::m31::{M31, P as M31_P};
@@ -13,6 +13,9 @@ use stwo_constraint_framework::Relation;
 
 use air::poseidon2::Poseidon2Digest;
 
+use crate::public_boundary::{
+    BoundaryClaim, Scalar, Sign, Tuple, Word, input_offset, visit_public_terms,
+};
 use crate::relations::Relations;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -200,141 +203,84 @@ impl PublicData {
 
     /// LogUp sum contribution from public data.
     pub fn logup_sum(&self, relations: &Relations) -> QM31 {
-        let mut values_to_inverse: Vec<QM31> = Vec::new();
+        let mut denominators = Vec::new();
+        let Ok(()) = visit_public_terms(self, |sign, _, tuple| {
+            let denominator: QM31 = match tuple {
+                Tuple::Registers(values) => relations.registers_state.combine(&values),
+                Tuple::Memory(values) => relations.memory_access.combine(&values),
+                Tuple::Merkle(values) => relations.merkle.combine(&values),
+                Tuple::Journal(values) => relations.journal.combine(&values),
+            };
+            denominators.push(match sign {
+                Sign::Positive => denominator,
+                Sign::Negative => -denominator,
+            });
+            Ok(())
+        });
+        QM31::batch_inverse(&denominators).iter().sum()
+    }
+}
 
-        // Registers state: emit initial (pc, clock=1), consume final (pc, clock=clock+1).
-        let initial_clock = M31::from(1u32);
-        let final_clock = M31::from(
-            self.clock
-                .checked_add(1)
-                .expect("clock overflow when computing final clock"),
-        );
-        values_to_inverse.push(
-            relations
-                .registers_state
-                .combine(&[M31::from(self.initial_pc), initial_clock]),
-        );
-        let final_state: QM31 = relations
-            .registers_state
-            .combine(&[M31::from(self.final_pc), final_clock]);
-        values_to_inverse.push(-final_state);
+impl BoundaryClaim for PublicData {
+    type Value = M31;
+    type Error = core::convert::Infallible;
 
-        // Journal chain: emit the public entry and consume the public exit.
-        let mut initial_journal = [M31::zero(); 10];
-        for (target, value) in initial_journal[2..]
-            .iter_mut()
-            .zip(self.initial_public_io_state)
-        {
-            *target = M31::from(value);
-        }
-        values_to_inverse.push(relations.journal.combine(&initial_journal));
-        let mut final_journal = [M31::zero(); 10];
-        final_journal[0] = M31::from(self.journal_count);
-        final_journal[1] = M31::from(self.journal_last_clock);
-        for (target, value) in final_journal[2..]
-            .iter_mut()
-            .zip(self.final_public_io_state)
-        {
-            *target = M31::from(value);
-        }
-        let final_journal: QM31 = relations.journal.combine(&final_journal);
-        values_to_inverse.push(-final_journal);
+    fn scalar(&self, field: Scalar) -> M31 {
+        M31::from(match field {
+            Scalar::InitialPc => self.initial_pc,
+            Scalar::FinalPc => self.final_pc,
+            Scalar::Clock => {
+                assert!(
+                    self.clock < u32::MAX,
+                    "clock overflow when computing final clock"
+                );
+                self.clock
+            }
+            Scalar::JournalCount => self.journal_count,
+            Scalar::JournalLastClock => self.journal_last_clock,
+            Scalar::RegisterClock(reg) => self.reg_last_clock[reg],
+            Scalar::OutputAddress(i) => self.io_entries.output_words[i].addr,
+            Scalar::OutputClock(i) => self.io_entries.output_words[i].clock,
+        })
+    }
 
-        // Merkle roots: emit each tree root once.
-        for root in [self.program_root, self.initial_rw_root, self.final_rw_root]
+    fn bytes(&self, word: Word) -> Result<[M31; 4], Self::Error> {
+        let value = match word {
+            Word::InitialRegister(reg) => self.initial_regs[reg],
+            Word::FinalRegister(reg) => self.final_regs[reg],
+            Word::Input(i) => self.io_entries.input_words[i],
+            Word::Output(i) => self.io_entries.output_words[i].value,
+        };
+        Ok(value.to_le_bytes().map(|b| M31::from(u32::from(b))))
+    }
+
+    fn initial_journal(&self) -> [M31; 8] {
+        self.initial_public_io_state.map(M31::from)
+    }
+
+    fn final_journal(&self) -> [M31; 8] {
+        self.final_public_io_state.map(M31::from)
+    }
+
+    fn roots(&self) -> impl Iterator<Item = (M31, [M31; 8])> {
+        [self.program_root, self.initial_rw_root, self.final_rw_root]
             .into_iter()
             .flatten()
-        {
-            values_to_inverse.push(relations.merkle.combine(&[
-                M31::zero(),
-                M31::zero(),
-                M31::from(root[0]),
-                M31::from(root[1]),
-                M31::from(root[2]),
-                M31::from(root[3]),
-                M31::from(root[4]),
-                M31::from(root[5]),
-                M31::from(root[6]),
-                M31::from(root[7]),
-                M31::from(root[0]),
-                M31::from(root[1]),
-                M31::from(root[2]),
-                M31::from(root[3]),
-                M31::from(root[4]),
-                M31::from(root[5]),
-                M31::from(root[6]),
-                M31::from(root[7]),
-            ]));
-        }
+            .map(|words| (M31::one(), words.map(M31::from)))
+    }
 
-        // Register memory access: emit initial state (clock=0), consume final state (clock=last).
-        let reg_as = M31::zero();
-        for (idx, &last_clock) in self.reg_last_clock.iter().enumerate() {
-            let addr = M31::from(idx as u32);
-            let init_bytes = self.initial_regs[idx].to_le_bytes();
-            values_to_inverse.push(relations.memory_access.combine(&[
-                reg_as,
-                addr,
-                M31::zero(),
-                M31::from(init_bytes[0] as u32),
-                M31::from(init_bytes[1] as u32),
-                M31::from(init_bytes[2] as u32),
-                M31::from(init_bytes[3] as u32),
-            ]));
+    fn inputs(&self) -> impl Iterator<Item = (M31, M31)> {
+        (0..self.io_entries.input_words.len()).map(|i| {
+            let offset = input_offset(i as u32);
+            (
+                M31::one(),
+                M31::from(self.io_entries.input_start.wrapping_add(offset)),
+            )
+        })
+    }
 
-            let final_bytes = self.final_regs[idx].to_le_bytes();
-            let final_access: QM31 = relations.memory_access.combine(&[
-                reg_as,
-                addr,
-                M31::from(last_clock),
-                M31::from(final_bytes[0] as u32),
-                M31::from(final_bytes[1] as u32),
-                M31::from(final_bytes[2] as u32),
-                M31::from(final_bytes[3] as u32),
-            ]);
-            values_to_inverse.push(-final_access);
-        }
-
-        // Input memory: emit initial values at clock=0.
-        let rw_as = M31::one();
-        for (idx, &word) in self.io_entries.input_words.iter().enumerate() {
-            let addr = self
-                .io_entries
-                .input_start
-                .wrapping_add((idx as u32).saturating_mul(4));
-            let bytes = word.to_le_bytes();
-            values_to_inverse.push(relations.memory_access.combine(&[
-                rw_as,
-                M31::from(addr),
-                M31::zero(),
-                M31::from(bytes[0] as u32),
-                M31::from(bytes[1] as u32),
-                M31::from(bytes[2] as u32),
-                M31::from(bytes[3] as u32),
-            ]));
-        }
-
-        // Output memory: consume final values at last access clock.
-        for word in &self.io_entries.output_words {
-            let bytes = word.value.to_le_bytes();
-            let final_access: QM31 = relations.memory_access.combine(&[
-                rw_as,
-                M31::from(word.addr),
-                M31::from(word.clock),
-                M31::from(bytes[0] as u32),
-                M31::from(bytes[1] as u32),
-                M31::from(bytes[2] as u32),
-                M31::from(bytes[3] as u32),
-            ]);
-            values_to_inverse.push(-final_access);
-        }
-
-        if values_to_inverse.is_empty() {
-            return QM31::zero();
-        }
-
-        let inverses = QM31::batch_inverse(&values_to_inverse);
-        inverses.iter().sum()
+    fn outputs(&self) -> impl Iterator<Item = M31> {
+        self.io_entries.output_words.iter().map(|_| M31::one())
     }
 }
 
@@ -358,6 +304,7 @@ fn pack_words(bytes: &[u8]) -> Vec<u32> {
 mod tests {
     use super::*;
     use crate::relations::Relations;
+    use num_traits::Zero;
     use runner::{IoWord, RunResult, Tracer};
     use stwo::core::channel::Blake2sChannel;
 

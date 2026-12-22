@@ -374,12 +374,7 @@ pub(crate) fn prepare_segment_leaf(
         VmPublicLogupWitness {
             segment_selector: true,
             claim_words: leaf.public_claim_words(),
-            relation_challenges: VmPublicLogupChallengeWords::new(
-                relation_challenges[0],
-                relation_challenges[1],
-                relation_challenges[3],
-                relation_challenges[6],
-            ),
+            relation_challenges: VmPublicLogupChallengeWords::from_draws(&relation_challenges),
             claimed_sums: &proof_claimed_sums,
             shared_relation_sum: SecureField::from(leaf.shared_relation_sum()),
         },

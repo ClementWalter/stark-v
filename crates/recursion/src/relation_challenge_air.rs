@@ -9,6 +9,7 @@
 use core::fmt;
 
 use air::digest::M31Word;
+use prover::public_boundary::PUBLIC_CHALLENGES;
 use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::channel::Channel;
@@ -216,7 +217,7 @@ fn append_plan_rows(
             segment_mask,
             binary_mask,
             public_logup_mask: u32::from(
-                plan.schema() == VerifierSchema::Vm && matches!(challenge, 0 | 1 | 3 | 6),
+                plan.schema() == VerifierSchema::Vm && PUBLIC_CHALLENGES.contains(&challenge),
             ),
             verifier_id,
             sequence,

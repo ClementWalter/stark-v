@@ -9,6 +9,7 @@ use core::fmt;
 use std::collections::HashSet;
 
 use air::digest::M31Word;
+use prover::public_boundary::PUBLIC_CHALLENGES;
 use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
@@ -35,8 +36,7 @@ use super::wire::ProofKind;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 const QM31_LIMBS: u32 = 4;
-const CHALLENGE_WORDS: u32 = 8;
-const PUBLIC_RELATION_CHALLENGE_COUNT: usize = 4;
+const CHALLENGE_WORDS: u32 = crate::air_relation_parameters::RELATION_CHALLENGE_WORD_COUNT as u32;
 
 const ROW_MASK_COLUMN: usize = 0;
 const CLAIM_WORD_MASK_COLUMN: usize = 1;
@@ -240,7 +240,7 @@ fn validate_source(
             challenge,
             word_index,
         } => {
-            if !matches!(challenge, 0 | 1 | 3 | 6) {
+            if !PUBLIC_CHALLENGES.contains(&challenge) {
                 return Err(VmPublicLogupInputError::UnexpectedChallenge { challenge });
             }
             if word_index >= CHALLENGE_WORDS {
@@ -307,9 +307,7 @@ fn expected_input_count(
     claim_kinds
         .len()
         .checked_add(byte_inputs)
-        .and_then(|count| {
-            count.checked_add(PUBLIC_RELATION_CHALLENGE_COUNT * CHALLENGE_WORDS as usize)
-        })
+        .and_then(|count| count.checked_add(PUBLIC_CHALLENGES.len() * CHALLENGE_WORDS as usize))
         .and_then(|count| count.checked_add(claimed_sum_inputs))
         .and_then(|count| count.checked_add(QM31_LIMBS as usize))
         .and_then(|count| count.checked_add(1))

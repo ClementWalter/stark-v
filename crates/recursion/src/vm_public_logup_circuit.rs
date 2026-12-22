@@ -8,8 +8,12 @@
 
 use core::fmt;
 
+use crate::air_relation_parameters::RELATION_CHALLENGE_WORD_COUNT as CHALLENGE_WORD_COUNT;
 use air::digest::M31Word;
 use num_traits::{One, Zero};
+use prover::public_boundary::{
+    BoundaryClaim, PUBLIC_CHALLENGES, Scalar, Sign, Tuple, Word, input_offset, visit_public_terms,
+};
 use prover::relations::Relations;
 use stwo::core::fields::FieldExpOps;
 use stwo::core::fields::m31::{BaseField, M31, P as M31_MODULUS};
@@ -24,17 +28,6 @@ use super::vm_public_claim::{
 
 const U16_BASE: u32 = 1 << 16;
 const BYTE_COUNT: usize = 2;
-const CHALLENGE_WORD_COUNT: usize = 8;
-const REGISTERS_STATE_CHALLENGE: u32 = 0;
-const MEMORY_ACCESS_CHALLENGE: u32 = 1;
-const MERKLE_CHALLENGE: u32 = 3;
-const JOURNAL_CHALLENGE: u32 = 6;
-const REGISTERS_STATE_ARITY: usize = 2;
-const MEMORY_ACCESS_ARITY: usize = 7;
-const MERKLE_ARITY: usize = 18;
-const JOURNAL_ARITY: usize = 10;
-const REGISTER_COUNT: usize = 32;
-const FIXED_PUBLIC_TERM_COUNT: u32 = 71;
 
 /// Transcript words for the four VM relations used by public boundary terms.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -73,14 +66,11 @@ impl VmPublicLogupChallengeWords {
         )
     }
 
-    fn words(self, challenge: u32) -> [M31Word; CHALLENGE_WORD_COUNT] {
-        match challenge {
-            REGISTERS_STATE_CHALLENGE => self.registers_state,
-            MEMORY_ACCESS_CHALLENGE => self.memory_access,
-            MERKLE_CHALLENGE => self.merkle,
-            JOURNAL_CHALLENGE => self.journal,
-            _ => unreachable!("public LogUp requests only fixed VM relation challenges"),
-        }
+    /// Select only the schema entries used by the public boundary.
+    pub fn from_draws(draws: &[[M31Word; CHALLENGE_WORD_COUNT]]) -> Self {
+        let [registers, memory, merkle, journal] =
+            PUBLIC_CHALLENGES.map(|index| draws[index as usize]);
+        Self::new(registers, memory, merkle, journal)
     }
 
     fn inactive_reference() -> Self {
@@ -215,6 +205,7 @@ impl TrackedBuilder {
 }
 
 struct BoundClaim {
+    shape: VmPublicClaimShape,
     words: Vec<Rec>,
     bytes: Vec<Option<[Rec; BYTE_COUNT]>>,
 }
@@ -263,6 +254,7 @@ impl BoundClaim {
             }
         }
         Ok(Self {
+            shape,
             words: bound_words,
             bytes,
         })
@@ -296,6 +288,72 @@ impl BoundClaim {
     }
 }
 
+impl BoundaryClaim for BoundClaim {
+    type Value = Rec;
+    type Error = VmPublicLogupCircuitError;
+
+    fn scalar(&self, field: Scalar) -> Rec {
+        self.u32(match field {
+            Scalar::InitialPc => claim_layout::INITIAL_PC_START,
+            Scalar::FinalPc => claim_layout::FINAL_PC_START,
+            Scalar::Clock => claim_layout::CLOCK_START,
+            Scalar::JournalCount => claim_layout::JOURNAL_COUNT_START,
+            Scalar::JournalLastClock => claim_layout::JOURNAL_LAST_CLOCK_START,
+            Scalar::RegisterClock(reg) => claim_layout::REGISTER_LAST_CLOCKS_START + 2 * reg,
+            Scalar::OutputAddress(i) => claim_layout::output_slot_address_start(self.shape, i),
+            Scalar::OutputClock(i) => claim_layout::output_slot_clock_start(self.shape, i),
+        })
+    }
+
+    fn bytes(&self, word: Word) -> Result<[Rec; 4], Self::Error> {
+        self.u32_bytes(match word {
+            Word::InitialRegister(reg) => claim_layout::INITIAL_REGISTERS_START + 2 * reg,
+            Word::FinalRegister(reg) => claim_layout::FINAL_REGISTERS_START + 2 * reg,
+            Word::Input(i) => claim_layout::input_slot_value_start(i),
+            Word::Output(i) => claim_layout::output_slot_value_start(self.shape, i),
+        })
+    }
+
+    fn initial_journal(&self) -> [Rec; 8] {
+        core::array::from_fn(|i| self.word(claim_layout::INITIAL_PUBLIC_IO_STATE_START + i))
+    }
+
+    fn final_journal(&self) -> [Rec; 8] {
+        core::array::from_fn(|i| self.word(claim_layout::FINAL_PUBLIC_IO_STATE_START + i))
+    }
+
+    fn roots(&self) -> impl Iterator<Item = (Rec, [Rec; 8])> {
+        use claim_layout::*;
+        [
+            (PROGRAM_ROOT_PRESENT, PROGRAM_ROOT_START),
+            (INITIAL_RW_ROOT_PRESENT, INITIAL_RW_ROOT_START),
+            (FINAL_RW_ROOT_PRESENT, FINAL_RW_ROOT_START),
+        ]
+        .into_iter()
+        .map(|(present, start)| {
+            (
+                self.word(present),
+                core::array::from_fn(|i| self.word(start + i)),
+            )
+        })
+    }
+
+    fn inputs(&self) -> impl Iterator<Item = (Rec, Rec)> {
+        let start = self.u32(claim_layout::INPUT_START_START);
+        (0..self.shape.max_input_words()).map(move |i| {
+            (
+                self.word(claim_layout::input_slot_present(i as usize)),
+                start.clone() + constant(input_offset(i)),
+            )
+        })
+    }
+
+    fn outputs(&self) -> impl Iterator<Item = Rec> {
+        (0..self.shape.max_output_words() as usize)
+            .map(|i| self.word(claim_layout::output_slot_present(self.shape, i)))
+    }
+}
+
 struct BoundChallenge {
     z: Rec,
     alpha_powers: Vec<Rec>,
@@ -306,8 +364,8 @@ impl BoundChallenge {
         builder: &mut TrackedBuilder,
         challenge: u32,
         words: [M31Word; CHALLENGE_WORD_COUNT],
-        arity: usize,
     ) -> Self {
+        let arity = Relations::DESCRIPTORS[challenge as usize].size;
         let limbs = words.map(M31Word::as_u32);
         let z = compose_secure_inputs(builder, challenge, 0, &limbs[..4]);
         let alpha = compose_secure_inputs(builder, challenge, 4, &limbs[4..]);
@@ -406,191 +464,45 @@ pub fn build_vm_public_logup_circuit(
             actual: witness.claimed_sums.len(),
         });
     }
-    let public_term_count = FIXED_PUBLIC_TERM_COUNT
-        .checked_add(shape.max_input_words())
-        .and_then(|count| count.checked_add(shape.max_output_words()))
-        .ok_or(VmPublicLogupCircuitError::PublicTermCountOverflow)?;
-    M31Word::try_from(public_term_count).map_err(|_| {
-        VmPublicLogupCircuitError::PublicTermCountOutOfRange {
-            count: public_term_count,
-        }
-    })?;
-
     let mut builder = TrackedBuilder::new();
     let segment = builder.input(
         VmPublicLogupInputSource::SegmentSelector,
         u32::from(witness.segment_selector),
     );
     let claim = BoundClaim::new(&mut builder, shape, witness.claim_words)?;
-    let registers = BoundChallenge::new(
-        &mut builder,
-        REGISTERS_STATE_CHALLENGE,
-        witness.relation_challenges.words(REGISTERS_STATE_CHALLENGE),
-        REGISTERS_STATE_ARITY,
-    );
-    let memory = BoundChallenge::new(
-        &mut builder,
-        MEMORY_ACCESS_CHALLENGE,
-        witness.relation_challenges.words(MEMORY_ACCESS_CHALLENGE),
-        MEMORY_ACCESS_ARITY,
-    );
-    let merkle = BoundChallenge::new(
-        &mut builder,
-        MERKLE_CHALLENGE,
-        witness.relation_challenges.words(MERKLE_CHALLENGE),
-        MERKLE_ARITY,
-    );
-    let journal = BoundChallenge::new(
-        &mut builder,
-        JOURNAL_CHALLENGE,
-        witness.relation_challenges.words(JOURNAL_CHALLENGE),
-        JOURNAL_ARITY,
-    );
+    let words = witness.relation_challenges;
+    let [registers_id, memory_id, merkle_id, journal_id] = PUBLIC_CHALLENGES;
+    let registers = BoundChallenge::new(&mut builder, registers_id, words.registers_state);
+    let memory = BoundChallenge::new(&mut builder, memory_id, words.memory_access);
+    let merkle = BoundChallenge::new(&mut builder, merkle_id, words.merkle);
+    let journal = BoundChallenge::new(&mut builder, journal_id, words.journal);
 
     let mut total = Rec::zero();
-    let mut term_index = 0_u32;
-    add_public_term(
-        &mut total,
-        segment.clone(),
-        registers.combine(&[claim.u32(claim_layout::INITIAL_PC_START), constant(1)]),
-        TermSign::Positive,
-        &mut term_index,
-    )?;
-
-    let mut initial_journal = vec![constant(0), constant(0)];
-    initial_journal.extend(
-        (0..8).map(|offset| claim.word(claim_layout::INITIAL_PUBLIC_IO_STATE_START + offset)),
-    );
-    add_public_term(
-        &mut total,
-        segment.clone(),
-        journal.combine(&initial_journal),
-        TermSign::Positive,
-        &mut term_index,
-    )?;
-    let mut final_journal = vec![
-        claim.u32(claim_layout::JOURNAL_COUNT_START),
-        claim.u32(claim_layout::JOURNAL_LAST_CLOCK_START),
-    ];
-    final_journal.extend(
-        (0..8).map(|offset| claim.word(claim_layout::FINAL_PUBLIC_IO_STATE_START + offset)),
-    );
-    add_public_term(
-        &mut total,
-        segment.clone(),
-        journal.combine(&final_journal),
-        TermSign::Negative,
-        &mut term_index,
-    )?;
-    add_public_term(
-        &mut total,
-        segment.clone(),
-        registers.combine(&[
-            claim.u32(claim_layout::FINAL_PC_START),
-            claim.u32(claim_layout::CLOCK_START) + constant(1),
-        ]),
-        TermSign::Negative,
-        &mut term_index,
-    )?;
-
-    for (present, root_start) in [
-        (
-            claim_layout::PROGRAM_ROOT_PRESENT,
-            claim_layout::PROGRAM_ROOT_START,
-        ),
-        (
-            claim_layout::INITIAL_RW_ROOT_PRESENT,
-            claim_layout::INITIAL_RW_ROOT_START,
-        ),
-        (
-            claim_layout::FINAL_RW_ROOT_PRESENT,
-            claim_layout::FINAL_RW_ROOT_START,
-        ),
-    ] {
-        let root = (0..8)
-            .map(|offset| claim.word(root_start + offset))
-            .collect::<Vec<_>>();
-        let mut tuple = Vec::with_capacity(MERKLE_ARITY);
-        tuple.extend([constant(0), constant(0)]);
-        tuple.extend(root.iter().cloned());
-        tuple.extend(root);
+    let mut public_term_count = 0;
+    visit_public_terms(&claim, |sign, present, tuple| {
+        let activation = match present {
+            Some(mask) => segment.clone() * mask,
+            None => segment.clone(),
+        };
+        let denominator = match tuple {
+            Tuple::Registers(values) => registers.combine(&values),
+            Tuple::Memory(values) => memory.combine(&values),
+            Tuple::Merkle(values) => merkle.combine(&values),
+            Tuple::Journal(values) => journal.combine(&values),
+        };
         add_public_term(
             &mut total,
-            segment.clone() * claim.word(present),
-            merkle.combine(&tuple),
-            TermSign::Positive,
-            &mut term_index,
-        )?;
-    }
-
-    for register in 0..REGISTER_COUNT {
-        let register_address =
-            constant(u32::try_from(register).expect("fixed register index fits u32"));
-        let initial_start = claim_layout::INITIAL_REGISTERS_START + register * 2;
-        let initial_bytes = claim.u32_bytes(initial_start)?;
-        let mut initial_tuple = vec![constant(0), register_address.clone(), constant(0)];
-        initial_tuple.extend(initial_bytes);
-        add_public_term(
-            &mut total,
-            segment.clone(),
-            memory.combine(&initial_tuple),
-            TermSign::Positive,
-            &mut term_index,
-        )?;
-
-        let final_start = claim_layout::FINAL_REGISTERS_START + register * 2;
-        let final_bytes = claim.u32_bytes(final_start)?;
-        let last_clock = claim.u32(claim_layout::REGISTER_LAST_CLOCKS_START + register * 2);
-        let mut final_tuple = vec![constant(0), register_address, last_clock];
-        final_tuple.extend(final_bytes);
-        add_public_term(
-            &mut total,
-            segment.clone(),
-            memory.combine(&final_tuple),
-            TermSign::Negative,
-            &mut term_index,
-        )?;
-    }
-
-    let input_start = claim.u32(claim_layout::INPUT_START_START);
-    for index in 0..shape.max_input_words() as usize {
-        let present = claim.word(claim_layout::input_slot_present(index));
-        let value_start = claim_layout::input_slot_value_start(index);
-        let bytes = claim.u32_bytes(value_start)?;
-        let offset = u32::try_from(index)
-            .expect("validated input capacity fits u32")
-            .saturating_mul(4);
-        let mut tuple = vec![
-            constant(1),
-            input_start.clone() + constant(offset),
-            constant(0),
-        ];
-        tuple.extend(bytes);
-        add_public_term(
-            &mut total,
-            segment.clone() * present,
-            memory.combine(&tuple),
-            TermSign::Positive,
-            &mut term_index,
-        )?;
-    }
-
-    for index in 0..shape.max_output_words() as usize {
-        let present = claim.word(claim_layout::output_slot_present(shape, index));
-        let address = claim.u32(claim_layout::output_slot_address_start(shape, index));
-        let clock = claim.u32(claim_layout::output_slot_clock_start(shape, index));
-        let bytes = claim.u32_bytes(claim_layout::output_slot_value_start(shape, index))?;
-        let mut tuple = vec![constant(1), address, clock];
-        tuple.extend(bytes);
-        add_public_term(
-            &mut total,
-            segment.clone() * present,
-            memory.combine(&tuple),
-            TermSign::Negative,
-            &mut term_index,
-        )?;
-    }
-    debug_assert_eq!(term_index, public_term_count);
+            activation,
+            denominator,
+            sign,
+            &mut public_term_count,
+        )
+    })?;
+    M31Word::try_from(public_term_count).map_err(|_| {
+        VmPublicLogupCircuitError::PublicTermCountOutOfRange {
+            count: public_term_count,
+        }
+    })?;
 
     for (item_index, claimed_sum) in witness.claimed_sums.iter().copied().enumerate() {
         let item_index = u32::try_from(item_index).map_err(|_| {
@@ -637,17 +549,11 @@ fn validate_input_address_offsets(
     Ok(())
 }
 
-#[derive(Clone, Copy)]
-enum TermSign {
-    Positive,
-    Negative,
-}
-
 fn add_public_term(
     total: &mut Rec,
     activation: Rec,
     denominator: Rec,
-    sign: TermSign,
+    sign: Sign,
     term_index: &mut u32,
 ) -> Result<(), VmPublicLogupCircuitError> {
     // Selecting one for inactive slots makes inversion total without placing
@@ -658,8 +564,8 @@ fn add_public_term(
     }
     let contribution = activation * selected.inverse();
     *total += match sign {
-        TermSign::Positive => contribution,
-        TermSign::Negative => -contribution,
+        Sign::Positive => contribution,
+        Sign::Negative => -contribution,
     };
     *term_index = term_index
         .checked_add(1)
@@ -728,6 +634,42 @@ mod tests {
             },
         )
         .expect("fixture public denominators are nonzero")
+    }
+
+    #[derive(Debug, Clone, Copy)]
+    enum Verifier {
+        Native,
+        Circuit,
+    }
+
+    #[rstest]
+    #[case::original(0_u32, true)]
+    #[case::drop_initial_pc(1_u32, false)]
+    #[case::reverse_initial_pc_sign(2_u32, false)]
+    fn public_logup_conformance(
+        #[values(Verifier::Native, Verifier::Circuit)] verifier: Verifier,
+        #[case] omitted_copies: u32,
+        #[case] accepted: bool,
+    ) {
+        use stwo_constraint_framework::Relation;
+
+        let relations = Relations::draw(&mut Poseidon2M31Channel::default());
+        let data = tests::public_data();
+        // An independent sum catches a shared omission or sign error in both evaluators.
+        let expected = SecureField::from_m31_array(
+            [1_489_769_673_u32, 1_078_635_748, 1_090_875_756, 322_403_414].map(M31::from),
+        );
+        let initial: SecureField = relations
+            .registers_state
+            .combine(&[M31::from(data.initial_pc), M31::one()]);
+        let claimed = -expected + initial.inverse() * M31::from(omitted_copies);
+        let total = match verifier {
+            Verifier::Native => data.logup_sum(&relations) + claimed,
+            Verifier::Circuit => {
+                active_circuit_for(&data, &[claimed], &relations).constrained_sum()
+            }
+        };
+        assert_eq!(total.is_zero(), accepted);
     }
 
     #[derive(Clone, Copy, Debug)]
@@ -827,7 +769,7 @@ mod tests {
             build_vm_public_logup_reference(shape, 1)
                 .expect("fixture reference is representable")
                 .public_term_count(),
-            FIXED_PUBLIC_TERM_COUNT + shape.max_input_words() + shape.max_output_words()
+            71 + shape.max_input_words() + shape.max_output_words()
         );
     }
 
