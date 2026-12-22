@@ -7,7 +7,7 @@ stwo_macros::define_air! {
         program_access: addr, value_0, value_1, value_2, value_3;
         merkle: index, depth,
             value_0, value_1, value_2, value_3, value_4, value_5, value_6, value_7,
-            root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7;
+            role;
         poseidon2: state0, state1, state2, state3, state4, state5, state6, state7,
             state8, state9, state10, state11, state12, state13, state14, state15;
         poseidon2_io: in0, in1, in2, in3, in4, in5, in6, in7,
@@ -157,33 +157,32 @@ stwo_macros::define_air! {
         program: {
             committed: {
                 addr, value_0, value_1, value_2, value_3, multiplicity,
-                root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
+            },
+            constraints: {
+                // Only a row that opens its leaves supplies instructions.
+                multiplicity * (1 - enabler),
             },
             lookups: {
                 // Emit each fetched instruction `multiplicity` times (consumed by
                 // the opcode components' program accesses).
                 multiplicity * program_access(addr, value_0, value_1, value_2, value_3),
                 // The four instruction limbs are leaves of the program
-                // commitment tree at consecutive indices.
+                // commitment tree (role 0) at consecutive indices.
                 -enabler * merkle(
                     addr, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_0, 0, 0, 0, 0, 0, 0, 0,
-                    root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
+                    value_0, 0, 0, 0, 0, 0, 0, 0, 0,
                 ),
                 -enabler * merkle(
                     addr + 1, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_1, 0, 0, 0, 0, 0, 0, 0,
-                    root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
+                    value_1, 0, 0, 0, 0, 0, 0, 0, 0,
                 ),
                 -enabler * merkle(
                     addr + 2, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_2, 0, 0, 0, 0, 0, 0, 0,
-                    root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
+                    value_2, 0, 0, 0, 0, 0, 0, 0, 0,
                 ),
                 -enabler * merkle(
                     addr + 3, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_3, 0, 0, 0, 0, 0, 0, 0,
-                    root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
+                    value_3, 0, 0, 0, 0, 0, 0, 0, 0,
                 ),
             },
         },
@@ -196,12 +195,13 @@ stwo_macros::define_air! {
                 addr, clock,
                 value_0, value_1, value_2, value_3,
                 multiplicity,
-                root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
             },
             constraints: {
                 // multiplicity is -1 (final state emission), 0 (padding), or 1
                 // (initial state consumption).
                 multiplicity * (multiplicity * multiplicity - 1),
+                // Only a row that opens its leaves touches the memory state.
+                multiplicity * (1 - enabler),
             },
             lookups: {
                 // Committed memory words are bytes.
@@ -210,26 +210,23 @@ stwo_macros::define_air! {
                 // Anchor the boundary memory state (RW_AS = 1): +1 emits the
                 // initial value, -1 consumes the final one.
                 multiplicity * memory_access(1, addr, clock, value_0, value_1, value_2, value_3),
-                // The four word limbs are leaves of the memory commitment tree.
+                // The four word limbs are leaves of the memory tree whose role
+                // is the row's multiplicity.
                 -enabler * merkle(
                     addr, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_0, 0, 0, 0, 0, 0, 0, 0,
-                    root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
+                    value_0, 0, 0, 0, 0, 0, 0, 0, multiplicity,
                 ),
                 -enabler * merkle(
                     addr + 1, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_1, 0, 0, 0, 0, 0, 0, 0,
-                    root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
+                    value_1, 0, 0, 0, 0, 0, 0, 0, multiplicity,
                 ),
                 -enabler * merkle(
                     addr + 2, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_2, 0, 0, 0, 0, 0, 0, 0,
-                    root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
+                    value_2, 0, 0, 0, 0, 0, 0, 0, multiplicity,
                 ),
                 -enabler * merkle(
                     addr + 3, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_3, 0, 0, 0, 0, 0, 0, 0,
-                    root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
+                    value_3, 0, 0, 0, 0, 0, 0, 0, multiplicity,
                 ),
             },
         },
@@ -245,33 +242,35 @@ stwo_macros::define_air! {
                 cur_0, cur_1, cur_2, cur_3, cur_4, cur_5, cur_6, cur_7,
                 output_8, output_9, output_10, output_11,
                 output_12, output_13, output_14, output_15,
-                lhs_mult, rhs_mult, cur_mult,
-                root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
+                lhs_mult, rhs_mult, role,
             },
             constraints: {
-                // Node multiplicities are 0, 1, or 2 (a node can be shared by
-                // two children paths).
-                lhs_mult * (lhs_mult - 1) * (lhs_mult - 2),
-                rhs_mult * (rhs_mult - 1) * (rhs_mult - 2),
-                cur_mult * (cur_mult - 1) * (cur_mult - 2),
+                // An enabled row emits each child claim at most once, and a
+                // disabled row emits none.
+                lhs_mult * (enabler - lhs_mult),
+                rhs_mult * (enabler - rhs_mult),
+                // Which tree the node belongs to: 0 is the program, 1 the
+                // initial memory, -1 the final memory.
+                role * (role * role - 1),
             },
             lookups: {
-                // Emit the two children claims, consume the parent claim
-                // (index halves, depth decreases toward the root).
+                // Every row consumes its parent claim, so each child claim
+                // descends from a public root (index halves, depth decreases
+                // toward the root).
                 lhs_mult * merkle(
                     index, depth,
                     lhs_0, lhs_1, lhs_2, lhs_3, lhs_4, lhs_5, lhs_6, lhs_7,
-                    root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
+                    role,
                 ),
                 rhs_mult * merkle(
                     index + 1, depth,
                     rhs_0, rhs_1, rhs_2, rhs_3, rhs_4, rhs_5, rhs_6, rhs_7,
-                    root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
+                    role,
                 ),
-                -cur_mult * merkle(
+                -enabler * merkle(
                     index * inv(2), depth - 1,
                     cur_0, cur_1, cur_2, cur_3, cur_4, cur_5, cur_6, cur_7,
-                    root_0, root_1, root_2, root_3, root_4, root_5, root_6, root_7,
+                    role,
                 ),
                 // Bind both children and the complete permutation output in
                 // one relation entry so no output limb can be spliced from a

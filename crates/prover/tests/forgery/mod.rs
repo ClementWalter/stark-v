@@ -20,10 +20,9 @@ use prover::{PcsConfig, VerificationError, preprocess, prove_rv32im, verify_rv32
 use runner::RunResult;
 use stwo::core::fields::m31::P;
 
-/// Multiplicity of a memory row that consumes a final word.
-pub const FINAL: u32 = P - 1;
-/// Multiplicity of a memory row that emits an initial word.
-pub const INITIAL: u32 = 1;
+pub use air::trees::{
+    FINAL_MEMORY_ROLE as FINAL, INITIAL_MEMORY_ROLE as INITIAL, PROGRAM_ROLE as PROGRAM,
+};
 
 /// A leaf of a sparse commitment tree and how many table rows open it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -235,21 +234,6 @@ pub fn drop_one_fetch(tracer: &mut Tracer, pc: u32) -> [u32; 4] {
     ]
 }
 
-/// Root tag carried by the program rows.
-pub fn program_root(tracer: &Tracer) -> Poseidon2Digest {
-    let program = &tracer.program;
-    [
-        program.root_0[0],
-        program.root_1[0],
-        program.root_2[0],
-        program.root_3[0],
-        program.root_4[0],
-        program.root_5[0],
-        program.root_6[0],
-        program.root_7[0],
-    ]
-}
-
 /// The leaves opened by the program rows.
 pub fn program_leaves(tracer: &Tracer) -> Leaves {
     let program = &tracer.program;
@@ -295,24 +279,6 @@ pub fn memory_leaves(tracer: &Tracer, multiplicity: u32) -> Leaves {
     leaves
 }
 
-/// Tags the memory rows of one multiplicity with `root`.
-pub fn set_memory_root(tracer: &mut Tracer, multiplicity: u32, root: Poseidon2Digest) {
-    let memory = &mut tracer.memory;
-    for row in 0..memory.addr.len() {
-        if memory.multiplicity[row] != multiplicity {
-            continue;
-        }
-        memory.root_0[row] = root[0];
-        memory.root_1[row] = root[1];
-        memory.root_2[row] = root[2];
-        memory.root_3[row] = root[3];
-        memory.root_4[row] = root[4];
-        memory.root_5[row] = root[5];
-        memory.root_6[row] = root[6];
-        memory.root_7[row] = root[7];
-    }
-}
-
 /// Digest of a scalar leaf.
 pub fn leaf_digest(value: u32) -> Poseidon2Digest {
     let mut digest = [0; DIGEST_WORDS];
@@ -320,29 +286,29 @@ pub fn leaf_digest(value: u32) -> Poseidon2Digest {
     digest
 }
 
-/// One Merkle table row: the pair at `index`, its traced hash, the three
-/// claim multiplicities `[left, right, parent]`, and the root tag.
+/// One Merkle table row: the pair at `index`, its traced hash, the two child
+/// claim multiplicities `[left, right]`, and the tree role.
 pub fn merkle_row(
     enabler: u32,
     index: u32,
     depth: u32,
     children: [Poseidon2Digest; 2],
     output: [u32; 2 * DIGEST_WORDS],
-    multiplicities: [u32; 3],
-    root: Poseidon2Digest,
+    multiplicities: [u32; 2],
+    role: u32,
 ) -> Vec<u32> {
     let mut row = vec![enabler, index, depth];
     row.extend(children[0]);
     row.extend(children[1]);
     row.extend(output);
     row.extend(multiplicities);
-    row.extend(root);
+    row.push(role);
     row
 }
 
 /// Hashes the sparse tree over `leaves`, appends its node rows (tagged with
-/// its own root) and their permutations to the tracer, and returns the root.
-pub fn push_tree(tracer: &mut Tracer, leaves: &Leaves) -> Poseidon2Digest {
+/// `role`) and their permutations to the tracer, and returns the root.
+pub fn push_tree(tracer: &mut Tracer, leaves: &Leaves, role: u32) -> Poseidon2Digest {
     let defaults = poseidon2_default_hashes();
     let mut level: BTreeMap<u32, (Poseidon2Digest, u32)> = leaves
         .iter()
@@ -366,7 +332,7 @@ pub fn push_tree(tracer: &mut Tracer, leaves: &Leaves) -> Poseidon2Digest {
                 depth,
                 [left, right],
                 output,
-                [left_openings, right_openings, 1],
+                [left_openings, right_openings],
             ));
             parents.insert(left_index >> 1, (parent, 1));
         }
@@ -381,7 +347,7 @@ pub fn push_tree(tracer: &mut Tracer, leaves: &Leaves) -> Poseidon2Digest {
             children,
             output,
             multiplicities,
-            root,
+            role,
         ));
     }
     root

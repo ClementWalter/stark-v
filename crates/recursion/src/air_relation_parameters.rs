@@ -134,7 +134,7 @@ mod tests {
                 ("registers_state", 2),
                 ("memory_access", 7),
                 ("program_access", 5),
-                ("merkle", 18),
+                ("merkle", 11),
                 ("poseidon2", 16),
                 ("poseidon2_io", 32),
                 ("journal", 10),

@@ -20,6 +20,7 @@ pub mod opcodes;
 pub mod poseidon2;
 pub mod preprocessed;
 pub mod relation_eval;
+pub mod trees;
 
 #[macro_use]
 pub mod trace;

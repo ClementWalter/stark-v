@@ -12,7 +12,8 @@ use crate::air_relation_parameters::RELATION_CHALLENGE_WORD_COUNT as CHALLENGE_W
 use air::digest::M31Word;
 use num_traits::{One, Zero};
 use prover::public_boundary::{
-    BoundaryClaim, PUBLIC_CHALLENGES, Scalar, Sign, Tuple, Word, input_offset, visit_public_terms,
+    BoundaryClaim, PUBLIC_CHALLENGES, RootClaim, Scalar, Sign, Tuple, Word, input_offset,
+    visit_public_terms,
 };
 use prover::relations::Relations;
 use stwo::core::fields::FieldExpOps;
@@ -261,19 +262,18 @@ impl BoundaryClaim for BoundClaim {
         core::array::from_fn(|i| self.word(claim_layout::FINAL_PUBLIC_IO_STATE_START + i))
     }
 
-    fn roots(&self) -> impl Iterator<Item = (Rec, [Rec; 8])> {
+    fn roots(&self) -> [Option<RootClaim<Rec>>; 3] {
         use claim_layout::*;
         [
             (PROGRAM_ROOT_PRESENT, PROGRAM_ROOT_START),
             (INITIAL_RW_ROOT_PRESENT, INITIAL_RW_ROOT_START),
             (FINAL_RW_ROOT_PRESENT, FINAL_RW_ROOT_START),
         ]
-        .into_iter()
         .map(|(present, start)| {
-            (
+            Some((
                 self.word(present),
                 core::array::from_fn(|i| self.word(start + i)),
-            )
+            ))
         })
     }
 

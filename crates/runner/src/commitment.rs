@@ -6,12 +6,12 @@ use thiserror::Error;
 
 use crate::MAX_TREE_HEIGHT;
 use crate::Memory;
-use crate::ops::utils::M31_P;
 use crate::poseidon2::{
     DIGEST_WORDS, Poseidon2Digest, poseidon2_default_hashes, poseidon2_traced_digest,
 };
 use crate::program::{ProgramRow, decode_program};
 use crate::trace::{MemoryTable, MerkleTable, Poseidon2Table, ProgramTable, Tracer};
+use air::trees::{FINAL_MEMORY_ROLE, INITIAL_MEMORY_ROLE, PROGRAM_ROLE};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct MemoryLayout {
@@ -133,6 +133,14 @@ pub enum CommitmentError {
     DecodeFailure { pc: u32, word: u32 },
 }
 
+/// Roots of the three commitment trees of a segment.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct CommitmentRoots {
+    pub program: Poseidon2Digest,
+    pub initial_rw: Poseidon2Digest,
+    pub final_rw: Poseidon2Digest,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MerkleValue {
     pub value: Poseidon2Digest,
@@ -165,7 +173,7 @@ pub struct NodeData {
     pub depth: u32,
     pub left: MerkleValue,
     pub right: MerkleValue,
-    pub cur: MerkleValue,
+    pub cur: Poseidon2Digest,
     /// The second half of the permutation output completes the atomic hash call.
     pub output_tail: Poseidon2Digest,
 }
@@ -220,7 +228,19 @@ pub fn build_partial_merkle_tree(
     let leaf_depth = MAX_TREE_HEIGHT - 1;
     let defaults = poseidon2_default_hashes();
     if leaves.is_empty() {
-        return (vec![], defaults[0]);
+        // The public root claim still needs a row that consumes it.
+        let child = MerkleValue::digest(defaults[1], 0);
+        let output = poseidon2_traced_digest(poseidon2, child.value, child.value);
+        let root = core::array::from_fn(|word| output[word]);
+        let node = NodeData {
+            index: 0,
+            depth: 1,
+            left: child,
+            right: child,
+            cur: root,
+            output_tail: core::array::from_fn(|word| output[DIGEST_WORDS + word]),
+        };
+        return (vec![node], root);
     }
 
     let mut nodes = Vec::new();
@@ -254,7 +274,7 @@ pub fn build_partial_merkle_tree(
                 .unwrap_or_else(|| MerkleValue::digest(defaults[depth as usize], 0));
 
             let output = poseidon2_traced_digest(poseidon2, left.value, right.value);
-            let cur = MerkleValue::digest(core::array::from_fn(|word| output[word]), 1);
+            let cur = core::array::from_fn(|word| output[word]);
             let output_tail = core::array::from_fn(|word| output[DIGEST_WORDS + word]);
 
             nodes.push(NodeData {
@@ -266,7 +286,7 @@ pub fn build_partial_merkle_tree(
                 output_tail,
             });
 
-            next.insert(left_index >> 1, cur);
+            next.insert(left_index >> 1, MerkleValue::digest(cur, 1));
             processed.insert(left_index);
             processed.insert(right_index);
         }
@@ -342,12 +362,7 @@ fn collect_memory_commitment(
     (entries, rw_initial_leaves, rw_final_leaves)
 }
 
-fn push_memory_rows(
-    table: &mut MemoryTable,
-    entries: &[MemoryCommitmentEntry],
-    rw_initial_root: Poseidon2Digest,
-    rw_final_root: Poseidon2Digest,
-) {
+fn push_memory_rows(table: &mut MemoryTable, entries: &[MemoryCommitmentEntry]) {
     for entry in entries {
         if entry.include_initial {
             let bytes = entry.initial_bytes();
@@ -358,15 +373,7 @@ fn push_memory_rows(
                 bytes[1] as u32,
                 bytes[2] as u32,
                 bytes[3] as u32,
-                1,
-                rw_initial_root[0],
-                rw_initial_root[1],
-                rw_initial_root[2],
-                rw_initial_root[3],
-                rw_initial_root[4],
-                rw_initial_root[5],
-                rw_initial_root[6],
-                rw_initial_root[7],
+                INITIAL_MEMORY_ROLE,
             );
         }
 
@@ -379,15 +386,7 @@ fn push_memory_rows(
                 bytes[1] as u32,
                 bytes[2] as u32,
                 bytes[3] as u32,
-                M31_P - 1,
-                rw_final_root[0],
-                rw_final_root[1],
-                rw_final_root[2],
-                rw_final_root[3],
-                rw_final_root[4],
-                rw_final_root[5],
-                rw_final_root[6],
-                rw_final_root[7],
+                FINAL_MEMORY_ROLE,
             );
         }
     }
@@ -397,7 +396,6 @@ fn push_program_rows(
     table: &mut ProgramTable,
     program_rows: &[ProgramRow],
     program_reads: &FxHashMap<u32, u32>,
-    program_root: Poseidon2Digest,
 ) {
     for row in program_rows {
         let read_count = program_reads.get(&row.addr).copied().unwrap_or(0);
@@ -408,19 +406,11 @@ fn push_program_rows(
             row.values[2],
             row.values[3],
             read_count,
-            program_root[0],
-            program_root[1],
-            program_root[2],
-            program_root[3],
-            program_root[4],
-            program_root[5],
-            program_root[6],
-            program_root[7],
         );
     }
 }
 
-fn push_merkle_nodes(nodes: Vec<NodeData>, root: Poseidon2Digest, table: &mut MerkleTable) {
+fn push_merkle_nodes(nodes: Vec<NodeData>, role: u32, table: &mut MerkleTable) {
     for node in nodes {
         table.push(
             node.index,
@@ -441,14 +431,14 @@ fn push_merkle_nodes(nodes: Vec<NodeData>, root: Poseidon2Digest, table: &mut Me
             node.right.value[5],
             node.right.value[6],
             node.right.value[7],
-            node.cur.value[0],
-            node.cur.value[1],
-            node.cur.value[2],
-            node.cur.value[3],
-            node.cur.value[4],
-            node.cur.value[5],
-            node.cur.value[6],
-            node.cur.value[7],
+            node.cur[0],
+            node.cur[1],
+            node.cur[2],
+            node.cur[3],
+            node.cur[4],
+            node.cur[5],
+            node.cur[6],
+            node.cur[7],
             node.output_tail[0],
             node.output_tail[1],
             node.output_tail[2],
@@ -459,15 +449,7 @@ fn push_merkle_nodes(nodes: Vec<NodeData>, root: Poseidon2Digest, table: &mut Me
             node.output_tail[7],
             node.left.multiplicity,
             node.right.multiplicity,
-            node.cur.multiplicity,
-            root[0],
-            root[1],
-            root[2],
-            root[3],
-            root[4],
-            root[5],
-            root[6],
-            root[7],
+            role,
         );
     }
 }
@@ -500,7 +482,7 @@ pub(crate) fn finalize_commitments_with_role(
     memory: &Memory,
     layout: &MemoryLayout,
     role: SegmentRole,
-) -> Result<(), CommitmentError> {
+) -> Result<CommitmentRoots, CommitmentError> {
     // Create trace tables
     tracer.program = ProgramTable::new();
     tracer.memory = MemoryTable::new();
@@ -525,27 +507,21 @@ pub(crate) fn finalize_commitments_with_role(
         build_partial_merkle_tree(&rw_final_leaves, &mut tracer.poseidon2);
 
     // Create memory trace
-    push_memory_rows(
-        &mut tracer.memory,
-        &mem_entries,
-        rw_initial_root,
-        rw_final_root,
-    );
+    push_memory_rows(&mut tracer.memory, &mem_entries);
 
     // Create program trace
-    push_program_rows(
-        &mut tracer.program,
-        &program_rows,
-        &tracer.program_reads,
-        program_root,
-    );
+    push_program_rows(&mut tracer.program, &program_rows, &tracer.program_reads);
 
     // Create Merkle tree trace
-    push_merkle_nodes(rw_initial_nodes, rw_initial_root, &mut tracer.merkle);
-    push_merkle_nodes(rw_final_nodes, rw_final_root, &mut tracer.merkle);
-    push_merkle_nodes(program_nodes, program_root, &mut tracer.merkle);
+    push_merkle_nodes(rw_initial_nodes, INITIAL_MEMORY_ROLE, &mut tracer.merkle);
+    push_merkle_nodes(rw_final_nodes, FINAL_MEMORY_ROLE, &mut tracer.merkle);
+    push_merkle_nodes(program_nodes, PROGRAM_ROLE, &mut tracer.merkle);
 
-    Ok(())
+    Ok(CommitmentRoots {
+        program: program_root,
+        initial_rw: rw_initial_root,
+        final_rw: rw_final_root,
+    })
 }
 
 #[cfg(test)]
@@ -553,7 +529,7 @@ pub(crate) fn finalize_commitments(
     tracer: &mut Tracer,
     memory: &Memory,
     layout: &MemoryLayout,
-) -> Result<(), CommitmentError> {
+) -> Result<CommitmentRoots, CommitmentError> {
     finalize_commitments_with_role(tracer, memory, layout, SegmentRole::single())
 }
 
@@ -594,7 +570,7 @@ mod tests {
                     loaded.output_data_addr,
                     output_len,
                 );
-                super::finalize_commitments(&mut tracer, &mem, &layout)?;
+                let roots = super::finalize_commitments(&mut tracer, &mem, &layout)?;
                 return Ok(RunResult {
                     cycles: tracer.clock as u64,
                     initial_pc,
@@ -615,6 +591,7 @@ mod tests {
                     output_data_addr: loaded.output_data_addr,
                     output_end_addr: loaded.output_end_addr,
                     output_words,
+                    roots,
                     tracer,
                 });
             }
@@ -646,7 +623,7 @@ mod tests {
                     loaded.output_data_addr,
                     output_len,
                 );
-                super::finalize_commitments(&mut tracer, &mem, &layout)?;
+                let roots = super::finalize_commitments(&mut tracer, &mem, &layout)?;
                 return Ok(RunResult {
                     cycles: tracer.clock as u64,
                     initial_pc,
@@ -667,6 +644,7 @@ mod tests {
                     output_data_addr: loaded.output_data_addr,
                     output_end_addr: loaded.output_end_addr,
                     output_words,
+                    roots,
                     tracer,
                 });
             }
@@ -688,7 +666,7 @@ mod tests {
                     loaded.output_data_addr,
                     output_len,
                 );
-                super::finalize_commitments(&mut tracer, &mem, &layout)?;
+                let roots = super::finalize_commitments(&mut tracer, &mem, &layout)?;
                 return Ok(RunResult {
                     cycles: tracer.clock as u64,
                     initial_pc,
@@ -709,6 +687,7 @@ mod tests {
                     output_data_addr: loaded.output_data_addr,
                     output_end_addr: loaded.output_end_addr,
                     output_words,
+                    roots,
                     tracer,
                 });
             }

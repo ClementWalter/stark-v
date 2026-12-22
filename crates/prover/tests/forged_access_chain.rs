@@ -12,7 +12,7 @@ use air::trace::{Access, CLOCK_GAP_MAX_DELTA, MerkleTable, Poseidon2Table, acces
 use stwo::core::fields::m31::P;
 
 use forgery::{
-    FINAL, INITIAL, Verdict, commit_guest_run, final_in_place_addi, guest_run,
+    FINAL, INITIAL, PROGRAM, Verdict, commit_guest_run, final_in_place_addi, guest_run,
     load_ending_its_word, memory_leaves, program_leaves, prove_and_verify, push_tree,
     trace_journal,
 };
@@ -114,9 +114,9 @@ fn test_full_proof_rejects_a_committed_word_the_register_never_held() {
     let finals = memory_leaves(&run.tracer, FINAL);
     run.tracer.merkle = MerkleTable::new();
     run.tracer.poseidon2 = Poseidon2Table::new();
-    push_tree(&mut run.tracer, &program);
-    push_tree(&mut run.tracer, &initial);
-    push_tree(&mut run.tracer, &finals);
+    push_tree(&mut run.tracer, &program, PROGRAM);
+    push_tree(&mut run.tracer, &initial, INITIAL);
+    push_tree(&mut run.tracer, &finals, FINAL);
     let commit = &mut run.tracer.commit;
     let honest_clock_prev = commit.argument_clock_prev[0];
     let ecall_pc = commit.pc[0];
@@ -191,9 +191,9 @@ fn test_full_proof_accepts_the_commit_guest_with_retraced_permutations() {
     let finals = memory_leaves(&run.tracer, FINAL);
     run.tracer.merkle = MerkleTable::new();
     run.tracer.poseidon2 = Poseidon2Table::new();
-    push_tree(&mut run.tracer, &program);
-    push_tree(&mut run.tracer, &initial);
-    push_tree(&mut run.tracer, &finals);
+    push_tree(&mut run.tracer, &program, PROGRAM);
+    push_tree(&mut run.tracer, &initial, INITIAL);
+    push_tree(&mut run.tracer, &finals, FINAL);
     trace_journal(&mut run);
 
     let verdict = prove_and_verify(run);

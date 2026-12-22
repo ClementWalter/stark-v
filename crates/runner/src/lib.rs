@@ -34,7 +34,7 @@ pub(crate) fn get_or_decode(cache: &mut InstCache, mem: &Memory, pc: u32) -> Opt
 pub use air::MAX_TREE_HEIGHT;
 pub use air::instructions;
 pub use air::poseidon2;
-pub use commitment::{CommitmentError, SegmentRole};
+pub use commitment::{CommitmentError, CommitmentRoots, SegmentRole};
 pub use cpu::Cpu;
 pub use elf::{ElfError, load_elf};
 pub use execute::execute;
@@ -150,6 +150,8 @@ pub struct RunResult {
     pub output_end_addr: u32,
     /// Output words (length word + output data words).
     pub output_words: Vec<IoWord>,
+    /// Roots of the program and read-write memory commitment trees.
+    pub roots: CommitmentRoots,
     /// Execution trace for proving.
     pub tracer: Tracer,
 }
@@ -294,12 +296,14 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
                 is_first: segments.is_empty(),
                 is_last: false,
             };
-            commitment::finalize_commitments_with_role(&mut tracer, &mem, &layout, role)?;
+            let roots =
+                commitment::finalize_commitments_with_role(&mut tracer, &mem, &layout, role)?;
             ensure_finalized_segment_capacity(&tracer, segments.len(), max_rows)?;
             let finished = std::mem::take(&mut tracer);
             completed_cycles += finished.clock as u64;
             let mut result = make_run_result(
                 finished,
+                roots,
                 seg_initial_pc,
                 cpu.pc,
                 seg_initial_regs,
@@ -369,10 +373,11 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
         is_first: segments.is_empty(),
         is_last: true,
     };
-    commitment::finalize_commitments_with_role(&mut tracer, &mem, &layout, role)?;
+    let roots = commitment::finalize_commitments_with_role(&mut tracer, &mem, &layout, role)?;
     ensure_finalized_segment_capacity(&tracer, segments.len(), max_rows)?;
     let mut result = make_run_result(
         tracer,
+        roots,
         seg_initial_pc,
         final_pc,
         seg_initial_regs,
@@ -568,6 +573,7 @@ struct IoAddrs {
 #[allow(clippy::too_many_arguments)]
 fn make_run_result(
     tracer: Tracer,
+    roots: CommitmentRoots,
     initial_pc: u32,
     final_pc: u32,
     initial_regs: [u32; 32],
@@ -609,6 +615,7 @@ fn make_run_result(
         output_data_addr: io_addrs.output_data,
         output_end_addr: io_addrs.output_end,
         output_words,
+        roots,
         tracer,
     }
 }

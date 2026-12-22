@@ -7,14 +7,14 @@ use serde::{Deserialize, Serialize};
 use num_traits::One;
 use stwo::core::channel::Channel;
 use stwo::core::fields::FieldExpOps;
-use stwo::core::fields::m31::{M31, P as M31_P};
+use stwo::core::fields::m31::M31;
 use stwo::core::fields::qm31::QM31;
 use stwo_constraint_framework::Relation;
 
 use air::poseidon2::Poseidon2Digest;
 
 use crate::public_boundary::{
-    BoundaryClaim, Scalar, Sign, Tuple, Word, input_offset, visit_public_terms,
+    BoundaryClaim, RootClaim, Scalar, Sign, Tuple, Word, input_offset, visit_public_terms,
 };
 use crate::relations::Relations;
 
@@ -80,43 +80,6 @@ impl PublicData {
     pub fn new(run_result: &runner::RunResult) -> Self {
         let tracer = &run_result.tracer;
 
-        let program_root = tracer.program.root_0.first().map(|_| {
-            [
-                tracer.program.root_0[0],
-                tracer.program.root_1[0],
-                tracer.program.root_2[0],
-                tracer.program.root_3[0],
-                tracer.program.root_4[0],
-                tracer.program.root_5[0],
-                tracer.program.root_6[0],
-                tracer.program.root_7[0],
-            ]
-        });
-
-        let mut initial_rw_root = None;
-        let mut final_rw_root = None;
-        for (row, mult) in tracer.memory.multiplicity.iter().enumerate() {
-            let root = [
-                tracer.memory.root_0[row],
-                tracer.memory.root_1[row],
-                tracer.memory.root_2[row],
-                tracer.memory.root_3[row],
-                tracer.memory.root_4[row],
-                tracer.memory.root_5[row],
-                tracer.memory.root_6[row],
-                tracer.memory.root_7[row],
-            ];
-            if *mult == 1 && initial_rw_root.is_none() {
-                initial_rw_root = Some(root);
-            }
-            if *mult == M31_P - 1 && final_rw_root.is_none() {
-                final_rw_root = Some(root);
-            }
-            if initial_rw_root.is_some() && final_rw_root.is_some() {
-                break;
-            }
-        }
-
         let clock = u32::try_from(run_result.cycles).expect("cycles overflow u32");
         let input_words = pack_words(&run_result.input);
         let output_data_end = run_result
@@ -160,9 +123,9 @@ impl PublicData {
             journal_count: run_result.journal_count,
             journal_last_clock: run_result.journal_last_clock,
             reg_last_clock: tracer.reg_clock,
-            program_root,
-            initial_rw_root,
-            final_rw_root,
+            program_root: Some(run_result.roots.program),
+            initial_rw_root: Some(run_result.roots.initial_rw),
+            final_rw_root: Some(run_result.roots.final_rw),
             io_entries,
         }
     }
@@ -262,11 +225,9 @@ impl BoundaryClaim for PublicData {
         self.final_public_io_state.map(M31::from)
     }
 
-    fn roots(&self) -> impl Iterator<Item = (M31, [M31; 8])> {
+    fn roots(&self) -> [Option<RootClaim<M31>>; 3] {
         [self.program_root, self.initial_rw_root, self.final_rw_root]
-            .into_iter()
-            .flatten()
-            .map(|words| (M31::one(), words.map(M31::from)))
+            .map(|root| root.map(|words| (M31::one(), words.map(M31::from))))
     }
 
     fn inputs(&self) -> impl Iterator<Item = (M31, M31)> {
@@ -304,6 +265,7 @@ fn pack_words(bytes: &[u8]) -> Vec<u32> {
 mod tests {
     use super::*;
     use crate::relations::Relations;
+    use air::trees::{FINAL_MEMORY_ROLE, INITIAL_MEMORY_ROLE};
     use num_traits::Zero;
     use runner::{IoWord, RunResult, Tracer};
     use stwo::core::channel::Blake2sChannel;
@@ -370,6 +332,7 @@ mod tests {
                     value: u32::from_le_bytes([1, 2, 3, 4]),
                 },
             ],
+            roots: Default::default(),
             tracer,
         }
     }
@@ -451,5 +414,20 @@ mod tests {
         right.program_root.as_mut().expect("root is present")[7] = 1;
 
         assert_ne!(left.logup_sum(&relations), right.logup_sum(&relations));
+    }
+
+    #[test]
+    fn a_missing_root_does_not_shift_the_roles_of_the_others() {
+        let mut claim = empty_public_data();
+        claim.initial_rw_root = Some([0; 8]);
+        claim.final_rw_root = Some([0; 8]);
+        let mut roles = Vec::new();
+        let Ok(()) = visit_public_terms(&claim, |_, _, tuple| {
+            if let Tuple::Merkle(values) = tuple {
+                roles.push(values[10].0);
+            }
+            Ok(())
+        });
+        assert_eq!(roles, [INITIAL_MEMORY_ROLE, FINAL_MEMORY_ROLE]);
     }
 }

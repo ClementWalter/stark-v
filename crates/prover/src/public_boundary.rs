@@ -4,6 +4,7 @@
 //! limbs and presence bits for every slot of a fixed-capacity claim.
 
 use air::relations::relation_types::{journal, memory_access, merkle, registers_state};
+use air::trees::{FINAL_MEMORY_ROLE, INITIAL_MEMORY_ROLE, PROGRAM_ROLE};
 use stwo::core::fields::m31::M31;
 
 #[derive(Clone, Copy)]
@@ -30,6 +31,9 @@ pub enum Word {
     Output(usize),
 }
 
+/// Presence bit and digest words of one tree root.
+pub type RootClaim<V> = (V, [V; 8]);
+
 /// A missing native root is skipped. A padded circuit slot carries its mask.
 pub trait BoundaryClaim {
     type Value: Clone + From<M31> + core::ops::Add<Output = Self::Value>;
@@ -39,7 +43,9 @@ pub trait BoundaryClaim {
     fn bytes(&self, word: Word) -> Result<[Self::Value; 4], Self::Error>;
     fn initial_journal(&self) -> [Self::Value; 8];
     fn final_journal(&self) -> [Self::Value; 8];
-    fn roots(&self) -> impl Iterator<Item = (Self::Value, [Self::Value; 8])>;
+    /// Program, initial memory and final memory roots. Slots are fixed because
+    /// each one selects the role of its tree.
+    fn roots(&self) -> [Option<RootClaim<Self::Value>>; 3];
     fn inputs(&self) -> impl Iterator<Item = (Self::Value, Self::Value)>;
     fn outputs(&self) -> impl Iterator<Item = Self::Value>;
 }
@@ -104,10 +110,15 @@ pub fn visit_public_terms<C: BoundaryClaim>(
         Registers([claim.scalar(FinalPc), claim.scalar(Clock) + constant(1)]),
     )?;
 
-    for (present, root) in claim.roots() {
-        // At depth zero the node value is the root itself.
-        let mut tuple = core::array::from_fn(|_| constant(0));
-        tuple[2..].clone_from_slice([root.clone(), root].as_flattened());
+    let roles = [PROGRAM_ROLE, INITIAL_MEMORY_ROLE, FINAL_MEMORY_ROLE];
+    for (root, role) in claim.roots().into_iter().zip(roles) {
+        let Some((present, [a, b, c, d, e, f, g, h])) = root else {
+            continue;
+        };
+        // The root is the node at index zero and depth zero of its tree.
+        let index = constant(0);
+        let depth = constant(0);
+        let tuple = [index, depth, a, b, c, d, e, f, g, h, constant(role)];
         emit(Positive, Some(present), Merkle(tuple))?;
     }
 
