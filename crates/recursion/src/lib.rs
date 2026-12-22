@@ -96,9 +96,13 @@ pub use qm31_mul::Qm31MulTable;
 #[cfg(test)]
 mod fri_verifier_binding_tests;
 #[cfg(test)]
+mod padding_analysis;
+#[cfg(test)]
 mod private_wires;
 #[cfg(test)]
 mod recursion_root_tests;
+#[cfg(test)]
+mod schedule_padding_tests;
 #[cfg(test)]
 pub(crate) mod test_fixtures;
 #[cfg(test)]

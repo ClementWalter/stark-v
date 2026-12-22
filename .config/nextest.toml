@@ -15,8 +15,9 @@ test-group = 'heavy-proofs'
 [profile.ci]
 default-filter = 'not (test(recursive_proof::tests::) | test(tree::tests::) | test(root::tests::) | test(segment_leaf::tests::))'
 
+# The fixed-table padding check peaks at 3 GiB (measured).
 # Universal-witness assembly tests peak at 6-9 GiB each (measured); reserving
 # every worker slot runs each one alone so two spikes never share the runner.
 [[profile.ci.overrides]]
-filter = 'test(universal_witness::tests::)'
+filter = 'test(universal_witness::tests::) | test(schedule_padding_tests::)'
 threads-required = "num-cpus"
