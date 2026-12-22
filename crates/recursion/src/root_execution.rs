@@ -259,6 +259,64 @@ mod tests {
         assert_eq!(honest.check(), Err(expected.to_owned()));
     }
 
+    /// A root whose statement commits to the received public words themselves.
+    fn root_over_public_words(change: fn(&mut IoEntries)) -> Received {
+        let elf = guest_elf("input_len_echo");
+        let run = run_with_input(&elf, &[7; 5], 10_000_000).expect("guest halts");
+        let mut data = PublicData::new(&run).expect("run has public data");
+        change(&mut data.io_entries);
+        let profile = frozen_protocol_profile().expect("frozen profile is valid");
+        let job = execution_job(
+            &profile,
+            std::slice::from_ref(&data),
+            run.cycles,
+            1,
+            RecursionPreprocessedRoot::default(),
+        )
+        .expect("the claim has a statement");
+        Received {
+            execution: *job.complete(),
+            program: ProgramCommitment::from_elf(&elf).expect("guest ELF is a program"),
+            io: data.io_entries,
+            halt_flag: run.halt_flag,
+            profile,
+        }
+    }
+
+    #[test]
+    fn a_root_over_honest_public_words_is_accepted() {
+        assert!(root_over_public_words(|_| ()).check().is_ok());
+    }
+
+    #[rstest]
+    #[case::nonzero_padding(|io: &mut IoEntries| io.input_words[2] |= 1 << 8)]
+    #[case::another_length_word(|io: &mut IoEntries| io.input_words[0] = 6)]
+    #[case::no_length_word(|io: &mut IoEntries| {
+        io.input_len = 0;
+        io.input_words.clear();
+    })]
+    fn a_root_over_malformed_input_words_is_rejected(#[case] change: fn(&mut IoEntries)) {
+        assert_eq!(
+            root_over_public_words(change)
+                .check()
+                .map(|execution| execution.halt),
+            Err("public input words do not encode the claimed input length".to_owned())
+        );
+    }
+
+    #[rstest]
+    #[case::another_length_word(|io: &mut IoEntries| io.output_words[0].value += 4)]
+    #[case::no_data_word(|io: &mut IoEntries| io.output_words.truncate(1))]
+    #[case::moved_data_word(|io: &mut IoEntries| io.output_words[1].addr += 4)]
+    fn a_root_over_malformed_output_words_is_rejected(#[case] change: fn(&mut IoEntries)) {
+        assert_eq!(
+            root_over_public_words(change)
+                .check()
+                .map(|execution| execution.halt),
+            Err("public output words do not encode the claimed output length".to_owned())
+        );
+    }
+
     #[rstest]
     fn an_opening_of_another_memory_does_not_raise_the_flag(mut honest: Received) {
         honest.halt_flag = fib(6).halt_flag;

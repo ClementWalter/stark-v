@@ -234,4 +234,73 @@ mod tests {
         let error = check_io_memory(&loaded).expect_err("the IO memory is unsupported");
         assert_eq!(error.to_string(), expected);
     }
+
+    const LOOP_PC: u32 = 0x400;
+
+    /// Commitment of a program that holds `word` at `LOOP_PC`.
+    fn program_with(word: u32) -> ProgramCommitment {
+        let instruction = DecodedInst::decode(word).expect("the word is an instruction");
+        ProgramCommitment {
+            program_root: [0; 8],
+            initial_rw_root: [0; 8],
+            initial_pc: LOOP_PC,
+            initial_regs: [0; 32],
+            initial_public_io_state: [0; 8],
+            io: IoLayout {
+                input_len_addr: 0x2000,
+                input_end: 0x200c,
+                output_len_addr: 0x2010,
+                output_data_addr: 0x2014,
+                output_end_addr: 0x2020,
+                halt_flag_addr: 0x200c,
+            },
+            text: [(LOOP_PC, instruction)].into_iter().collect(),
+        }
+    }
+
+    fn registers(x1: u32, x2: u32) -> [u32; 32] {
+        let mut registers = [0; 32];
+        (registers[1], registers[2]) = (x1, x2);
+        registers
+    }
+
+    #[rstest]
+    // jal x0, 0
+    #[case::jump_to_itself(0x0000_006f, registers(0, 0), true)]
+    // jal x0, 8
+    #[case::jump_elsewhere(0x0080_006f, registers(0, 0), false)]
+    // beq x1, x2, 0
+    #[case::taken_branch_to_itself(0x0020_8063, registers(7, 7), true)]
+    #[case::branch_falling_through(0x0020_8063, registers(7, 8), false)]
+    // jalr x0, 0(x1)
+    #[case::indirect_jump_to_itself(0x0000_8067, registers(LOOP_PC, 0), true)]
+    #[case::indirect_jump_elsewhere(0x0000_8067, registers(LOOP_PC + 4, 0), false)]
+    // jalr x1, 0(x1): the next step jumps to the link address.
+    #[case::linking_jump_that_moves_its_base(0x0000_80e7, registers(LOOP_PC, 0), false)]
+    // addi x0, x0, 0
+    #[case::not_a_jump(0x0000_0013, registers(0, 0), false)]
+    fn only_a_state_that_cannot_change_is_a_self_loop(
+        #[case] word: u32,
+        #[case] registers: [u32; 32],
+        #[case] expected: bool,
+    ) {
+        assert_eq!(
+            program_with(word).is_self_loop(LOOP_PC, &registers),
+            expected
+        );
+    }
+
+    #[rstest]
+    #[case::lowered(0, false)]
+    #[case::raised(1, true)]
+    #[case::another_nonzero_value(0x100, true)]
+    fn a_flag_that_opens_is_raised_only_when_nonzero(#[case] value: u32, #[case] expected: bool) {
+        let program = program_with(0x0000_006f);
+        let flag = program.io.halt_flag_addr;
+        let mut leaves = FxHashMap::default();
+        insert_word_leaves(&mut leaves, flag, value);
+        let (nodes, root) = build_partial_merkle_tree(&leaves, &mut Poseidon2Table::new());
+        let opening = WordOpening::from_nodes(&nodes, flag, value).expect("the tree has the word");
+        assert_eq!(program.halt_flag_is_raised(&root, &opening), expected);
+    }
 }

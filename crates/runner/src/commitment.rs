@@ -337,7 +337,7 @@ pub struct WordOpening {
 const WORD_DEPTH: u32 = MAX_TREE_HEIGHT - 3;
 
 impl WordOpening {
-    fn from_nodes(nodes: &[NodeData], addr: u32, value: u32) -> Option<Self> {
+    pub(crate) fn from_nodes(nodes: &[NodeData], addr: u32, value: u32) -> Option<Self> {
         let by_position: FxHashMap<(u32, u32), &NodeData> = nodes
             .iter()
             .map(|node| ((node.depth, node.index), node))
