@@ -111,6 +111,29 @@ memory argument rules this out because every row moves strictly forward in time:
 
 Each link therefore increases an integer, and no cycle exists.
 
+## Why the trees hold exactly the committed state
+
+The program, initial memory and final memory trees share the `merkle` relation.
+Every claim carries the role of its tree: 0, 1 and -1. Program rows open role 0
+only, so an instruction cannot come from a memory tree.
+
+- The only claims without a parent are the three public roots. An enabled
+  `merkle` row consumes the claim of its parent and emits each child claim at
+  most once. A disabled row emits nothing. By induction from the root, each tree
+  has at most one claim per position, so an address is opened at most once per
+  tree. In an honest trace every child multiplicity is already 0 or 1.
+- A child that no row opens is reported under role 2, with its position and
+  digest: added by the initial tree, removed by the final one. These claims
+  cancel only when both trees skip the same positions with the same digests. The
+  final root therefore equals the initial root everywhere outside the opened
+  addresses.
+- A memory row either moves its word (multiplicity equal to its role) or only
+  opens its leaves (multiplicity 0). The second kind stands for a public input
+  word in the initial tree or a public output word in the final tree, and its
+  leaves are zero. The initial root of a segment is thus independent of the
+  public input.
+- Initial words are emitted at clock zero, before the first access.
+
 ## Single-source requirement
 
 AIR, witness generation, column layout, and interaction-trace registration must

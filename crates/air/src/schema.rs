@@ -194,14 +194,23 @@ stwo_macros::define_air! {
             committed: {
                 addr, clock,
                 value_0, value_1, value_2, value_3,
-                multiplicity,
+                multiplicity, role,
             },
             constraints: {
-                // multiplicity is -1 (final state emission), 0 (padding), or 1
-                // (initial state consumption).
-                multiplicity * (multiplicity * multiplicity - 1),
-                // Only a row that opens its leaves touches the memory state.
-                multiplicity * (1 - enabler),
+                // An enabled row opens a word of the initial (role 1) or final
+                // (role -1) tree. A disabled row has role 0.
+                role * role - enabler,
+                // A row emits an initial word, consumes a final one, or only
+                // opens its leaves.
+                multiplicity * (multiplicity - role),
+                // A row that only opens its leaves stands for a public input
+                // or output word, whose leaves are zero.
+                (role - multiplicity) * value_0,
+                (role - multiplicity) * value_1,
+                (role - multiplicity) * value_2,
+                (role - multiplicity) * value_3,
+                // Initial words are emitted at clock zero.
+                multiplicity * (role + 1) * clock,
             },
             lookups: {
                 // Committed memory words are bytes.
@@ -210,23 +219,22 @@ stwo_macros::define_air! {
                 // Anchor the boundary memory state (RW_AS = 1): +1 emits the
                 // initial value, -1 consumes the final one.
                 multiplicity * memory_access(1, addr, clock, value_0, value_1, value_2, value_3),
-                // The four word limbs are leaves of the memory tree whose role
-                // is the row's multiplicity.
+                // The four word limbs are leaves of the row's memory tree.
                 -enabler * merkle(
                     addr, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_0, 0, 0, 0, 0, 0, 0, 0, multiplicity,
+                    value_0, 0, 0, 0, 0, 0, 0, 0, role,
                 ),
                 -enabler * merkle(
                     addr + 1, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_1, 0, 0, 0, 0, 0, 0, 0, multiplicity,
+                    value_1, 0, 0, 0, 0, 0, 0, 0, role,
                 ),
                 -enabler * merkle(
                     addr + 2, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_2, 0, 0, 0, 0, 0, 0, 0, multiplicity,
+                    value_2, 0, 0, 0, 0, 0, 0, 0, role,
                 ),
                 -enabler * merkle(
                     addr + 3, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_3, 0, 0, 0, 0, 0, 0, 0, multiplicity,
+                    value_3, 0, 0, 0, 0, 0, 0, 0, role,
                 ),
             },
         },
@@ -271,6 +279,19 @@ stwo_macros::define_air! {
                     index * inv(2), depth - 1,
                     cur_0, cur_1, cur_2, cur_3, cur_4, cur_5, cur_6, cur_7,
                     role,
+                ),
+                // A child that no row opens is reported under role 2: added
+                // by the initial tree, removed by the final one. The two trees
+                // therefore skip the same subtrees with the same digests.
+                role * (enabler - lhs_mult) * merkle(
+                    index, depth,
+                    lhs_0, lhs_1, lhs_2, lhs_3, lhs_4, lhs_5, lhs_6, lhs_7,
+                    2,
+                ),
+                role * (enabler - rhs_mult) * merkle(
+                    index + 1, depth,
+                    rhs_0, rhs_1, rhs_2, rhs_3, rhs_4, rhs_5, rhs_6, rhs_7,
+                    2,
                 ),
                 // Bind both children and the complete permutation output in
                 // one relation entry so no output limb can be spliced from a

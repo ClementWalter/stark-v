@@ -3,7 +3,8 @@
 //!
 //! Each forgery detaches one access from that chain. The register and journal
 //! forgeries then prove a public value the execution never produced. The load
-//! and the COMMIT selector are only detached. The last two tests prove the same runs without a
+//! and the COMMIT selector are only detached, and the initial memory word is
+//! only moved in time. The last two tests prove the same runs without a
 //! forgery.
 
 mod forgery;
@@ -12,8 +13,8 @@ use air::trace::{Access, CLOCK_GAP_MAX_DELTA, MerkleTable, Poseidon2Table, acces
 use stwo::core::fields::m31::P;
 
 use forgery::{
-    FINAL, INITIAL, PROGRAM, Verdict, commit_guest_run, final_in_place_addi, guest_run,
-    load_ending_its_word, memory_leaves, program_leaves, prove_and_verify, push_tree,
+    FINAL, INITIAL, PROGRAM, Verdict, accessed_word, commit_guest_run, final_in_place_addi,
+    guest_run, load_ending_its_word, memory_leaves, program_leaves, prove_and_verify, push_tree,
     trace_journal,
 };
 
@@ -169,6 +170,46 @@ fn test_full_proof_rejects_a_load_linked_to_itself() {
     let verdict = prove_and_verify(run);
 
     assert_eq!(verdict, Verdict::LookupsDoNotCancel);
+}
+
+/// The initial word of a memory address may carry any clock, so it can join
+/// the chain of its address after the execution has started.
+#[test]
+fn test_full_proof_rejects_an_initial_memory_word_dated_after_the_start() {
+    let mut run = guest_run();
+    let table = &run.tracer.load_store;
+    let first_touch = (0..table.clock.len())
+        .find(|&row| {
+            let stores =
+                table.opcode_sb_flag[row] + table.opcode_sh_flag[row] + table.opcode_sw_flag[row];
+            let clock_prev = if stores == 1 {
+                table.destination_clock_prev[row]
+            } else {
+                table.source_clock_prev[row]
+            };
+            clock_prev == 0 && table.clock[row] > 0
+        })
+        .expect("a first load or store of a memory word after clock 0");
+    let address = accessed_word(&run, first_touch);
+    let table = &mut run.tracer.load_store;
+    if table.opcode_sb_flag[first_touch]
+        + table.opcode_sh_flag[first_touch]
+        + table.opcode_sw_flag[first_touch]
+        == 1
+    {
+        table.destination_clock_prev[first_touch] = 1;
+    } else {
+        table.source_clock_prev[first_touch] = 1;
+    }
+    let memory = &mut run.tracer.memory;
+    let initial_word = (0..memory.addr.len())
+        .find(|&row| memory.addr[row] == address && memory.multiplicity[row] == INITIAL)
+        .expect("the initial word of the touched address");
+    memory.clock[initial_word] = 1;
+
+    let verdict = prove_and_verify(run);
+
+    assert_eq!(verdict, Verdict::ConstraintsNotSatisfied);
 }
 
 /// The guest run the register forgeries start from is accepted as it is.

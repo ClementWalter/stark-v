@@ -184,17 +184,29 @@ struct MemoryCommitmentEntry {
     initial_word: u32,
     final_word: u32,
     final_clock: u32,
-    include_initial: bool,
-    include_final: bool,
+    /// The word is a public input, so its initial leaves are zero.
+    public_input: bool,
+    /// The word is a public output, so its final leaves are zero.
+    public_output: bool,
 }
 
 impl MemoryCommitmentEntry {
-    fn initial_bytes(self) -> [u8; 4] {
-        self.initial_word.to_le_bytes()
+    /// Word held by the initial tree.
+    fn initial_leaf_word(self) -> u32 {
+        if self.public_input {
+            0
+        } else {
+            self.initial_word
+        }
     }
 
-    fn final_bytes(self) -> [u8; 4] {
-        self.final_word.to_le_bytes()
+    /// Word held by the final tree.
+    fn final_leaf_word(self) -> u32 {
+        if self.public_output {
+            0
+        } else {
+            self.final_word
+        }
     }
 }
 
@@ -332,31 +344,21 @@ fn collect_memory_commitment(
         let is_input = role.is_first && layout.is_input_addr(addr);
         let is_public_output = role.is_last && layout.is_public_output_addr(addr, output_len);
         let final_clock = tracer.mem_clock.get(&addr).copied().unwrap_or(0);
-        let accessed = final_clock > 0;
-        let include_initial = !is_input;
-        let include_final = if is_input {
-            accessed
-        } else {
-            !is_public_output
-        };
         let final_word = memory.read_u32(addr);
         let initial_word = tracer.mem_initial.get(&addr).copied().unwrap_or(final_word);
 
-        if include_initial {
-            insert_word_leaves(&mut rw_initial_leaves, addr, initial_word);
-        }
-        if include_final {
-            insert_word_leaves(&mut rw_final_leaves, addr, final_word);
-        }
-
-        entries.push(MemoryCommitmentEntry {
+        let entry = MemoryCommitmentEntry {
             addr,
             initial_word,
             final_word,
             final_clock,
-            include_initial,
-            include_final,
-        });
+            public_input: is_input,
+            public_output: is_public_output,
+        };
+        // Both trees open every address, so they skip the same subtrees.
+        insert_word_leaves(&mut rw_initial_leaves, addr, entry.initial_leaf_word());
+        insert_word_leaves(&mut rw_final_leaves, addr, entry.final_leaf_word());
+        entries.push(entry);
     }
 
     (entries, rw_initial_leaves, rw_final_leaves)
@@ -364,31 +366,41 @@ fn collect_memory_commitment(
 
 fn push_memory_rows(table: &mut MemoryTable, entries: &[MemoryCommitmentEntry]) {
     for entry in entries {
-        if entry.include_initial {
-            let bytes = entry.initial_bytes();
-            table.push(
-                entry.addr,
-                0,
-                bytes[0] as u32,
-                bytes[1] as u32,
-                bytes[2] as u32,
-                bytes[3] as u32,
-                INITIAL_MEMORY_ROLE,
-            );
-        }
+        // Public terms emit the input words and consume the output words, so
+        // their rows only open leaves.
+        let initial_multiplicity = if entry.public_input {
+            0
+        } else {
+            INITIAL_MEMORY_ROLE
+        };
+        let [a, b, c, d] = entry.initial_leaf_word().to_le_bytes().map(u32::from);
+        table.push(
+            entry.addr,
+            0,
+            a,
+            b,
+            c,
+            d,
+            initial_multiplicity,
+            INITIAL_MEMORY_ROLE,
+        );
 
-        if entry.include_final {
-            let bytes = entry.final_bytes();
-            table.push(
-                entry.addr,
-                entry.final_clock,
-                bytes[0] as u32,
-                bytes[1] as u32,
-                bytes[2] as u32,
-                bytes[3] as u32,
-                FINAL_MEMORY_ROLE,
-            );
-        }
+        let final_multiplicity = if entry.public_output {
+            0
+        } else {
+            FINAL_MEMORY_ROLE
+        };
+        let [a, b, c, d] = entry.final_leaf_word().to_le_bytes().map(u32::from);
+        table.push(
+            entry.addr,
+            entry.final_clock,
+            a,
+            b,
+            c,
+            d,
+            final_multiplicity,
+            FINAL_MEMORY_ROLE,
+        );
     }
 }
 

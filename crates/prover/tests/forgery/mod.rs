@@ -255,12 +255,12 @@ pub fn program_leaves(tracer: &Tracer) -> Leaves {
     leaves
 }
 
-/// The leaves opened by the memory rows of one multiplicity.
-pub fn memory_leaves(tracer: &Tracer, multiplicity: u32) -> Leaves {
+/// The leaves opened by the memory rows of one tree.
+pub fn memory_leaves(tracer: &Tracer, role: u32) -> Leaves {
     let memory = &tracer.memory;
     let mut leaves = Leaves::new();
     for row in 0..memory.addr.len() {
-        if memory.multiplicity[row] != multiplicity {
+        if memory.role[row] != role {
             continue;
         }
         let word = [

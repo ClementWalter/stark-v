@@ -85,11 +85,11 @@ pub const VM_DYNAMIC_COMPONENT_LOG_SIZE: u32 = 6;
 /// these tables require more rows than its instruction tables.
 pub const VM_COMMITMENT_COMPONENT_LOG_SIZE: u32 = 11;
 /// VM table count compiled from the checked-in component roster.
-pub const VM_TABLE_COUNT: usize = 1802;
+pub const VM_TABLE_COUNT: usize = 1807;
 /// VM OODS samples compiled from the checked-in component roster.
-pub const VM_SAMPLED_VALUE_COUNT: usize = 1910;
+pub const VM_SAMPLED_VALUE_COUNT: usize = 1915;
 /// VM AIR constraints compiled from the checked-in component roster.
-pub const VM_AIR_INSTRUCTION_COUNT: usize = 767;
+pub const VM_AIR_INSTRUCTION_COUNT: usize = 773;
 /// VM preprocessing columns in canonical commitment order.
 pub const VM_PREPROCESSED_COLUMN_COUNT: usize = 14;
 /// Flat authenticated VM values across every raw query.
@@ -899,7 +899,7 @@ mod tests {
         ];
         assert_eq!(
             actual,
-            [1802, 4, 1910, 20, 767, 14, 2221, 4, 2365, 22, 1319, 587, 36]
+            [1807, 4, 1915, 20, 773, 14, 2221, 4, 2365, 22, 1319, 587, 36]
         );
     }
 
