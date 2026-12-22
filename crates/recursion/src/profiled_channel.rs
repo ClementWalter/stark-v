@@ -19,7 +19,7 @@ use crate::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use crate::protocol::CanonicalWords;
 use crate::statement::SpanStatement;
 use crate::transcript::{NativeTranscriptBackend, TranscriptError, TranscriptKernel};
-use crate::transcript_program::operation_header;
+use crate::transcript_program::{TranscriptEffect, operation_header};
 
 const DRAW_WORD_COUNT: usize = 8;
 
@@ -33,31 +33,13 @@ pub struct ProfiledPoseidon2M31Channel {
 }
 
 impl ProfiledPoseidon2M31Channel {
-    /// Initializes the fixed prefix known before the first trace commitment.
+    /// Initializes the fixed prefix of one VM constituent proof.
     pub fn for_vm_proof(
         plan: &VerifierControlPlan,
         protocol_id: ProtocolId,
         statement: &SpanStatement,
     ) -> Result<Self, ProfiledChannelError> {
-        if plan.schema() != VerifierSchema::Vm {
-            return Err(ProfiledChannelError::SchemaMismatch {
-                expected: VerifierSchema::Vm,
-                actual: plan.schema(),
-            });
-        }
-        let mut channel = Self {
-            kernel: TranscriptKernel::default(),
-            plan: Some(plan.clone()),
-            next_sequence: 0,
-            draws: Vec::new(),
-        };
-        channel.consume_exact_mix(VerifierStep::BindProtocol, protocol_id.digest().words())?;
-        channel.consume_exact_mix(VerifierStep::BindStatement, &statement.canonical_words())?;
-        channel.consume_exact_mix(
-            VerifierStep::BindPcsParameters,
-            &plan.pcs_parameters().canonical_words(),
-        )?;
-        Ok(channel)
+        Self::for_schema(VerifierSchema::Vm, plan, protocol_id, statement)
     }
 
     /// Initializes the fixed prefix of one universal recursion proof.
@@ -66,25 +48,7 @@ impl ProfiledPoseidon2M31Channel {
         protocol_id: ProtocolId,
         statement: &SpanStatement,
     ) -> Result<Self, ProfiledChannelError> {
-        if plan.schema() != VerifierSchema::Recursion {
-            return Err(ProfiledChannelError::SchemaMismatch {
-                expected: VerifierSchema::Recursion,
-                actual: plan.schema(),
-            });
-        }
-        let mut channel = Self {
-            kernel: TranscriptKernel::default(),
-            plan: Some(plan.clone()),
-            next_sequence: 0,
-            draws: Vec::new(),
-        };
-        channel.consume_exact_mix(VerifierStep::BindProtocol, protocol_id.digest().words())?;
-        channel.consume_exact_mix(VerifierStep::BindStatement, &statement.canonical_words())?;
-        channel.consume_exact_mix(
-            VerifierStep::BindPcsParameters,
-            &plan.pcs_parameters().canonical_words(),
-        )?;
-        Ok(channel)
+        Self::for_schema(VerifierSchema::Recursion, plan, protocol_id, statement)
     }
 
     /// Initializes the fixed prefix of one standalone Poseidon2 proof.
@@ -93,17 +57,25 @@ impl ProfiledPoseidon2M31Channel {
         protocol_id: ProtocolId,
         statement: &SpanStatement,
     ) -> Result<Self, ProfiledChannelError> {
-        if plan.schema() != VerifierSchema::Poseidon2 {
+        Self::for_schema(VerifierSchema::Poseidon2, plan, protocol_id, statement)
+    }
+
+    /// Binds everything known before the first trace commitment.
+    fn for_schema(
+        expected: VerifierSchema,
+        plan: &VerifierControlPlan,
+        protocol_id: ProtocolId,
+        statement: &SpanStatement,
+    ) -> Result<Self, ProfiledChannelError> {
+        if plan.schema() != expected {
             return Err(ProfiledChannelError::SchemaMismatch {
-                expected: VerifierSchema::Poseidon2,
+                expected,
                 actual: plan.schema(),
             });
         }
         let mut channel = Self {
-            kernel: TranscriptKernel::default(),
             plan: Some(plan.clone()),
-            next_sequence: 0,
-            draws: Vec::new(),
+            ..Self::default()
         };
         channel.consume_exact_mix(VerifierStep::BindProtocol, protocol_id.digest().words())?;
         channel.consume_exact_mix(VerifierStep::BindStatement, &statement.canonical_words())?;
@@ -239,16 +211,7 @@ impl ProfiledPoseidon2M31Channel {
 
     fn consume_draw(&mut self) -> Result<[M31Word; DRAW_WORD_COUNT], ProfiledChannelError> {
         let (sequence, step) = self.next_transcript_step()?;
-        if !matches!(
-            step,
-            VerifierStep::DrawInteractionSeed
-                | VerifierStep::DrawRelationChallenge { .. }
-                | VerifierStep::DrawCompositionRandomness
-                | VerifierStep::DrawOodsPoint
-                | VerifierStep::DrawDeepRandomness
-                | VerifierStep::DrawFriAlpha { .. }
-                | VerifierStep::DrawQueryBlock { .. }
-        ) {
+        if step.transcript_effect() != Some(TranscriptEffect::Draw) {
             return Err(self.unexpected("randomness draw", step));
         }
         let header = operation_header(sequence, step).map_err(ProfiledChannelError::Program)?;

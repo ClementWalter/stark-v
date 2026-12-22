@@ -168,6 +168,35 @@ global LogUp sum across the complete roster. The outer proof carries the same
 component claims and public terms, and verification recomputes the public
 relation sum before accepting the STWO proof.
 
+### Transcript schedule
+
+The transcript order of a recursion-targeted proof has one typed source, the
+`VerifierStep` list that `VerifierControlPlan` builds in `kernel.rs`. Two
+consumers run it and one is checked against it:
+
+- `transcript_program.rs` loops over the steps, so the fixed executor and the
+  recorded witness cannot hold an order of their own;
+- the transcript AIR preprocesses the same steps through the trusted layout;
+- `ProfiledPoseidon2M31Channel` pops the next step on every STWO commitment,
+  mix, draw, and proof of work. Host code that runs an operation early, late,
+  twice, or not at all is rejected, and `finish` rejects a skipped tail.
+
+The host functions in `prover.rs`, `verifier.rs`, `poseidon2_precompile.rs`, and
+`recursive_proof.rs` stay sequential code instead of a loop over that list:
+
+- between two transcript operations they run work whose inputs and outputs have
+  different types at each phase: committing a tree, grinding, drawing relations,
+  then generating the interaction trace under those relations. A generic driver
+  would need one callback per phase, which is the same code split into more
+  pieces, and it would turn values that ownership guarantees today, such as the
+  drawn relations, into optional state;
+- STWO owns everything from the composition draw to the query draws inside
+  `prove_ex` and `verify`, so a driver could cover only the prefix;
+- the VM and Poseidon2 transcripts interleave at the joint interaction seeds, so
+  they are two schedules that meet, not one list;
+- the ordinary public prover keeps its own transcript. `VmClaimTranscript` is
+  the only point where the two claim phases differ.
+
 ## Soundness invariants
 
 The finished system must preserve all of these properties:
