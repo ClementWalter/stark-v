@@ -26,8 +26,9 @@ use super::relation_challenge_air::VM_PUBLIC_LOGUP_CHALLENGE_SCOPE;
 use super::transcript_payload_air::VerifierInputKind;
 use super::vm_public_claim::{VmPublicClaimWordKind, canonical_vm_public_claim_word_kinds};
 use super::vm_public_claim_input_air::VM_PUBLIC_LOGUP_SCOPE;
-use super::vm_public_logup_circuit::{VmPublicLogupCircuit, VmPublicLogupInputSource};
+use super::vm_public_logup_circuit::VmPublicLogupCircuit;
 use super::wire::ProofKind;
+use crate::verifier_circuit::InputSource;
 
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
@@ -90,31 +91,19 @@ impl VmPublicLogupInputPreprocessed {
                     use_count,
                 }
             })?;
-            let source_index = validate_source(
+            validate_source(
                 binding.source,
                 &claim_kinds,
                 reference.claimed_sum_count(),
                 &mut selector_count,
             )?;
-            let mut fixed = VmPublicLogupInputFixedRow {
+            let fixed = VmPublicLogupInputFixedRow {
                 row_mask: 1,
                 circuit_id,
                 node_id: binding.node_id,
                 use_count,
-                source_index,
-                ..Default::default()
+                ..binding.source.source_row()
             };
-            let source_mask = match binding.source {
-                VmPublicLogupInputSource::ClaimWord { .. } => &mut fixed.claim_word_mask,
-                VmPublicLogupInputSource::ClaimByte { .. } => &mut fixed.claim_byte_mask,
-                VmPublicLogupInputSource::RelationChallengeWord { .. } => &mut fixed.challenge_mask,
-                VmPublicLogupInputSource::ClaimedSumWord { .. } => &mut fixed.claimed_sum_mask,
-                VmPublicLogupInputSource::SharedRelationSumWord { .. } => {
-                    &mut fixed.shared_relation_sum_mask
-                }
-                VmPublicLogupInputSource::SegmentSelector => &mut fixed.selector_mask,
-            };
-            *source_mask = 1;
             rows.push(CircuitInputRow {
                 fixed,
                 source: binding.source,
@@ -169,11 +158,11 @@ fn validate_source(
     claim_kinds: &[VmPublicClaimWordKind],
     claimed_sum_count: u32,
     selector_count: &mut usize,
-) -> Result<[u32; 2], VmPublicLogupInputError> {
+) -> Result<(), VmPublicLogupInputError> {
     match source {
         VmPublicLogupInputSource::ClaimWord { index } => {
             require_claim_index(claim_kinds, index)?;
-            Ok([index, 0])
+            Ok(())
         }
         VmPublicLogupInputSource::ClaimByte {
             word_index,
@@ -186,7 +175,7 @@ fn validate_source(
             if byte_index >= 2 {
                 return Err(VmPublicLogupInputError::ByteIndexOutOfRange { byte_index });
             }
-            Ok([word_index, byte_index])
+            Ok(())
         }
         VmPublicLogupInputSource::RelationChallengeWord {
             challenge,
@@ -198,7 +187,7 @@ fn validate_source(
             if word_index >= CHALLENGE_WORDS {
                 return Err(VmPublicLogupInputError::ChallengeWordOutOfRange { word_index });
             }
-            Ok([challenge, word_index])
+            Ok(())
         }
         VmPublicLogupInputSource::ClaimedSumWord {
             item_index,
@@ -210,19 +199,19 @@ fn validate_source(
             if limb_index >= QM31_LIMBS {
                 return Err(VmPublicLogupInputError::ClaimedSumLimbOutOfRange { limb_index });
             }
-            Ok([item_index, limb_index])
+            Ok(())
         }
         VmPublicLogupInputSource::SharedRelationSumWord { limb_index } => {
             if limb_index >= QM31_LIMBS {
                 return Err(VmPublicLogupInputError::ClaimedSumLimbOutOfRange { limb_index });
             }
-            Ok([0, limb_index])
+            Ok(())
         }
         VmPublicLogupInputSource::SegmentSelector => {
             *selector_count = selector_count
                 .checked_add(1)
                 .ok_or(VmPublicLogupInputError::RowCountOverflow)?;
-            Ok([0, 0])
+            Ok(())
         }
     }
 }
@@ -314,21 +303,36 @@ stwo_macros::define_air_fns! {
 
         constrain enabler - row_mask;
         constrain witness_mask * (1 - segment_active) * value;
-        constrain selector_mask * (value - segment_active);
+        constrain selector!(selector_mask, VmPublicLogupInputSource::SegmentSelector) * (value - segment_active);
 
-        consume(segment_active * claim_word_mask) vm_public_claim_word(
+        consume(segment_active * input!(claim_word_mask,
+            VmPublicLogupInputSource::ClaimWord { index: u32 }
+            => { source_index: [index, 0] }
+        )) vm_public_claim_word(
             claim_scope, source_index_0, value,
         );
-        consume(segment_active * claim_byte_mask) vm_public_claim_byte(
+        consume(segment_active * input!(claim_byte_mask,
+            VmPublicLogupInputSource::ClaimByte { word_index: u32, byte_index: u32 }
+            => { source_index: [word_index, byte_index] }
+        )) vm_public_claim_byte(
             source_index_0, source_index_1, value,
         );
-        consume(segment_active * challenge_mask) relation_challenge_word(
+        consume(segment_active * input!(challenge_mask,
+            VmPublicLogupInputSource::RelationChallengeWord { challenge: u32, word_index: u32 }
+            => { source_index: [challenge, word_index] }
+        )) relation_challenge_word(
             verifier_id, challenge_scope, source_index_0, source_index_1, value,
         );
-        consume(segment_active * claimed_sum_mask) verifier_input_word(
+        consume(segment_active * input!(claimed_sum_mask,
+            VmPublicLogupInputSource::ClaimedSumWord { item_index: u32, limb_index: u32 }
+            => { source_index: [item_index, limb_index] }
+        )) verifier_input_word(
             verifier_id, claimed_sum_kind, source_index_0, source_index_1, value,
         );
-        consume(segment_active * shared_relation_sum_mask) verifier_input_word(
+        consume(segment_active * input!(shared_relation_sum_mask,
+            VmPublicLogupInputSource::SharedRelationSumWord { limb_index: u32 }
+            => { source_index: [0, limb_index] }
+        )) verifier_input_word(
             verifier_id, shared_relation_sum_kind, source_index_0, source_index_1, value,
         );
         emit(segment_active * row_mask * use_count) wire(

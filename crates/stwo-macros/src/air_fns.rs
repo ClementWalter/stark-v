@@ -49,6 +49,8 @@
 //! field, and `name: [{ field: "id_{}_field", ... }; N]` declares the repeated
 //! groups `name_0_field, ...` as one array of structs.
 
+mod inputs;
+
 use std::collections::HashMap;
 
 use proc_macro::TokenStream;
@@ -3205,8 +3207,18 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
         embedded_params,
         vm_access,
         relations: external_relations,
-        fns,
+        mut fns,
     } = parse_macro_input!(input as AirFnsInput);
+
+    let mut sources = TokenStream2::new();
+    if !embedded_preprocessed.is_empty() {
+        for function in fns.iter_mut().filter(|f| !f.inline) {
+            match inputs::expand(function) {
+                Ok(tokens) => sources.extend(tokens),
+                Err(error) => return error.into_compile_error().into(),
+            }
+        }
+    }
 
     let relation_arities: HashMap<String, usize> = external_relations
         .iter()
@@ -3326,6 +3338,7 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
                 logup_unbatched_tail,
             );
             component.extend(TokenStream::from(constructors));
+            component.extend(TokenStream::from(sources));
             return component;
         }
         // In embedded mode the declared relations are NOT given their own

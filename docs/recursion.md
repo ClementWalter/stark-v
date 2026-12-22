@@ -182,6 +182,40 @@ for constants and zero outputs. The universal verifier binds those wires for
 every circuit through the composition input AIR, so including them in the public
 sum would count them twice.
 
+### Circuit input declarations
+
+Inside `define_air_fns!`, the weight of an input lookup declares its fixed mask,
+source variant and row coordinates. For example, DEEP exports each answer limb
+to FRI through
+
+```text
+emit(active * input!(answer_mask,
+    PcsDeepInputSource::AnswerWord { query: u32, word: u32 }
+    => { source_index: [query, word, 0] }
+)) pcs_deep_answer_word(verifier_id, source_index_0, source_index_1, value);
+```
+
+The compiler emits the enum and the fixed row for each variant. Only the mask
+remains in the felt expression. A named lookup weight can carry the declaration
+when its position in the arithmetic graph matters. Declaring a variant or a mask
+twice is an error. The composition AIR shares masks between VM and child sources
+with `|`. The fixed segment and binary lane flags select their respective proof
+kinds. Claimed sums have distinct transcript kinds, so their lookups stay
+separate.
+
+`selector!` identifies a locally checked branch choice. The child kind is
+checked by the composition circuit against the child statement. `private_input!`
+identifies internal witnesses of the statement and claim circuits. The
+structural guard lists all such exceptions and all shared masks.
+
+The common four-lane schedule checks the lane order, node identities, source
+uniqueness, selector count, use counts, padding and active values. Rust checks
+profile-dependent bounds because query counts, fold widths and claim shapes are
+available only when building a schedule. The statement and claim tables allow
+repeated private witnesses, while composition joins inputs from several graphs
+with their constant and zero-output anchors. Their traversal and integer checks
+follow those layouts.
+
 ### Transcript schedule
 
 The transcript order of a recursion-targeted proof has one typed source, the

@@ -30,14 +30,7 @@ const U16_BASE: u32 = 1 << 16;
 const U16_MAX: u32 = 0xffff;
 
 /// Source relation of one fixed VM-claim semantic circuit input.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VmClaimCircuitInputSource {
-    ClaimWord { index: u32 },
-    StatementWord { index: u32 },
-    IoDigestWord { io_kind: u32, limb: u32 },
-    SegmentSelector,
-    PrivateWitness,
-}
+pub use crate::vm_public_claim_semantics_input_air::VmClaimCircuitInputSource;
 
 /// Circuit input node and its exact AIR source.
 pub type VmClaimCircuitInputBinding = InputBinding<VmClaimCircuitInputSource>;

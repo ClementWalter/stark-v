@@ -31,17 +31,7 @@ const M31_BITS: usize = M31_CIRCLE_LOG_ORDER as usize;
 const SAFE_OODS_WORDS: [u32; SECURE_EXTENSION_DEGREE] = [17, 29, 43, 71];
 
 /// One verifier-owned input of the fixed DEEP circuit.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub enum PcsDeepInputSource {
-    ActiveSelector,
-    SampledValueWord { sample: u32, word: u32 },
-    QueriedValue { tree: u32, column: u32, query: u32 },
-    OodsSeedWord { word: u32 },
-    DeepRandomnessWord { word: u32 },
-    QueryBit { query: u32, bit: u32 },
-    QueryPosition { query: u32 },
-    AnswerWord { query: u32, word: u32 },
-}
+pub use crate::pcs_deep_input_air::PcsDeepInputSource;
 
 /// Circuit node and the exact verifier relation that supplies it.
 pub type PcsDeepInputBinding = InputBinding<PcsDeepInputSource>;

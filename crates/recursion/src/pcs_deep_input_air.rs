@@ -6,160 +6,39 @@
 //! routed DEEP position. The claimed DEEP answer is exported word by word for
 //! the first FRI fold, while every node emits its exact circuit-wire use count.
 
-use core::fmt;
-use std::collections::HashSet;
-
-use air::digest::M31Word;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
-use super::control_air::{
-    LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
-    SEGMENT_VERIFIER_ID,
-};
+use super::control_air::{POSEIDON2_VERIFIER_ID, SEGMENT_VERIFIER_ID};
 use super::fixed_columns::fixed_columns;
-use super::pcs_deep_circuit::{PcsDeepCircuit, PcsDeepInputSource};
+use super::pcs_deep_circuit::{PcsDeepCircuit, PcsDeepProfile};
 use super::query_position_air::QueryPositionKind;
 use super::transcript_payload_air::VerifierInputKind;
 use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::wire::ProofKind;
-use crate::circuit::use_counts_for_outputs;
-use crate::recorder::Op;
+use crate::input_lanes::{self, InputRow, LaneSource, validate_index};
+use crate::verifier_circuit::InputSource;
 
-const MIN_LOG_SIZE: u32 = 4;
 const SECURE_WORD_COUNT: usize = 4;
 const M31_BITS: usize = 31;
 
-/// One fixed verifier lane and its circuit namespace.
-#[derive(Clone, Copy)]
-pub struct PcsDeepCircuitLane<'a> {
-    pub verifier_id: u32,
-    pub circuit_id: u32,
-    pub circuit: &'a PcsDeepCircuit,
-}
-
-/// One circuit input node and the typed source it must be bound to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct CircuitInputRow {
-    fixed: PcsDeepInputFixedRow,
-    source: PcsDeepInputSource,
-    lane: usize,
-    binding: usize,
-}
+pub type PcsDeepCircuitLane<'a> = input_lanes::Lane<'a, PcsDeepCircuit>;
+pub type PcsDeepInputError = input_lanes::InputError<PcsDeepInputSource>;
 
 /// Verifier-owned input-node layout for both segment lanes and two child lanes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PcsDeepInputPreprocessed {
     log_size: u32,
-    rows: Vec<CircuitInputRow>,
+    rows: Vec<InputRow<PcsDeepInputSource>>,
 }
 
 impl PcsDeepInputPreprocessed {
     pub fn new(lanes: [PcsDeepCircuitLane<'_>; 4]) -> Result<Self, PcsDeepInputError> {
-        validate_lane_order(&lanes)?;
-        let mut circuit_ids = HashSet::with_capacity(lanes.len());
-        let mut rows = Vec::new();
-        for (lane_index, lane) in lanes.iter().copied().enumerate() {
-            M31Word::try_from(lane.circuit_id).map_err(|_| {
-                PcsDeepInputError::CircuitIdNotCanonical {
-                    circuit_id: lane.circuit_id,
-                }
-            })?;
-            if !circuit_ids.insert(lane.circuit_id) {
-                return Err(PcsDeepInputError::DuplicateCircuitId {
-                    circuit_id: lane.circuit_id,
-                });
-            }
-            let (segment_mask, binary_mask) = lane_masks(lane.verifier_id)?;
-            let arena = lane.circuit.circuit().arena();
-            let uses = use_counts_for_outputs(&arena, lane.circuit.circuit().outputs());
-            let mut sources = HashSet::with_capacity(lane.circuit.input_bindings().len());
-            let mut selector_count = 0_usize;
-            for (binding_index, binding) in lane.circuit.input_bindings().iter().enumerate() {
-                if !sources.insert(binding.source) {
-                    return Err(PcsDeepInputError::DuplicateInputSource {
-                        verifier_id: lane.verifier_id,
-                        source: binding.source,
-                    });
-                }
-                M31Word::try_from(binding.node_id).map_err(|_| {
-                    PcsDeepInputError::NodeIdNotCanonical {
-                        node_id: binding.node_id,
-                    }
-                })?;
-                let node_index = usize::try_from(binding.node_id).map_err(|_| {
-                    PcsDeepInputError::NodeIdDoesNotFitUsize {
-                        node_id: binding.node_id,
-                    }
-                })?;
-                let node = arena
-                    .nodes
-                    .get(node_index)
-                    .ok_or(PcsDeepInputError::NodeMissing {
-                        node_id: binding.node_id,
-                    })?;
-                if node.op != Op::Input {
-                    return Err(PcsDeepInputError::BindingTargetsNonInput {
-                        node_id: binding.node_id,
-                    });
-                }
-                let use_count = uses[node_index];
-                M31Word::try_from(use_count).map_err(|_| {
-                    PcsDeepInputError::UseCountNotCanonical {
-                        node_id: binding.node_id,
-                        use_count,
-                    }
-                })?;
-                let source_index =
-                    validate_source(binding.source, lane.circuit, &mut selector_count)?;
-                let mut fixed = PcsDeepInputFixedRow {
-                    row_mask: 1,
-                    segment_mask,
-                    binary_mask,
-                    verifier_id: lane.verifier_id,
-                    circuit_id: lane.circuit_id,
-                    node_id: binding.node_id,
-                    use_count,
-                    source_index,
-                    ..Default::default()
-                };
-                *source_mask(&mut fixed, binding.source) = 1;
-                rows.push(CircuitInputRow {
-                    fixed,
-                    source: binding.source,
-                    lane: lane_index,
-                    binding: binding_index,
-                });
-            }
-            if selector_count != 1 {
-                return Err(PcsDeepInputError::SelectorCountMismatch {
-                    verifier_id: lane.verifier_id,
-                    actual: selector_count,
-                });
-            }
-            let expected = expected_input_count(lane.circuit)?;
-            if lane.circuit.input_bindings().len() != expected {
-                return Err(PcsDeepInputError::InputCountMismatch {
-                    verifier_id: lane.verifier_id,
-                    expected,
-                    actual: lane.circuit.input_bindings().len(),
-                });
-            }
-        }
-        let padded = rows
-            .len()
-            .checked_next_power_of_two()
-            .ok_or(PcsDeepInputError::RowCountOverflow)?
-            .max(1 << MIN_LOG_SIZE);
-        let log_size = padded.ilog2();
-        if log_size > MAX_CIRCLE_DOMAIN_LOG_SIZE {
-            return Err(PcsDeepInputError::LogSizeOutOfRange { log_size });
-        }
+        let (log_size, rows) = input_lanes::preprocess(lanes)?;
         Ok(Self { log_size, rows })
     }
 
@@ -182,149 +61,76 @@ impl PcsDeepInputPreprocessed {
     }
 }
 
-/// The one-hot mask column owned by a typed input source.
-const fn source_mask(row: &mut PcsDeepInputFixedRow, source: PcsDeepInputSource) -> &mut u32 {
-    match source {
-        PcsDeepInputSource::SampledValueWord { .. } => &mut row.sampled_value_mask,
-        PcsDeepInputSource::QueriedValue { .. } => &mut row.queried_value_mask,
-        PcsDeepInputSource::OodsSeedWord { .. } => &mut row.oods_seed_mask,
-        PcsDeepInputSource::DeepRandomnessWord { .. } => &mut row.deep_randomness_mask,
-        PcsDeepInputSource::QueryBit { .. } => &mut row.query_bit_mask,
-        PcsDeepInputSource::QueryPosition { .. } => &mut row.query_position_mask,
-        PcsDeepInputSource::AnswerWord { .. } => &mut row.answer_mask,
-        PcsDeepInputSource::ActiveSelector => &mut row.selector_mask,
-    }
-}
+impl LaneSource<PcsDeepProfile> for PcsDeepInputSource {
+    const SELECTOR: Self = Self::ActiveSelector;
 
-fn validate_lane_order(lanes: &[PcsDeepCircuitLane<'_>; 4]) -> Result<(), PcsDeepInputError> {
-    let expected = [
-        SEGMENT_VERIFIER_ID,
-        POSEIDON2_VERIFIER_ID,
-        LEFT_RECURSION_VERIFIER_ID,
-        RIGHT_RECURSION_VERIFIER_ID,
-    ];
-    for (lane, expected) in lanes.iter().zip(expected) {
-        if lane.verifier_id != expected {
-            return Err(PcsDeepInputError::VerifierLaneOrderMismatch {
-                expected,
-                actual: lane.verifier_id,
-            });
-        }
-    }
-    Ok(())
-}
-
-fn lane_masks(verifier_id: u32) -> Result<(u32, u32), PcsDeepInputError> {
-    match verifier_id {
-        SEGMENT_VERIFIER_ID | POSEIDON2_VERIFIER_ID => Ok((1, 0)),
-        LEFT_RECURSION_VERIFIER_ID | RIGHT_RECURSION_VERIFIER_ID => Ok((0, 1)),
-        _ => Err(PcsDeepInputError::UnknownVerifierId { verifier_id }),
-    }
-}
-
-fn validate_source(
-    source: PcsDeepInputSource,
-    circuit: &PcsDeepCircuit,
-    selector_count: &mut usize,
-) -> Result<[u32; 3], PcsDeepInputError> {
-    let profile = circuit.profile();
-    match source {
-        PcsDeepInputSource::ActiveSelector => {
-            *selector_count = selector_count
-                .checked_add(1)
-                .ok_or(PcsDeepInputError::RowCountOverflow)?;
-            Ok([0; 3])
-        }
-        PcsDeepInputSource::SampledValueWord { sample, word } => {
-            validate_index("sample", sample, profile.sample_count())?;
-            validate_word(word)?;
-            Ok([sample, word, 0])
-        }
-        PcsDeepInputSource::QueriedValue {
-            tree,
-            column,
-            query,
-        } => {
-            let tree_index = validate_index("tree", tree, profile.column_log_sizes().len())?;
-            validate_index(
-                "column",
+    fn validate(self, profile: &PcsDeepProfile) -> Result<(), PcsDeepInputError> {
+        let word = |i| validate_index("secure word", i, SECURE_WORD_COUNT).map(|_| ());
+        let query_id = |i| validate_index("query", i, profile.query_count()).map(|_| ());
+        match self {
+            Self::ActiveSelector => Ok(()),
+            Self::SampledValueWord { sample, word: limb } => {
+                validate_index("sample", sample, profile.sample_count())?;
+                word(limb)
+            }
+            Self::QueriedValue {
+                tree,
                 column,
-                profile.column_log_sizes()[tree_index].len(),
-            )?;
-            validate_index("query", query, profile.query_count())?;
-            Ok([tree, column, query])
-        }
-        PcsDeepInputSource::OodsSeedWord { word }
-        | PcsDeepInputSource::DeepRandomnessWord { word } => {
-            validate_word(word)?;
-            Ok([0, word, 0])
-        }
-        PcsDeepInputSource::QueryBit { query, bit } => {
-            validate_index("query", query, profile.query_count())?;
-            validate_index("query bit", bit, M31_BITS)?;
-            Ok([query, bit, 0])
-        }
-        PcsDeepInputSource::QueryPosition { query } => {
-            validate_index("query", query, profile.query_count())?;
-            Ok([query, 0, 0])
-        }
-        PcsDeepInputSource::AnswerWord { query, word } => {
-            validate_index("query", query, profile.query_count())?;
-            validate_word(word)?;
-            Ok([query, word, 0])
+                query,
+            } => {
+                let tree = validate_index("tree", tree, profile.column_log_sizes().len())?;
+                validate_index("column", column, profile.column_log_sizes()[tree].len())?;
+                query_id(query)
+            }
+            Self::OodsSeedWord { word: limb } | Self::DeepRandomnessWord { word: limb } => {
+                word(limb)
+            }
+            Self::QueryBit { query, bit } => {
+                query_id(query)?;
+                validate_index("query bit", bit, M31_BITS).map(|_| ())
+            }
+            Self::QueryPosition { query } => query_id(query),
+            Self::AnswerWord { query, word: limb } => {
+                query_id(query)?;
+                word(limb)
+            }
         }
     }
-}
 
-fn validate_index(
-    field: &'static str,
-    value: u32,
-    count: usize,
-) -> Result<usize, PcsDeepInputError> {
-    let index = usize::try_from(value)
-        .map_err(|_| PcsDeepInputError::SourceIndexDoesNotFitUsize { field, value })?;
-    if index >= count {
-        Err(PcsDeepInputError::SourceIndexOutOfRange {
-            field,
-            value,
-            count,
-        })
-    } else {
-        Ok(index)
+    fn expected(profile: &PcsDeepProfile) -> Result<usize, PcsDeepInputError> {
+        let overflow = PcsDeepInputError::RowCountOverflow;
+        let per_query = profile
+            .column_count()
+            .checked_add(M31_BITS + 1 + SECURE_WORD_COUNT)
+            .ok_or(overflow.clone())?;
+        let samples = profile
+            .sample_count()
+            .checked_mul(SECURE_WORD_COUNT)
+            .ok_or(overflow.clone())?;
+        profile
+            .query_count()
+            .checked_mul(per_query)
+            .and_then(|n| n.checked_add(samples))
+            .and_then(|n| n.checked_add(2 * SECURE_WORD_COUNT + 1))
+            .ok_or(overflow)
     }
-}
 
-fn validate_word(word: u32) -> Result<(), PcsDeepInputError> {
-    validate_index("secure word", word, SECURE_WORD_COUNT).map(|_| ())
-}
-
-fn expected_input_count(circuit: &PcsDeepCircuit) -> Result<usize, PcsDeepInputError> {
-    let profile = circuit.profile();
-    profile
-        .sample_count()
-        .checked_mul(SECURE_WORD_COUNT)
-        .and_then(|count| {
-            profile
-                .column_count()
-                .checked_mul(profile.query_count())
-                .and_then(|queried| count.checked_add(queried))
-        })
-        .and_then(|count| count.checked_add(2 * SECURE_WORD_COUNT))
-        .and_then(|count| {
-            profile
-                .query_count()
-                .checked_mul(M31_BITS)
-                .and_then(|bits| count.checked_add(bits))
-        })
-        .and_then(|count| count.checked_add(profile.query_count()))
-        .and_then(|count| {
-            profile
-                .query_count()
-                .checked_mul(SECURE_WORD_COUNT)
-                .and_then(|answers| count.checked_add(answers))
-        })
-        .and_then(|count| count.checked_add(1))
-        .ok_or(PcsDeepInputError::RowCountOverflow)
+    fn fixed(self, verifier_id: u32, circuit_id: u32, node_id: u32, use_count: u32) -> Self::Row {
+        let segment_mask = u32::from(matches!(
+            verifier_id,
+            SEGMENT_VERIFIER_ID | POSEIDON2_VERIFIER_ID
+        ));
+        PcsDeepInputFixedRow {
+            row_mask: 1,
+            segment_mask,
+            binary_mask: 1 - segment_mask,
+            verifier_id,
+            circuit_id,
+            node_id,
+            use_count,
+            ..self.source_row()
+        }
+    }
 }
 
 stwo_macros::define_air_fns! {
@@ -384,27 +190,48 @@ stwo_macros::define_air_fns! {
 
         constrain enabler - row_mask;
         constrain witness_mask * (1 - active) * value;
-        constrain selector_mask * (value - active);
+        constrain selector!(selector_mask, PcsDeepInputSource::ActiveSelector) * (value - active);
 
-        consume(active * sampled_value_mask) verifier_input_word(
+        consume(active * input!(sampled_value_mask,
+            PcsDeepInputSource::SampledValueWord { sample: u32, word: u32 }
+            => { source_index: [sample, word, 0] }
+        )) verifier_input_word(
             verifier_id, sampled_value_kind, source_index_0, source_index_1, value,
         );
-        consume(active * queried_value_mask) trace_query_value(
+        consume(active * input!(queried_value_mask,
+            PcsDeepInputSource::QueriedValue { tree: u32, column: u32, query: u32 }
+            => { source_index: [tree, column, query] }
+        )) trace_query_value(
             verifier_id, source_index_0, source_index_1, source_index_2, value,
         );
-        consume(active * oods_seed_mask) verifier_randomness_word(
+        consume(active * input!(oods_seed_mask,
+            PcsDeepInputSource::OodsSeedWord { word: u32 }
+            => { source_index: [0, word, 0] }
+        )) verifier_randomness_word(
             verifier_id, oods_point_kind, source_index_0, source_index_1, value,
         );
-        consume(active * deep_randomness_mask) verifier_randomness_word(
+        consume(active * input!(deep_randomness_mask,
+            PcsDeepInputSource::DeepRandomnessWord { word: u32 }
+            => { source_index: [0, word, 0] }
+        )) verifier_randomness_word(
             verifier_id, deep_randomness_kind, source_index_0, source_index_1, value,
         );
-        consume(active * query_bit_mask) query_bit_value(
+        consume(active * input!(query_bit_mask,
+            PcsDeepInputSource::QueryBit { query: u32, bit: u32 }
+            => { source_index: [query, bit, 0] }
+        )) query_bit_value(
             verifier_id, source_index_0, source_index_1, value,
         );
-        consume(active * query_position_mask) query_position(
+        consume(active * input!(query_position_mask,
+            PcsDeepInputSource::QueryPosition { query: u32 }
+            => { source_index: [query, 0, 0] }
+        )) query_position(
             verifier_id, deep_position_kind, 0, source_index_0, value, 0,
         );
-        emit(active * answer_mask) pcs_deep_answer_word(
+        emit(active * input!(answer_mask,
+            PcsDeepInputSource::AnswerWord { query: u32, word: u32 }
+            => { source_index: [query, word, 0] }
+        )) pcs_deep_answer_word(
             verifier_id, source_index_0, source_index_1, value,
         );
         emit(active * use_count) wire(circuit_id, node_id, value, 0, 0, 0);
@@ -423,193 +250,14 @@ pub fn push_pcs_deep_inputs(
     witnesses: [PcsDeepCircuitLane<'_>; 4],
     proof_kind: ProofKind,
 ) -> Result<(), PcsDeepInputError> {
-    validate_lane_order(&references)?;
-    validate_lane_order(&witnesses)?;
-    for (reference, witness) in references.iter().zip(witnesses.iter()) {
-        if reference.verifier_id != witness.verifier_id
-            || reference.circuit_id != witness.circuit_id
-            || reference.circuit.profile() != witness.circuit.profile()
-            || reference.circuit.input_bindings() != witness.circuit.input_bindings()
-            || reference.circuit.circuit().outputs() != witness.circuit.circuit().outputs()
-        {
-            return Err(PcsDeepInputError::InputLayoutMismatch {
-                verifier_id: witness.verifier_id,
-            });
-        }
-    }
-    if preprocessed.rows.len()
-        != references
-            .iter()
-            .map(|lane| lane.circuit.input_bindings().len())
-            .sum()
-    {
-        return Err(PcsDeepInputError::PreprocessedInputCountMismatch);
-    }
-    for row in &preprocessed.rows {
-        let reference = references[row.lane];
-        let witness = witnesses[row.lane];
-        if row.fixed.verifier_id != reference.verifier_id
-            || row.fixed.circuit_id != reference.circuit_id
-            || reference
-                .circuit
-                .input_bindings()
-                .get(row.binding)
-                .is_none()
-        {
-            return Err(PcsDeepInputError::PreprocessedCoordinateMismatch {
-                verifier_id: row.fixed.verifier_id,
-                node_id: row.fixed.node_id,
-            });
-        }
-        let reference_binding = reference.circuit.input_bindings()[row.binding];
-        let witness_binding = witness.circuit.input_bindings()[row.binding];
-        if reference_binding != witness_binding
-            || row.fixed.node_id != witness_binding.node_id
-            || row.source != witness_binding.source
-        {
-            return Err(PcsDeepInputError::InputCoordinateMismatch {
-                verifier_id: row.fixed.verifier_id,
-                node_id: row.fixed.node_id,
-            });
-        }
-        let node_index = usize::try_from(row.fixed.node_id).map_err(|_| {
-            PcsDeepInputError::NodeIdDoesNotFitUsize {
-                node_id: row.fixed.node_id,
-            }
-        })?;
-        let arena = witness.circuit.circuit().arena();
-        let node = arena
-            .nodes
-            .get(node_index)
-            .ok_or(PcsDeepInputError::NodeMissing {
-                node_id: row.fixed.node_id,
-            })?;
-        if node.op != Op::Input {
-            return Err(PcsDeepInputError::BindingTargetsNonInput {
-                node_id: row.fixed.node_id,
-            });
-        }
-        let limbs = node.value.to_m31_array();
-        if limbs[1..].iter().any(|limb| limb.0 != 0) {
-            return Err(PcsDeepInputError::InputIsNotBaseField {
-                node_id: row.fixed.node_id,
-            });
-        }
-        let active = verifier_is_active(row.fixed.verifier_id, proof_kind)?;
-        let expected = if row.source == PcsDeepInputSource::ActiveSelector {
-            u32::from(active)
-        } else if active {
-            limbs[0].0
-        } else {
-            0
-        };
-        if limbs[0].0 != expected {
-            return Err(PcsDeepInputError::InactiveInputIsNonZero {
-                verifier_id: row.fixed.verifier_id,
-                node_id: row.fixed.node_id,
-            });
-        }
-        table.push(expected);
-    }
-    Ok(())
+    input_lanes::push_inputs(
+        &preprocessed.rows,
+        references,
+        witnesses,
+        proof_kind,
+        |value| table.push(value),
+    )
 }
-
-fn verifier_is_active(verifier_id: u32, proof_kind: ProofKind) -> Result<bool, PcsDeepInputError> {
-    match verifier_id {
-        SEGMENT_VERIFIER_ID | POSEIDON2_VERIFIER_ID => Ok(proof_kind == ProofKind::SegmentLeaf),
-        LEFT_RECURSION_VERIFIER_ID | RIGHT_RECURSION_VERIFIER_ID => {
-            Ok(proof_kind == ProofKind::BinaryNode)
-        }
-        _ => Err(PcsDeepInputError::UnknownVerifierId { verifier_id }),
-    }
-}
-
-/// Invalid lane layout, source coordinate, or mode assignment.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PcsDeepInputError {
-    CircuitIdNotCanonical {
-        circuit_id: u32,
-    },
-    DuplicateCircuitId {
-        circuit_id: u32,
-    },
-    VerifierLaneOrderMismatch {
-        expected: u32,
-        actual: u32,
-    },
-    UnknownVerifierId {
-        verifier_id: u32,
-    },
-    RowCountOverflow,
-    LogSizeOutOfRange {
-        log_size: u32,
-    },
-    NodeIdNotCanonical {
-        node_id: u32,
-    },
-    NodeIdDoesNotFitUsize {
-        node_id: u32,
-    },
-    NodeMissing {
-        node_id: u32,
-    },
-    BindingTargetsNonInput {
-        node_id: u32,
-    },
-    UseCountNotCanonical {
-        node_id: u32,
-        use_count: u32,
-    },
-    DuplicateInputSource {
-        verifier_id: u32,
-        source: PcsDeepInputSource,
-    },
-    SelectorCountMismatch {
-        verifier_id: u32,
-        actual: usize,
-    },
-    SourceIndexDoesNotFitUsize {
-        field: &'static str,
-        value: u32,
-    },
-    SourceIndexOutOfRange {
-        field: &'static str,
-        value: u32,
-        count: usize,
-    },
-    InputCountMismatch {
-        verifier_id: u32,
-        expected: usize,
-        actual: usize,
-    },
-    PreprocessedInputCountMismatch,
-    InputLayoutMismatch {
-        verifier_id: u32,
-    },
-    PreprocessedCoordinateMismatch {
-        verifier_id: u32,
-        node_id: u32,
-    },
-    InputCoordinateMismatch {
-        verifier_id: u32,
-        node_id: u32,
-    },
-    InputIsNotBaseField {
-        node_id: u32,
-    },
-    InactiveInputIsNonZero {
-        verifier_id: u32,
-        node_id: u32,
-    },
-}
-
-impl fmt::Display for PcsDeepInputError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{self:?}")
-    }
-}
-
-impl std::error::Error for PcsDeepInputError {}
 
 #[cfg(test)]
 mod tests {
@@ -624,9 +272,11 @@ mod tests {
     use stwo::core::poly::circle::CanonicCoset;
 
     use super::*;
+    use crate::control_air::{LEFT_RECURSION_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID};
     use crate::pcs_deep_circuit::{
         PcsDeepProfile, PcsDeepWitness, build_pcs_deep_circuit, build_pcs_deep_reference,
     };
+    use air::digest::M31Word;
 
     const CIRCUIT_IDS: [u32; 4] = [101, 102, 103, 104];
 
@@ -813,6 +463,35 @@ mod tests {
                 ..
             })
         ));
+    }
+
+    #[rstest]
+    #[case::mask(|row: &mut PcsDeepInputFixedRow| row.answer_mask = 0)]
+    #[case::coordinate(|row: &mut PcsDeepInputFixedRow| row.source_index[0] += 1)]
+    #[case::wire_uses(|row: &mut PcsDeepInputFixedRow| row.use_count += 1)]
+    fn witness_checks_the_declared_source_row(#[case] change: fn(&mut PcsDeepInputFixedRow)) {
+        let references = inactive_set(&profile());
+        let mut schedule = PcsDeepInputPreprocessed::new(references.lanes()).unwrap();
+        let answer = schedule
+            .rows
+            .iter_mut()
+            .find(|row| matches!(row.source, PcsDeepInputSource::AnswerWord { .. }))
+            .expect("DEEP exports an answer");
+        let node_id = answer.fixed.node_id;
+        change(&mut answer.fixed);
+        assert_eq!(
+            push_pcs_deep_inputs(
+                &mut PcsDeepInputTable::new(),
+                &schedule,
+                references.lanes(),
+                references.lanes(),
+                ProofKind::EmptyLeaf,
+            ),
+            Err(PcsDeepInputError::PreprocessedCoordinateMismatch {
+                verifier_id: SEGMENT_VERIFIER_ID,
+                node_id,
+            })
+        );
     }
 
     #[test]

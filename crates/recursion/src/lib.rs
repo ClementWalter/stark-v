@@ -23,6 +23,7 @@ pub mod fri_verifier_circuit;
 pub mod fri_verifier_control_air;
 pub mod fri_verifier_input_air;
 pub mod fri_verifier_lowering;
+mod input_lanes;
 pub mod kernel;
 pub mod linear_ops;
 pub mod merkle_path;

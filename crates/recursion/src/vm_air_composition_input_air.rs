@@ -20,18 +20,15 @@ use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use super::control_air::{POSEIDON2_VERIFIER_ID, SEGMENT_VERIFIER_ID};
 use super::fixed_columns::fixed_columns;
-use super::recursion_air_composition_circuit::{
-    RecursionAirCompositionCircuit, RecursionAirCompositionInputSource,
-};
+use super::recursion_air_composition_circuit::RecursionAirCompositionCircuit;
 use super::relation_challenge_air::AIR_EVALUATION_CHALLENGE_SCOPE;
 use super::transcript_payload_air::VerifierInputKind;
 use super::verifier_randomness_air::VerifierRandomnessKind;
-use super::vm_air_composition_circuit::{
-    SECURE_VALUE_WORD_COUNT, VmAirCompositionCircuit, VmAirCompositionInputSource,
-};
+use super::vm_air_composition_circuit::{SECURE_VALUE_WORD_COUNT, VmAirCompositionCircuit};
 use super::wire::ProofKind;
 use crate::circuit::{limbs, use_counts_for_outputs};
 use crate::recorder::{ConstraintCircuit, Op};
+use crate::verifier_circuit::InputSource;
 
 const MIN_LOG_SIZE: u32 = 4;
 const RELATION_CHALLENGE_WORD_COUNT_U32: u32 = 8;
@@ -267,13 +264,12 @@ fn append_segment_input_rows(
                 use_count,
             }
         })?;
-        let source_index = validate_source(binding.source, lane.circuit, &mut selector_count)?;
-        let mut fixed = VmAirCompositionInputFixedRow {
+        validate_source(binding.source, lane.circuit, &mut selector_count)?;
+        let fixed = VmAirCompositionInputFixedRow {
             row_mask: 1,
             circuit_id: lane.circuit_id,
             node_id: binding.node_id,
             use_count,
-            source_index,
             input_segment_mask: 1,
             verifier_id: lane.verifier_id,
             challenge_verifier_id: if lane.verifier_id == POSEIDON2_VERIFIER_ID {
@@ -281,19 +277,8 @@ fn append_segment_input_rows(
             } else {
                 lane.verifier_id
             },
-            ..Default::default()
+            ..binding.source.source_row()
         };
-        let source_mask = match binding.source {
-            VmAirCompositionInputSource::SampledValueWord { .. } => &mut fixed.sampled_value_mask,
-            VmAirCompositionInputSource::ClaimedSumWord { .. } => &mut fixed.claimed_sum_mask,
-            VmAirCompositionInputSource::RelationChallengeWord { .. } => &mut fixed.challenge_mask,
-            VmAirCompositionInputSource::CompositionRandomnessWord { .. } => {
-                &mut fixed.composition_randomness_mask
-            }
-            VmAirCompositionInputSource::OodsPointWord { .. } => &mut fixed.oods_point_mask,
-            VmAirCompositionInputSource::SegmentSelector => &mut fixed.selector_mask,
-        };
-        *source_mask = 1;
         rows.push(CompositionRow {
             fixed,
             source: Some(CompositionInputSource::Segment {
@@ -426,7 +411,7 @@ fn append_recursion_input_rows(
         if node.op != Op::Input {
             return Err(VmAirCompositionInputError::BindingTargetsNonInput { node_id });
         }
-        let source_index = validate_recursion_source(
+        validate_recursion_source(
             binding.source,
             &mut parent_selector_count,
             &mut child_selector_count,
@@ -434,44 +419,17 @@ fn append_recursion_input_rows(
         let use_count = uses[node_index];
         M31Word::try_from(use_count)
             .map_err(|_| VmAirCompositionInputError::UseCountNotCanonical { node_id, use_count })?;
-        let mut fixed = VmAirCompositionInputFixedRow {
+        let fixed = VmAirCompositionInputFixedRow {
             row_mask: 1,
             circuit_id: lane.circuit_id,
             node_id,
             use_count,
-            source_index,
             input_binary_mask: 1,
             verifier_id: lane.verifier_id,
             statement_scope: lane.statement_scope,
             challenge_verifier_id: lane.verifier_id,
-            ..Default::default()
+            ..binding.source.source_row()
         };
-        let source_mask = match binding.source {
-            RecursionAirCompositionInputSource::ParentBinarySelector => {
-                &mut fixed.parent_binary_selector_mask
-            }
-            RecursionAirCompositionInputSource::ChildKindSelector { .. } => {
-                &mut fixed.child_kind_selector_mask
-            }
-            RecursionAirCompositionInputSource::StatementWord { .. } => {
-                &mut fixed.statement_word_mask
-            }
-            RecursionAirCompositionInputSource::SampledValueWord { .. } => {
-                &mut fixed.sampled_value_mask
-            }
-            RecursionAirCompositionInputSource::ClaimedSumWord { .. } => {
-                fixed.recursion_claimed_sum_mask = 1;
-                &mut fixed.claimed_sum_mask
-            }
-            RecursionAirCompositionInputSource::RelationChallengeWord { .. } => {
-                &mut fixed.challenge_mask
-            }
-            RecursionAirCompositionInputSource::CompositionRandomnessWord { .. } => {
-                &mut fixed.composition_randomness_mask
-            }
-            RecursionAirCompositionInputSource::OodsPointWord { .. } => &mut fixed.oods_point_mask,
-        };
-        *source_mask = 1;
         rows.push(CompositionRow {
             fixed,
             source: Some(CompositionInputSource::Recursion {
@@ -494,26 +452,19 @@ fn validate_recursion_source(
     source: RecursionAirCompositionInputSource,
     parent_selector_count: &mut usize,
     child_selector_count: &mut usize,
-) -> Result<[u32; 2], VmAirCompositionInputError> {
+) -> Result<(), VmAirCompositionInputError> {
     match source {
         RecursionAirCompositionInputSource::ParentBinarySelector => {
             *parent_selector_count = parent_selector_count
                 .checked_add(1)
                 .ok_or(VmAirCompositionInputError::RowCountOverflow)?;
-            Ok([0, 0])
+            Ok(())
         }
-        RecursionAirCompositionInputSource::ChildKindSelector { kind } => {
+        RecursionAirCompositionInputSource::ChildKindSelector { .. } => {
             *child_selector_count = child_selector_count
                 .checked_add(1)
                 .ok_or(VmAirCompositionInputError::RowCountOverflow)?;
-            Ok([
-                match kind {
-                    ProofKind::SegmentLeaf => 0,
-                    ProofKind::BinaryNode => 1,
-                    ProofKind::EmptyLeaf => 2,
-                },
-                0,
-            ])
+            Ok(())
         }
         RecursionAirCompositionInputSource::StatementWord { word_index } => {
             if usize::try_from(word_index)
@@ -525,22 +476,16 @@ fn validate_recursion_source(
                     word_index,
                 });
             }
-            Ok([word_index, 0])
+            Ok(())
         }
-        RecursionAirCompositionInputSource::SampledValueWord {
-            item_index,
-            word_index,
-        }
-        | RecursionAirCompositionInputSource::ClaimedSumWord {
-            item_index,
-            word_index,
-        } => {
+        RecursionAirCompositionInputSource::SampledValueWord { word_index, .. }
+        | RecursionAirCompositionInputSource::ClaimedSumWord { word_index, .. } => {
             if word_index >= SECURE_VALUE_WORD_COUNT_U32 {
                 return Err(
                     VmAirCompositionInputError::RecursionSecureWordIndexOutOfRange { word_index },
                 );
             }
-            Ok([item_index, word_index])
+            Ok(())
         }
         RecursionAirCompositionInputSource::RelationChallengeWord {
             challenge,
@@ -552,15 +497,15 @@ fn validate_recursion_source(
             if word_index >= RELATION_CHALLENGE_WORD_COUNT_U32 {
                 return Err(VmAirCompositionInputError::ChallengeWordOutOfRange { word_index });
             }
-            Ok([challenge, word_index])
+            Ok(())
         }
         RecursionAirCompositionInputSource::CompositionRandomnessWord { word_index } => {
             validate_randomness_word(VerifierRandomnessKind::CompositionRandomness, word_index)?;
-            Ok([0, word_index])
+            Ok(())
         }
         RecursionAirCompositionInputSource::OodsPointWord { word_index } => {
             validate_randomness_word(VerifierRandomnessKind::OodsPoint, word_index)?;
-            Ok([0, word_index])
+            Ok(())
         }
     }
 }
@@ -615,7 +560,7 @@ fn validate_source(
     source: VmAirCompositionInputSource,
     reference: &VmAirCompositionCircuit,
     selector_count: &mut usize,
-) -> Result<[u32; 2], VmAirCompositionInputError> {
+) -> Result<(), VmAirCompositionInputError> {
     let profile = reference.profile();
     match source {
         VmAirCompositionInputSource::SampledValueWord {
@@ -628,7 +573,7 @@ fn validate_source(
                 word_index,
                 profile.sampled_value_count(),
             )?;
-            Ok([item_index, word_index])
+            Ok(())
         }
         VmAirCompositionInputSource::ClaimedSumWord {
             item_index,
@@ -640,7 +585,7 @@ fn validate_source(
                 word_index,
                 profile.claimed_sum_count(),
             )?;
-            Ok([item_index, word_index])
+            Ok(())
         }
         VmAirCompositionInputSource::RelationChallengeWord {
             challenge,
@@ -652,21 +597,21 @@ fn validate_source(
             if word_index >= RELATION_CHALLENGE_WORD_COUNT_U32 {
                 return Err(VmAirCompositionInputError::ChallengeWordOutOfRange { word_index });
             }
-            Ok([challenge, word_index])
+            Ok(())
         }
         VmAirCompositionInputSource::CompositionRandomnessWord { word_index } => {
             validate_randomness_word(VerifierRandomnessKind::CompositionRandomness, word_index)?;
-            Ok([0, word_index])
+            Ok(())
         }
         VmAirCompositionInputSource::OodsPointWord { word_index } => {
             validate_randomness_word(VerifierRandomnessKind::OodsPoint, word_index)?;
-            Ok([0, word_index])
+            Ok(())
         }
         VmAirCompositionInputSource::SegmentSelector => {
             *selector_count = selector_count
                 .checked_add(1)
                 .ok_or(VmAirCompositionInputError::RowCountOverflow)?;
-            Ok([0, 0])
+            Ok(())
         }
     }
 }
@@ -806,7 +751,15 @@ stwo_macros::define_air_fns! {
     ) {
         let input_mask = sampled_value_mask + claimed_sum_mask + challenge_mask
             + composition_randomness_mask + oods_point_mask + selector_mask
-            + parent_binary_selector_mask + child_kind_selector_mask
+            + parent_binary_selector_mask
+            + selector!(child_kind_selector_mask,
+                RecursionAirCompositionInputSource::ChildKindSelector { kind: ProofKind }
+                => { source_index: [match kind {
+                    ProofKind::SegmentLeaf => 0,
+                    ProofKind::BinaryNode => 1,
+                    ProofKind::EmptyLeaf => 2,
+                }, 0] }
+            )
             + statement_word_mask;
         let input_active = input_segment_mask * segment_active
             + input_binary_mask * binary_active;
@@ -821,29 +774,56 @@ stwo_macros::define_air_fns! {
         constrain row_mask - input_mask - anchor_row_mask;
         constrain input_segment_mask * (1 - segment_active) * value;
         constrain input_binary_mask * (1 - binary_active) * value;
-        constrain selector_mask * (value - segment_active);
-        constrain parent_binary_selector_mask * (value - binary_active);
+        constrain selector!(selector_mask, VmAirCompositionInputSource::SegmentSelector) * (value - segment_active);
+        constrain selector!(parent_binary_selector_mask,
+            RecursionAirCompositionInputSource::ParentBinarySelector
+        ) * (value - binary_active);
         constrain anchor_row_mask * value;
 
-        consume(input_active * sampled_value_mask) verifier_input_word(
+        consume(input_active * input!(sampled_value_mask,
+            VmAirCompositionInputSource::SampledValueWord
+            | RecursionAirCompositionInputSource::SampledValueWord { item_index: u32, word_index: u32 }
+            => { source_index: [item_index, word_index] }
+        )) verifier_input_word(
             verifier_id, sampled_value_kind, source_index_0, source_index_1, value,
         );
-        consume(input_active * (claimed_sum_mask - recursion_claimed_sum_mask)) verifier_input_word(
+        consume(input_active * (input!(claimed_sum_mask,
+            VmAirCompositionInputSource::ClaimedSumWord { item_index: u32, word_index: u32 }
+            => { source_index: [item_index, word_index] }
+        ) - recursion_claimed_sum_mask)) verifier_input_word(
             verifier_id, vm_claimed_sum_kind, source_index_0, source_index_1, value,
         );
-        consume(input_active * recursion_claimed_sum_mask) verifier_input_word(
+        consume(input_active * input!(recursion_claimed_sum_mask,
+            RecursionAirCompositionInputSource::ClaimedSumWord { item_index: u32, word_index: u32 }
+            => { claimed_sum_mask: 1, source_index: [item_index, word_index] }
+        )) verifier_input_word(
             verifier_id, recursion_claimed_sum_kind, source_index_0, source_index_1, value,
         );
-        consume(input_active * challenge_mask) relation_challenge_word(
+        consume(input_active * input!(challenge_mask,
+            VmAirCompositionInputSource::RelationChallengeWord
+            | RecursionAirCompositionInputSource::RelationChallengeWord { challenge: u32, word_index: u32 }
+            => { source_index: [challenge, word_index] }
+        )) relation_challenge_word(
             challenge_verifier_id, challenge_scope, source_index_0, source_index_1, value,
         );
-        consume(input_active * composition_randomness_mask) verifier_randomness_word(
+        consume(input_active * input!(composition_randomness_mask,
+            VmAirCompositionInputSource::CompositionRandomnessWord
+            | RecursionAirCompositionInputSource::CompositionRandomnessWord { word_index: u32 }
+            => { source_index: [0, word_index] }
+        )) verifier_randomness_word(
             verifier_id, composition_randomness_kind, source_index_0, source_index_1, value,
         );
-        consume(input_active * oods_point_mask) verifier_randomness_word(
+        consume(input_active * input!(oods_point_mask,
+            VmAirCompositionInputSource::OodsPointWord
+            | RecursionAirCompositionInputSource::OodsPointWord { word_index: u32 }
+            => { source_index: [0, word_index] }
+        )) verifier_randomness_word(
             verifier_id, oods_point_kind, source_index_0, source_index_1, value,
         );
-        consume(input_active * statement_word_mask) statement_word(
+        consume(input_active * input!(statement_word_mask,
+            RecursionAirCompositionInputSource::StatementWord { word_index: u32 }
+            => { source_index: [word_index, 0] }
+        )) statement_word(
             statement_scope, source_index_0, value,
         );
         emit(input_active * use_count) wire(

@@ -13,6 +13,12 @@ use crate::circuit::{CircuitTraces, limbs, lower_arena_operations, use_counts_fo
 use crate::recorder::{CircuitBuilder, ConstraintCircuit, Op, Rec};
 use crate::universal_relations::WireRelation;
 
+/// The input AIR supplies the mask and coordinates for this source.
+pub(crate) trait InputSource {
+    type Row: Copy + Eq;
+    fn source_row(self) -> Self::Row;
+}
+
 /// The input AIR owns each source at its exact node in the graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct InputBinding<S> {
@@ -58,7 +64,7 @@ pub(crate) struct TrackedBuilder<S, Selection = ()> {
     bindings: Vec<InputBinding<S>>,
 }
 
-impl<S, Selection> TrackedBuilder<S, Selection> {
+impl<S: InputSource, Selection> TrackedBuilder<S, Selection> {
     pub(crate) fn new(selection: Selection) -> Self {
         Self {
             circuit: CircuitBuilder::default(),
@@ -248,11 +254,7 @@ mod tests {
     use super::*;
     use rstest::rstest;
 
-    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-    enum Source {
-        Selector,
-        Payload,
-    }
+    use crate::vm_public_claim_semantics_circuit::VmClaimCircuitInputSource as Source;
 
     fn circuit(source: Source, constant: u32, profile: u32) -> VerifierCircuit<Source, u32> {
         let mut builder = TrackedBuilder::new(());
@@ -262,17 +264,17 @@ mod tests {
     }
 
     #[rstest]
-    #[case::same_layout(Source::Payload, 2, 0, Ok(()))]
-    #[case::changed_source(Source::Selector, 2, 0, Err(LoweringError::InputLayoutMismatch))]
-    #[case::changed_profile(Source::Payload, 2, 1, Err(LoweringError::ProfileMismatch))]
-    #[case::changed_constant(Source::Payload, 3, 0, Err(LoweringError::NodeStructureMismatch { node_id: 1 }))]
+    #[case::same_layout(Source::PrivateWitness, 2, 0, Ok(()))]
+    #[case::changed_source(Source::SegmentSelector, 2, 0, Err(LoweringError::InputLayoutMismatch))]
+    #[case::changed_profile(Source::PrivateWitness, 2, 1, Err(LoweringError::ProfileMismatch))]
+    #[case::changed_constant(Source::PrivateWitness, 3, 0, Err(LoweringError::NodeStructureMismatch { node_id: 1 }))]
     fn lowering_checks_the_graph_even_when_outputs_are_zero(
         #[case] source: Source,
         #[case] constant: u32,
         #[case] profile: u32,
         #[case] expected: Result<(), LoweringError>,
     ) {
-        let reference = circuit(Source::Payload, 2, 0);
+        let reference = circuit(Source::PrivateWitness, 2, 0);
         let witness = circuit(source, constant, profile);
         let mut traces = CircuitTraces::default();
         assert_eq!(

@@ -26,15 +26,7 @@ use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 pub const SECURE_VALUE_WORD_COUNT: usize = SECURE_EXTENSION_DEGREE;
 
 /// Exact verifier relation that owns one composition-circuit input.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub enum VmAirCompositionInputSource {
-    SampledValueWord { item_index: u32, word_index: u32 },
-    ClaimedSumWord { item_index: u32, word_index: u32 },
-    RelationChallengeWord { challenge: u32, word_index: u32 },
-    CompositionRandomnessWord { word_index: u32 },
-    OodsPointWord { word_index: u32 },
-    SegmentSelector,
-}
+pub use crate::vm_air_composition_input_air::VmAirCompositionInputSource;
 
 /// Circuit node and the exact verifier relation that supplies its value.
 pub type VmAirCompositionInputBinding = InputBinding<VmAirCompositionInputSource>;

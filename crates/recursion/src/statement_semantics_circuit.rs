@@ -26,7 +26,7 @@ const U16_BASE: u32 = 1 << 16;
 pub type StatementWords = [M31Word; SPAN_STATEMENT_CANONICAL_WORDS];
 
 /// Universal verifier modes in which one circuit input carries witness data.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
 pub struct ProofKindSet {
     segment: bool,
     binary: bool,
@@ -74,20 +74,7 @@ impl ProofKindSet {
 }
 
 /// Source of one input node in the fixed statement circuit.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StatementCircuitInputSource {
-    StatementWord {
-        scope: u32,
-        index: u32,
-        active_kinds: ProofKindSet,
-    },
-    ProofSelector {
-        kind: ProofKind,
-    },
-    PrivateWitness {
-        active_kinds: ProofKindSet,
-    },
-}
+pub use crate::statement_semantics_input_air::StatementCircuitInputSource;
 
 /// Node binding needed to connect circuit inputs to AIR relations.
 pub type StatementCircuitInputBinding = InputBinding<StatementCircuitInputSource>;

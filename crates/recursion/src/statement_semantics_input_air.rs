@@ -17,12 +17,11 @@ use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::circuit::use_counts_for_outputs;
+use crate::verifier_circuit::InputSource;
 
 use super::fixed_columns::fixed_columns;
 use super::statement::canonical_layout;
-use super::statement_semantics_circuit::{
-    ProofKindSet, StatementCircuitInputSource, StatementSemanticsCircuit,
-};
+use super::statement_semantics_circuit::{ProofKindSet, StatementSemanticsCircuit};
 use super::wire::ProofKind;
 
 const MIN_LOG_SIZE: u32 = 4;
@@ -67,7 +66,7 @@ impl StatementSemanticsInputPreprocessed {
                 circuit_id,
                 node_id: binding.node_id,
                 use_count,
-                ..source_row(binding.source)?
+                ..checked_input(binding.source)?
             });
         }
         drop(arena);
@@ -155,13 +154,23 @@ stwo_macros::define_air_fns! {
             segment_enabled * segment_active
             + binary_enabled * binary_active
             + empty_enabled * empty_active;
-        let active_statement = statement_mask * active;
+        let active_statement = input!(statement_mask,
+            StatementCircuitInputSource::StatementWord {
+                scope: u32, index: u32, active_kinds: ProofKindSet
+            } => { statement_scope: scope, word_index: index, ..enabled(active_kinds) }
+        ) * active;
         let active_integer = integer_mask * active;
-        let witness_input = statement_mask + private_mask;
+        let witness_input = statement_mask + private_input!(private_mask,
+            StatementCircuitInputSource::PrivateWitness { active_kinds: ProofKindSet }
+            => { ..enabled(active_kinds) }
+        );
 
         constrain enabler - row_mask;
         constrain witness_input * (1 - active) * value;
-        constrain selector_mask * (value - active);
+        constrain selector!(selector_mask,
+            StatementCircuitInputSource::ProofSelector { kind: ProofKind }
+            => { ..enabled(kind_set(kind)) }
+        ) * (value - active);
         constrain active_integer * (value - low_byte - high_byte * 256);
         constrain (1 - active_integer) * low_byte;
         constrain (1 - active_integer) * high_byte;
@@ -231,7 +240,7 @@ pub fn push_statement_semantics_inputs(
             circuit_id: row.circuit_id,
             node_id: binding.node_id,
             use_count: row.use_count,
-            ..source_row(binding.source)?
+            ..checked_input(binding.source)?
         };
         let coordinates = StatementSemanticsInputFixedRow {
             statement_scope: expected.statement_scope,
@@ -288,51 +297,28 @@ pub fn push_statement_semantics_inputs(
     Ok(())
 }
 
-/// Source-owned columns of one input node; the caller adds its circuit wire.
-fn source_row(
+fn checked_input(
     source: StatementCircuitInputSource,
 ) -> Result<StatementSemanticsInputFixedRow, StatementSemanticsInputError> {
-    let (row, active_kinds) = match source {
-        StatementCircuitInputSource::StatementWord {
-            scope,
-            index,
-            active_kinds,
-        } => {
-            let index_usize = usize::try_from(index).map_err(|_| {
-                StatementSemanticsInputError::WordIndexDoesNotFitUsize { word_index: index }
-            })?;
-            let row = StatementSemanticsInputFixedRow {
-                statement_mask: 1,
-                integer_mask: u32::from(canonical_layout::is_integer_word(index_usize)),
-                statement_scope: scope,
-                word_index: index,
-                ..Default::default()
-            };
-            (row, active_kinds)
-        }
-        StatementCircuitInputSource::ProofSelector { kind } => {
-            let row = StatementSemanticsInputFixedRow {
-                selector_mask: 1,
-                ..Default::default()
-            };
-            (row, kind_set(kind))
-        }
-        StatementCircuitInputSource::PrivateWitness { active_kinds } => {
-            let row = StatementSemanticsInputFixedRow {
-                private_mask: 1,
-                ..Default::default()
-            };
-            (row, active_kinds)
-        }
-    };
+    let mut row = source.source_row();
+    if row.statement_mask == 1 {
+        let word_index = row.word_index;
+        let index = usize::try_from(word_index)
+            .map_err(|_| StatementSemanticsInputError::WordIndexDoesNotFitUsize { word_index })?;
+        row.integer_mask = u32::from(canonical_layout::is_integer_word(index));
+    }
+    Ok(row)
+}
+
+fn enabled(active_kinds: ProofKindSet) -> StatementSemanticsInputFixedRow {
     let [segment, binary, empty] = active_kinds.selectors();
-    Ok(StatementSemanticsInputFixedRow {
+    StatementSemanticsInputFixedRow {
         row_mask: 1,
         segment_enabled: u32::from(segment),
         binary_enabled: u32::from(binary),
         empty_enabled: u32::from(empty),
-        ..row
-    })
+        ..Default::default()
+    }
 }
 
 const fn is_enabled(row: &StatementSemanticsInputFixedRow, kind: ProofKind) -> bool {

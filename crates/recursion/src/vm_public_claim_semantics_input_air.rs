@@ -16,13 +16,12 @@ use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::circuit::use_counts_for_outputs;
+use crate::verifier_circuit::InputSource;
 
 use super::fixed_columns::fixed_columns;
 use super::statement_input_air::VM_CLAIM_STATEMENT_SCOPE;
 use super::vm_public_claim_input_air::VM_CLAIM_SEMANTICS_SCOPE;
-use super::vm_public_claim_semantics_circuit::{
-    VmClaimCircuitInputSource, VmPublicClaimSemanticsCircuit,
-};
+use super::vm_public_claim_semantics_circuit::VmPublicClaimSemanticsCircuit;
 use super::wire::ProofKind;
 
 const MIN_LOG_SIZE: u32 = 4;
@@ -67,7 +66,7 @@ impl VmPublicClaimSemanticsInputPreprocessed {
                 circuit_id,
                 node_id: binding.node_id,
                 use_count,
-                ..source_row(binding.source)?
+                ..checked_input(binding.source)?
             });
         }
         drop(arena);
@@ -140,17 +139,26 @@ stwo_macros::define_air_fns! {
         io_digest_mask, io_kind, circuit_id, node_id, use_count, word_index,
         segment_active, claim_scope, statement_scope,
     ) {
-        let witness_mask = claim_mask + statement_mask + private_mask + io_digest_mask;
+        let witness_mask = claim_mask + statement_mask
+            + private_input!(private_mask, VmClaimCircuitInputSource::PrivateWitness)
+            + io_digest_mask;
 
         constrain enabler - row_mask;
         constrain witness_mask * (1 - segment_active) * value;
-        constrain selector_mask * (value - segment_active);
+        constrain selector!(selector_mask, VmClaimCircuitInputSource::SegmentSelector) * (value - segment_active);
 
-        consume(segment_active * claim_mask) vm_public_claim_word(claim_scope, word_index, value);
-        consume(segment_active * statement_mask) statement_word(
+        consume(segment_active * input!(claim_mask,
+            VmClaimCircuitInputSource::ClaimWord { index: u32 } => { word_index: index }
+        )) vm_public_claim_word(claim_scope, word_index, value);
+        consume(segment_active * input!(statement_mask,
+            VmClaimCircuitInputSource::StatementWord { index: u32 } => { word_index: index }
+        )) statement_word(
             statement_scope, word_index, value,
         );
-        consume(segment_active * io_digest_mask) vm_public_io_digest(io_kind, word_index, value);
+        consume(segment_active * input!(io_digest_mask,
+            VmClaimCircuitInputSource::IoDigestWord { io_kind: u32, limb: u32 }
+            => { io_kind, word_index: limb }
+        )) vm_public_io_digest(io_kind, word_index, value);
         emit(segment_active * row_mask * use_count) wire(
             circuit_id, node_id, value, 0, 0, 0,
         );
@@ -184,7 +192,7 @@ pub fn push_vm_public_claim_semantics_inputs(
             circuit_id: row.circuit_id,
             node_id: binding.node_id,
             use_count: row.use_count,
-            ..source_row(binding.source)?
+            ..checked_input(binding.source)?
         };
         if *row != expected {
             return Err(VmPublicClaimSemanticsInputError::InputCoordinateMismatch {
@@ -210,18 +218,12 @@ pub fn push_vm_public_claim_semantics_inputs(
             });
         }
         let active = proof_kind == ProofKind::SegmentLeaf;
-        let expected = match binding.source {
-            VmClaimCircuitInputSource::SegmentSelector => u32::from(active),
-            VmClaimCircuitInputSource::ClaimWord { .. }
-            | VmClaimCircuitInputSource::StatementWord { .. }
-            | VmClaimCircuitInputSource::IoDigestWord { .. }
-            | VmClaimCircuitInputSource::PrivateWitness => {
-                if active {
-                    value[0].0
-                } else {
-                    0
-                }
-            }
+        let expected = if row.selector_mask == 1 {
+            u32::from(active)
+        } else if active {
+            value[0].0
+        } else {
+            0
         };
         if value[0].0 != expected {
             return Err(VmPublicClaimSemanticsInputError::InactiveInputIsNonZero {
@@ -233,47 +235,20 @@ pub fn push_vm_public_claim_semantics_inputs(
     Ok(())
 }
 
-/// Source-owned columns of one input node; the caller adds its circuit wire.
-fn source_row(
+fn checked_input(
     source: VmClaimCircuitInputSource,
 ) -> Result<VmPublicClaimSemanticsInputFixedRow, VmPublicClaimSemanticsInputError> {
-    let row = VmPublicClaimSemanticsInputFixedRow {
-        row_mask: 1,
-        ..Default::default()
-    };
-    Ok(match source {
-        VmClaimCircuitInputSource::ClaimWord { index } => VmPublicClaimSemanticsInputFixedRow {
-            claim_mask: 1,
-            word_index: index,
-            ..row
-        },
-        VmClaimCircuitInputSource::StatementWord { index } => VmPublicClaimSemanticsInputFixedRow {
-            statement_mask: 1,
-            word_index: index,
-            ..row
-        },
-        VmClaimCircuitInputSource::IoDigestWord { io_kind, limb } => {
-            if io_kind > 1 {
-                return Err(VmPublicClaimSemanticsInputError::UnknownIoKind { io_kind });
-            }
-            if limb >= 8 {
-                return Err(VmPublicClaimSemanticsInputError::IoDigestLimbOutOfRange { limb });
-            }
-            VmPublicClaimSemanticsInputFixedRow {
-                io_digest_mask: 1,
-                io_kind,
-                word_index: limb,
-                ..row
-            }
+    if let VmClaimCircuitInputSource::IoDigestWord { io_kind, limb } = source {
+        if io_kind > 1 {
+            return Err(VmPublicClaimSemanticsInputError::UnknownIoKind { io_kind });
         }
-        VmClaimCircuitInputSource::SegmentSelector => VmPublicClaimSemanticsInputFixedRow {
-            selector_mask: 1,
-            ..row
-        },
-        VmClaimCircuitInputSource::PrivateWitness => VmPublicClaimSemanticsInputFixedRow {
-            private_mask: 1,
-            ..row
-        },
+        if limb >= 8 {
+            return Err(VmPublicClaimSemanticsInputError::IoDigestLimbOutOfRange { limb });
+        }
+    }
+    Ok(VmPublicClaimSemanticsInputFixedRow {
+        row_mask: 1,
+        ..source.source_row()
     })
 }
 

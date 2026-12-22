@@ -31,17 +31,7 @@ use crate::wire::ProofKind;
 const SECURE_VALUE_WORD_COUNT: usize = SECURE_EXTENSION_DEGREE;
 
 /// Verifier relation that owns one recursion-composition input word.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub enum RecursionAirCompositionInputSource {
-    ParentBinarySelector,
-    ChildKindSelector { kind: ProofKind },
-    StatementWord { word_index: u32 },
-    SampledValueWord { item_index: u32, word_index: u32 },
-    ClaimedSumWord { item_index: u32, word_index: u32 },
-    RelationChallengeWord { challenge: u32, word_index: u32 },
-    CompositionRandomnessWord { word_index: u32 },
-    OodsPointWord { word_index: u32 },
-}
+pub use crate::vm_air_composition_input_air::RecursionAirCompositionInputSource;
 
 /// Circuit node and the verifier source that supplies it.
 pub type RecursionAirCompositionInputBinding = InputBinding<RecursionAirCompositionInputSource>;

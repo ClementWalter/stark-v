@@ -24,43 +24,7 @@ use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 const M31_BITS: usize = M31_CIRCLE_LOG_ORDER as usize;
 
 /// One verifier-owned input of the fixed FRI arithmetic circuit.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub enum FriVerifierInputSource {
-    ActiveSelector,
-    DeepAnswerWord {
-        query: u32,
-        word: u32,
-    },
-    AuthenticatedValueWord {
-        layer: u32,
-        query: u32,
-        offset: u32,
-        word: u32,
-    },
-    FriAlphaWord {
-        layer: u32,
-        word: u32,
-    },
-    QueryBit {
-        query: u32,
-        bit: u32,
-    },
-    FriPosition {
-        layer: u32,
-        query: u32,
-    },
-    FriOffset {
-        layer: u32,
-        query: u32,
-    },
-    LastLayerPosition {
-        query: u32,
-    },
-    LastLayerCoefficientWord {
-        coefficient: u32,
-        word: u32,
-    },
-}
+pub use crate::fri_verifier_input_air::FriVerifierInputSource;
 
 /// Circuit node and the exact verifier relation that supplies it.
 pub type FriVerifierInputBinding = InputBinding<FriVerifierInputSource>;

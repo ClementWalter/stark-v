@@ -6,32 +6,23 @@
 //! query bits, and routed positions. Every input then emits its exact circuit
 //! wire multiplicity into the shared arithmetic relations.
 
-use core::fmt;
-use std::collections::HashSet;
-
-use air::digest::M31Word;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
-use super::control_air::{
-    LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
-    SEGMENT_VERIFIER_ID,
-};
+use super::control_air::{POSEIDON2_VERIFIER_ID, SEGMENT_VERIFIER_ID};
 use super::fixed_columns::fixed_columns;
-use super::fri_verifier_circuit::{FriVerifierCircuit, FriVerifierInputSource, FriVerifierProfile};
+use super::fri_verifier_circuit::{FriVerifierCircuit, FriVerifierProfile};
 use super::query_position_air::QueryPositionKind;
 use super::transcript_payload_air::VerifierInputKind;
 use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::wire::ProofKind;
-use crate::circuit::use_counts_for_outputs;
-use crate::recorder::Op;
+use crate::input_lanes::{self, InputRow, LaneSource, validate_index};
+use crate::verifier_circuit::InputSource;
 
-const MIN_LOG_SIZE: u32 = 4;
 const SECURE_WORD_COUNT: usize = 4;
 const M31_BITS: usize = 31;
 
@@ -49,132 +40,19 @@ impl FriVerifierRouteField {
     }
 }
 
-/// One fixed verifier lane and its circuit namespace.
-#[derive(Clone, Copy)]
-pub struct FriVerifierCircuitLane<'a> {
-    pub verifier_id: u32,
-    pub circuit_id: u32,
-    pub circuit: &'a FriVerifierCircuit,
-}
+pub type FriVerifierCircuitLane<'a> = input_lanes::Lane<'a, FriVerifierCircuit>;
+pub type FriVerifierInputError = input_lanes::InputError<FriVerifierInputSource>;
 
-/// One circuit input node and the typed source it must be bound to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct CircuitInputRow {
-    fixed: FriVerifierInputFixedRow,
-    source: FriVerifierInputSource,
-    lane: usize,
-    binding: usize,
-}
-
-/// Verifier-owned FRI input-node layout for both segment lanes and two child lanes.
+/// Verifier-owned input-node layout for both segment lanes and two child lanes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FriVerifierInputPreprocessed {
     log_size: u32,
-    rows: Vec<CircuitInputRow>,
+    rows: Vec<InputRow<FriVerifierInputSource>>,
 }
 
 impl FriVerifierInputPreprocessed {
     pub fn new(lanes: [FriVerifierCircuitLane<'_>; 4]) -> Result<Self, FriVerifierInputError> {
-        validate_lane_order(&lanes)?;
-        let mut circuit_ids = HashSet::with_capacity(lanes.len());
-        let mut rows = Vec::new();
-        for (lane_index, lane) in lanes.iter().copied().enumerate() {
-            M31Word::try_from(lane.circuit_id).map_err(|_| {
-                FriVerifierInputError::CircuitIdNotCanonical {
-                    circuit_id: lane.circuit_id,
-                }
-            })?;
-            if !circuit_ids.insert(lane.circuit_id) {
-                return Err(FriVerifierInputError::DuplicateCircuitId {
-                    circuit_id: lane.circuit_id,
-                });
-            }
-            let (segment_mask, binary_mask) = lane_masks(lane.verifier_id)?;
-            let arena = lane.circuit.circuit().arena();
-            let uses = use_counts_for_outputs(&arena, lane.circuit.circuit().outputs());
-            let mut sources = HashSet::with_capacity(lane.circuit.input_bindings().len());
-            let mut selector_count = 0_usize;
-            for (binding_index, binding) in lane.circuit.input_bindings().iter().enumerate() {
-                if !sources.insert(binding.source) {
-                    return Err(FriVerifierInputError::DuplicateInputSource {
-                        verifier_id: lane.verifier_id,
-                        source: binding.source,
-                    });
-                }
-                M31Word::try_from(binding.node_id).map_err(|_| {
-                    FriVerifierInputError::NodeIdNotCanonical {
-                        node_id: binding.node_id,
-                    }
-                })?;
-                let node_index = usize::try_from(binding.node_id).map_err(|_| {
-                    FriVerifierInputError::NodeIdDoesNotFitUsize {
-                        node_id: binding.node_id,
-                    }
-                })?;
-                let node =
-                    arena
-                        .nodes
-                        .get(node_index)
-                        .ok_or(FriVerifierInputError::NodeMissing {
-                            node_id: binding.node_id,
-                        })?;
-                if node.op != Op::Input {
-                    return Err(FriVerifierInputError::BindingTargetsNonInput {
-                        node_id: binding.node_id,
-                    });
-                }
-                let use_count = uses[node_index];
-                M31Word::try_from(use_count).map_err(|_| {
-                    FriVerifierInputError::UseCountNotCanonical {
-                        node_id: binding.node_id,
-                        use_count,
-                    }
-                })?;
-                let source_index =
-                    validate_source(binding.source, lane.circuit.profile(), &mut selector_count)?;
-                let mut fixed = FriVerifierInputFixedRow {
-                    row_mask: 1,
-                    segment_mask,
-                    binary_mask,
-                    verifier_id: lane.verifier_id,
-                    circuit_id: lane.circuit_id,
-                    node_id: binding.node_id,
-                    use_count,
-                    source_index,
-                    ..Default::default()
-                };
-                *source_mask(&mut fixed, binding.source) = 1;
-                rows.push(CircuitInputRow {
-                    fixed,
-                    source: binding.source,
-                    lane: lane_index,
-                    binding: binding_index,
-                });
-            }
-            if selector_count != 1 {
-                return Err(FriVerifierInputError::SelectorCountMismatch {
-                    verifier_id: lane.verifier_id,
-                    actual: selector_count,
-                });
-            }
-            let expected = expected_input_count(lane.circuit.profile())?;
-            if sources.len() != expected {
-                return Err(FriVerifierInputError::InputCountMismatch {
-                    verifier_id: lane.verifier_id,
-                    expected,
-                    actual: sources.len(),
-                });
-            }
-        }
-        let padded_rows = rows
-            .len()
-            .checked_next_power_of_two()
-            .ok_or(FriVerifierInputError::RowCountOverflow)?
-            .max(1 << MIN_LOG_SIZE);
-        let log_size = padded_rows.ilog2();
-        if log_size > MAX_CIRCLE_DOMAIN_LOG_SIZE {
-            return Err(FriVerifierInputError::LogSizeOutOfRange { log_size });
-        }
+        let (log_size, rows) = input_lanes::preprocess(lanes)?;
         Ok(Self { log_size, rows })
     }
 
@@ -197,179 +75,123 @@ impl FriVerifierInputPreprocessed {
     }
 }
 
-/// The one-hot mask column owned by a typed input source.
-const fn source_mask(
-    row: &mut FriVerifierInputFixedRow,
-    source: FriVerifierInputSource,
-) -> &mut u32 {
-    match source {
-        FriVerifierInputSource::ActiveSelector => &mut row.selector_mask,
-        FriVerifierInputSource::DeepAnswerWord { .. } => &mut row.deep_answer_mask,
-        FriVerifierInputSource::AuthenticatedValueWord { .. } => &mut row.authenticated_value_mask,
-        FriVerifierInputSource::FriAlphaWord { .. } => &mut row.alpha_mask,
-        FriVerifierInputSource::QueryBit { .. } => &mut row.query_bit_mask,
-        FriVerifierInputSource::FriPosition { .. } => &mut row.fri_position_mask,
-        FriVerifierInputSource::FriOffset { .. } => &mut row.fri_offset_mask,
-        FriVerifierInputSource::LastLayerPosition { .. } => &mut row.last_position_mask,
-        FriVerifierInputSource::LastLayerCoefficientWord { .. } => &mut row.coefficient_mask,
-    }
-}
+impl LaneSource<FriVerifierProfile> for FriVerifierInputSource {
+    const SELECTOR: Self = Self::ActiveSelector;
 
-fn validate_lane_order(
-    lanes: &[FriVerifierCircuitLane<'_>; 4],
-) -> Result<(), FriVerifierInputError> {
-    for (lane, expected) in lanes.iter().zip([
-        SEGMENT_VERIFIER_ID,
-        POSEIDON2_VERIFIER_ID,
-        LEFT_RECURSION_VERIFIER_ID,
-        RIGHT_RECURSION_VERIFIER_ID,
-    ]) {
-        if lane.verifier_id != expected {
-            return Err(FriVerifierInputError::VerifierLaneOrderMismatch {
-                expected,
-                actual: lane.verifier_id,
-            });
-        }
-    }
-    Ok(())
-}
-
-fn lane_masks(verifier_id: u32) -> Result<(u32, u32), FriVerifierInputError> {
-    match verifier_id {
-        SEGMENT_VERIFIER_ID | POSEIDON2_VERIFIER_ID => Ok((1, 0)),
-        LEFT_RECURSION_VERIFIER_ID | RIGHT_RECURSION_VERIFIER_ID => Ok((0, 1)),
-        _ => Err(FriVerifierInputError::UnknownVerifierId { verifier_id }),
-    }
-}
-
-fn validate_source(
-    source: FriVerifierInputSource,
-    profile: &FriVerifierProfile,
-    selector_count: &mut usize,
-) -> Result<[u32; 4], FriVerifierInputError> {
-    match source {
-        FriVerifierInputSource::ActiveSelector => {
-            *selector_count = selector_count
-                .checked_add(1)
-                .ok_or(FriVerifierInputError::RowCountOverflow)?;
-            Ok([0; 4])
-        }
-        FriVerifierInputSource::DeepAnswerWord { query, word } => {
-            validate_index("query", query, profile.query_count())?;
-            validate_word(word)?;
-            Ok([query, word, 0, 0])
-        }
-        FriVerifierInputSource::AuthenticatedValueWord {
-            layer,
-            query,
-            offset,
-            word,
-        } => {
-            let layer_index = validate_index("FRI layer", layer, profile.layer_count())?;
-            validate_index("query", query, profile.query_count())?;
-            validate_index("FRI offset", offset, profile.fold_widths()[layer_index])?;
-            validate_word(word)?;
-            Ok([layer, query, offset, word])
-        }
-        FriVerifierInputSource::FriAlphaWord { layer, word } => {
-            validate_index("FRI layer", layer, profile.layer_count())?;
-            validate_word(word)?;
-            Ok([layer, word, 0, 0])
-        }
-        FriVerifierInputSource::QueryBit { query, bit } => {
-            validate_index("query", query, profile.query_count())?;
-            validate_index("query bit", bit, M31_BITS)?;
-            Ok([query, bit, 0, 0])
-        }
-        FriVerifierInputSource::FriPosition { layer, query }
-        | FriVerifierInputSource::FriOffset { layer, query } => {
-            validate_index("FRI layer", layer, profile.layer_count())?;
-            validate_index("query", query, profile.query_count())?;
-            Ok([layer, query, 0, 0])
-        }
-        FriVerifierInputSource::LastLayerPosition { query } => {
-            validate_index("query", query, profile.query_count())?;
-            Ok([query, 0, 0, 0])
-        }
-        FriVerifierInputSource::LastLayerCoefficientWord { coefficient, word } => {
-            validate_index(
-                "last-layer coefficient",
-                coefficient,
-                profile.last_layer_coefficient_count(),
-            )?;
-            validate_word(word)?;
-            Ok([coefficient, word, 0, 0])
+    fn validate(self, profile: &FriVerifierProfile) -> Result<(), FriVerifierInputError> {
+        match self {
+            Self::ActiveSelector => Ok(()),
+            Self::DeepAnswerWord { query, word } => {
+                validate_index("query", query, profile.query_count())?;
+                validate_index("secure word", word, SECURE_WORD_COUNT)?;
+                Ok(())
+            }
+            Self::AuthenticatedValueWord {
+                layer,
+                query,
+                offset,
+                word,
+            } => {
+                let layer_index = validate_index("FRI layer", layer, profile.layer_count())?;
+                validate_index("query", query, profile.query_count())?;
+                validate_index("FRI offset", offset, profile.fold_widths()[layer_index])?;
+                validate_index("secure word", word, SECURE_WORD_COUNT)?;
+                Ok(())
+            }
+            Self::FriAlphaWord { layer, word } => {
+                validate_index("FRI layer", layer, profile.layer_count())?;
+                validate_index("secure word", word, SECURE_WORD_COUNT)?;
+                Ok(())
+            }
+            Self::QueryBit { query, bit } => {
+                validate_index("query", query, profile.query_count())?;
+                validate_index("query bit", bit, M31_BITS)?;
+                Ok(())
+            }
+            Self::FriPosition { layer, query } | Self::FriOffset { layer, query } => {
+                validate_index("FRI layer", layer, profile.layer_count())?;
+                validate_index("query", query, profile.query_count())?;
+                Ok(())
+            }
+            Self::LastLayerPosition { query } => {
+                validate_index("query", query, profile.query_count())?;
+                Ok(())
+            }
+            Self::LastLayerCoefficientWord { coefficient, word } => {
+                validate_index(
+                    "last-layer coefficient",
+                    coefficient,
+                    profile.last_layer_coefficient_count(),
+                )?;
+                validate_index("secure word", word, SECURE_WORD_COUNT)?;
+                Ok(())
+            }
         }
     }
-}
 
-fn validate_index(
-    field: &'static str,
-    value: u32,
-    count: usize,
-) -> Result<usize, FriVerifierInputError> {
-    let index = usize::try_from(value)
-        .map_err(|_| FriVerifierInputError::SourceIndexDoesNotFitUsize { field, value })?;
-    if index >= count {
-        Err(FriVerifierInputError::SourceIndexOutOfRange {
-            field,
-            value,
-            count,
-        })
-    } else {
-        Ok(index)
-    }
-}
-
-fn validate_word(word: u32) -> Result<(), FriVerifierInputError> {
-    validate_index("secure word", word, SECURE_WORD_COUNT).map(|_| ())
-}
-
-fn expected_input_count(profile: &FriVerifierProfile) -> Result<usize, FriVerifierInputError> {
-    let secure = |count: usize| {
-        count
-            .checked_mul(SECURE_WORD_COUNT)
-            .ok_or(FriVerifierInputError::RowCountOverflow)
-    };
-    let authenticated = profile
-        .fold_widths()
-        .iter()
-        .try_fold(0_usize, |sum, width| {
-            profile
-                .query_count()
-                .checked_mul(*width)
-                .and_then(|count| count.checked_mul(SECURE_WORD_COUNT))
-                .and_then(|count| sum.checked_add(count))
+    fn expected(profile: &FriVerifierProfile) -> Result<usize, FriVerifierInputError> {
+        let secure = |count: usize| {
+            count
+                .checked_mul(SECURE_WORD_COUNT)
                 .ok_or(FriVerifierInputError::RowCountOverflow)
-        })?;
-    1_usize
-        .checked_add(secure(profile.query_count())?)
-        .and_then(|count| count.checked_add(authenticated))
-        .and_then(|count| {
-            secure(profile.layer_count())
-                .ok()
-                .and_then(|v| count.checked_add(v))
-        })
-        .and_then(|count| {
-            profile
-                .query_count()
-                .checked_mul(M31_BITS)
-                .and_then(|v| count.checked_add(v))
-        })
-        .and_then(|count| {
-            profile
-                .layer_count()
-                .checked_mul(profile.query_count())
-                .and_then(|v| v.checked_mul(2))
-                .and_then(|v| count.checked_add(v))
-        })
-        .and_then(|count| count.checked_add(profile.query_count()))
-        .and_then(|count| {
-            secure(profile.last_layer_coefficient_count())
-                .ok()
-                .and_then(|v| count.checked_add(v))
-        })
-        .ok_or(FriVerifierInputError::RowCountOverflow)
+        };
+        let authenticated = profile
+            .fold_widths()
+            .iter()
+            .try_fold(0_usize, |sum, width| {
+                profile
+                    .query_count()
+                    .checked_mul(*width)
+                    .and_then(|count| count.checked_mul(SECURE_WORD_COUNT))
+                    .and_then(|count| sum.checked_add(count))
+                    .ok_or(FriVerifierInputError::RowCountOverflow)
+            })?;
+        1_usize
+            .checked_add(secure(profile.query_count())?)
+            .and_then(|count| count.checked_add(authenticated))
+            .and_then(|count| {
+                secure(profile.layer_count())
+                    .ok()
+                    .and_then(|v| count.checked_add(v))
+            })
+            .and_then(|count| {
+                profile
+                    .query_count()
+                    .checked_mul(M31_BITS)
+                    .and_then(|v| count.checked_add(v))
+            })
+            .and_then(|count| {
+                profile
+                    .layer_count()
+                    .checked_mul(profile.query_count())
+                    .and_then(|v| v.checked_mul(2))
+                    .and_then(|v| count.checked_add(v))
+            })
+            .and_then(|count| count.checked_add(profile.query_count()))
+            .and_then(|count| {
+                secure(profile.last_layer_coefficient_count())
+                    .ok()
+                    .and_then(|v| count.checked_add(v))
+            })
+            .ok_or(FriVerifierInputError::RowCountOverflow)
+    }
+
+    fn fixed(self, verifier_id: u32, circuit_id: u32, node_id: u32, use_count: u32) -> Self::Row {
+        let segment_mask = u32::from(matches!(
+            verifier_id,
+            SEGMENT_VERIFIER_ID | POSEIDON2_VERIFIER_ID
+        ));
+        FriVerifierInputFixedRow {
+            row_mask: 1,
+            segment_mask,
+            binary_mask: 1 - segment_mask,
+            verifier_id,
+            circuit_id,
+            node_id,
+            use_count,
+            ..self.source_row()
+        }
+    }
 }
 
 stwo_macros::define_air_fns! {
@@ -433,33 +255,57 @@ stwo_macros::define_air_fns! {
 
         constrain enabler - row_mask;
         constrain witness_mask * (1 - active) * value;
-        constrain selector_mask * (value - active);
+        constrain selector!(selector_mask, FriVerifierInputSource::ActiveSelector) * (value - active);
 
-        consume(active * deep_answer_mask) pcs_deep_answer_word(
+        consume(active * input!(deep_answer_mask,
+            FriVerifierInputSource::DeepAnswerWord { query: u32, word: u32 }
+            => { source_index: [query, word, 0, 0] }
+        )) pcs_deep_answer_word(
             verifier_id, source_index_0, source_index_1, value,
         );
-        consume(active * authenticated_value_mask) fri_merkle_value_word(
+        consume(active * input!(authenticated_value_mask,
+            FriVerifierInputSource::AuthenticatedValueWord { layer: u32, query: u32, offset: u32, word: u32 }
+            => { source_index: [layer, query, offset, word] }
+        )) fri_merkle_value_word(
             verifier_id, source_index_0, source_index_1,
             source_index_2, source_index_3, value,
         );
-        consume(active * alpha_mask) verifier_randomness_word(
+        consume(active * input!(alpha_mask,
+            FriVerifierInputSource::FriAlphaWord { layer: u32, word: u32 }
+            => { source_index: [layer, word, 0, 0] }
+        )) verifier_randomness_word(
             verifier_id, fri_alpha_kind, source_index_0, source_index_1, value,
         );
-        consume(active * query_bit_mask) query_bit_value(
+        consume(active * input!(query_bit_mask,
+            FriVerifierInputSource::QueryBit { query: u32, bit: u32 }
+            => { source_index: [query, bit, 0, 0] }
+        )) query_bit_value(
             verifier_id, source_index_0, source_index_1, value,
         );
-        consume(active * fri_position_mask) fri_verifier_route_word(
+        consume(active * input!(fri_position_mask,
+            FriVerifierInputSource::FriPosition { layer: u32, query: u32 }
+            => { source_index: [layer, query, 0, 0] }
+        )) fri_verifier_route_word(
             verifier_id, fri_fold_kind, source_index_0, source_index_1,
             position_field, value,
         );
-        consume(active * fri_offset_mask) fri_verifier_route_word(
+        consume(active * input!(fri_offset_mask,
+            FriVerifierInputSource::FriOffset { layer: u32, query: u32 }
+            => { source_index: [layer, query, 0, 0] }
+        )) fri_verifier_route_word(
             verifier_id, fri_fold_kind, source_index_0, source_index_1,
             offset_field, value,
         );
-        consume(active * last_position_mask) fri_verifier_route_word(
+        consume(active * input!(last_position_mask,
+            FriVerifierInputSource::LastLayerPosition { query: u32 }
+            => { source_index: [query, 0, 0, 0] }
+        )) fri_verifier_route_word(
             verifier_id, last_layer_kind, 0, source_index_0, position_field, value,
         );
-        consume(active * coefficient_mask) verifier_input_word(
+        consume(active * input!(coefficient_mask,
+            FriVerifierInputSource::LastLayerCoefficientWord { coefficient: u32, word: u32 }
+            => { source_index: [coefficient, word, 0, 0] }
+        )) verifier_input_word(
             verifier_id, coefficient_kind, source_index_0, source_index_1, value,
         );
         emit(active * use_count) wire(circuit_id, node_id, value, 0, 0, 0);
@@ -478,196 +324,14 @@ pub fn push_fri_verifier_inputs(
     witnesses: [FriVerifierCircuitLane<'_>; 4],
     proof_kind: ProofKind,
 ) -> Result<(), FriVerifierInputError> {
-    validate_lane_order(&references)?;
-    validate_lane_order(&witnesses)?;
-    for (reference, witness) in references.iter().zip(witnesses.iter()) {
-        if reference.verifier_id != witness.verifier_id
-            || reference.circuit_id != witness.circuit_id
-            || reference.circuit.profile() != witness.circuit.profile()
-            || reference.circuit.input_bindings() != witness.circuit.input_bindings()
-            || reference.circuit.circuit().outputs() != witness.circuit.circuit().outputs()
-        {
-            return Err(FriVerifierInputError::InputLayoutMismatch {
-                verifier_id: witness.verifier_id,
-            });
-        }
-    }
-    if preprocessed.rows.len()
-        != references
-            .iter()
-            .map(|lane| lane.circuit.input_bindings().len())
-            .sum()
-    {
-        return Err(FriVerifierInputError::PreprocessedInputCountMismatch);
-    }
-    for row in &preprocessed.rows {
-        let reference = references[row.lane];
-        let witness = witnesses[row.lane];
-        if row.fixed.verifier_id != reference.verifier_id
-            || row.fixed.circuit_id != reference.circuit_id
-            || reference
-                .circuit
-                .input_bindings()
-                .get(row.binding)
-                .is_none()
-        {
-            return Err(FriVerifierInputError::PreprocessedCoordinateMismatch {
-                verifier_id: row.fixed.verifier_id,
-                node_id: row.fixed.node_id,
-            });
-        }
-        let reference_binding = reference.circuit.input_bindings()[row.binding];
-        let witness_binding = witness.circuit.input_bindings()[row.binding];
-        if reference_binding != witness_binding
-            || row.fixed.node_id != witness_binding.node_id
-            || row.source != witness_binding.source
-        {
-            return Err(FriVerifierInputError::InputCoordinateMismatch {
-                verifier_id: row.fixed.verifier_id,
-                node_id: row.fixed.node_id,
-            });
-        }
-        let node_index = usize::try_from(row.fixed.node_id).map_err(|_| {
-            FriVerifierInputError::NodeIdDoesNotFitUsize {
-                node_id: row.fixed.node_id,
-            }
-        })?;
-        let arena = witness.circuit.circuit().arena();
-        let node = arena
-            .nodes
-            .get(node_index)
-            .ok_or(FriVerifierInputError::NodeMissing {
-                node_id: row.fixed.node_id,
-            })?;
-        if node.op != Op::Input {
-            return Err(FriVerifierInputError::BindingTargetsNonInput {
-                node_id: row.fixed.node_id,
-            });
-        }
-        let limbs = node.value.to_m31_array();
-        if limbs[1..].iter().any(|limb| limb.0 != 0) {
-            return Err(FriVerifierInputError::InputIsNotBaseField {
-                node_id: row.fixed.node_id,
-            });
-        }
-        let active = verifier_is_active(row.fixed.verifier_id, proof_kind)?;
-        let expected = if row.source == FriVerifierInputSource::ActiveSelector {
-            u32::from(active)
-        } else if active {
-            limbs[0].0
-        } else {
-            0
-        };
-        if limbs[0].0 != expected {
-            return Err(FriVerifierInputError::InactiveInputIsNonZero {
-                verifier_id: row.fixed.verifier_id,
-                node_id: row.fixed.node_id,
-            });
-        }
-        table.push(expected);
-    }
-    Ok(())
+    input_lanes::push_inputs(
+        &preprocessed.rows,
+        references,
+        witnesses,
+        proof_kind,
+        |value| table.push(value),
+    )
 }
-
-fn verifier_is_active(
-    verifier_id: u32,
-    proof_kind: ProofKind,
-) -> Result<bool, FriVerifierInputError> {
-    match verifier_id {
-        SEGMENT_VERIFIER_ID | POSEIDON2_VERIFIER_ID => Ok(proof_kind == ProofKind::SegmentLeaf),
-        LEFT_RECURSION_VERIFIER_ID | RIGHT_RECURSION_VERIFIER_ID => {
-            Ok(proof_kind == ProofKind::BinaryNode)
-        }
-        _ => Err(FriVerifierInputError::UnknownVerifierId { verifier_id }),
-    }
-}
-
-/// Invalid lane layout, source coordinate, or mode assignment.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum FriVerifierInputError {
-    CircuitIdNotCanonical {
-        circuit_id: u32,
-    },
-    DuplicateCircuitId {
-        circuit_id: u32,
-    },
-    VerifierLaneOrderMismatch {
-        expected: u32,
-        actual: u32,
-    },
-    UnknownVerifierId {
-        verifier_id: u32,
-    },
-    RowCountOverflow,
-    LogSizeOutOfRange {
-        log_size: u32,
-    },
-    NodeIdNotCanonical {
-        node_id: u32,
-    },
-    NodeIdDoesNotFitUsize {
-        node_id: u32,
-    },
-    NodeMissing {
-        node_id: u32,
-    },
-    BindingTargetsNonInput {
-        node_id: u32,
-    },
-    UseCountNotCanonical {
-        node_id: u32,
-        use_count: u32,
-    },
-    DuplicateInputSource {
-        verifier_id: u32,
-        source: FriVerifierInputSource,
-    },
-    SelectorCountMismatch {
-        verifier_id: u32,
-        actual: usize,
-    },
-    SourceIndexDoesNotFitUsize {
-        field: &'static str,
-        value: u32,
-    },
-    SourceIndexOutOfRange {
-        field: &'static str,
-        value: u32,
-        count: usize,
-    },
-    InputCountMismatch {
-        verifier_id: u32,
-        expected: usize,
-        actual: usize,
-    },
-    PreprocessedInputCountMismatch,
-    InputLayoutMismatch {
-        verifier_id: u32,
-    },
-    PreprocessedCoordinateMismatch {
-        verifier_id: u32,
-        node_id: u32,
-    },
-    InputCoordinateMismatch {
-        verifier_id: u32,
-        node_id: u32,
-    },
-    InputIsNotBaseField {
-        node_id: u32,
-    },
-    InactiveInputIsNonZero {
-        verifier_id: u32,
-        node_id: u32,
-    },
-}
-
-impl fmt::Display for FriVerifierInputError {
-    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(formatter, "{self:?}")
-    }
-}
-
-impl std::error::Error for FriVerifierInputError {}
 
 #[cfg(test)]
 mod tests {
@@ -681,10 +345,12 @@ mod tests {
     use stwo::core::poly::circle::CanonicCoset;
 
     use super::*;
+    use crate::control_air::{LEFT_RECURSION_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID};
     use crate::fri_verifier_circuit::{
         FriVerifierProfile, FriVerifierWitness, build_fri_verifier_circuit,
         build_fri_verifier_reference,
     };
+    use air::digest::M31Word;
 
     const CIRCUIT_IDS: [u32; 4] = [301, 302, 303, 304];
 

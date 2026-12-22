@@ -94,15 +94,7 @@ fn relation_words(z: SecureField, alpha: SecureField) -> [M31Word; CHALLENGE_WOR
 }
 
 /// Exact source relation of one public-LogUp circuit input node.
-#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
-pub enum VmPublicLogupInputSource {
-    ClaimWord { index: u32 },
-    ClaimByte { word_index: u32, byte_index: u32 },
-    RelationChallengeWord { challenge: u32, word_index: u32 },
-    ClaimedSumWord { item_index: u32, limb_index: u32 },
-    SharedRelationSumWord { limb_index: u32 },
-    SegmentSelector,
-}
+pub use crate::vm_public_logup_input_air::VmPublicLogupInputSource;
 
 /// Circuit input node and the AIR relation that owns its value.
 pub type VmPublicLogupInputBinding = InputBinding<VmPublicLogupInputSource>;
