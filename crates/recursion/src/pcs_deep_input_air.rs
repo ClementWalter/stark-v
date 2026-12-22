@@ -10,13 +10,11 @@ use core::fmt;
 use std::collections::HashSet;
 
 use air::digest::M31Word;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::{CanonicCoset, MAX_CIRCLE_DOMAIN_LOG_SIZE};
+use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -26,6 +24,7 @@ use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
     SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
 use super::pcs_deep_circuit::{PcsDeepCircuit, PcsDeepInputSource};
 use super::query_position_air::{QueryPositionKind, QueryPositionRelations};
 use super::trace_merkle_air::TraceMerkleRelations;
@@ -39,26 +38,6 @@ use crate::relations::RecursionRelations;
 const MIN_LOG_SIZE: u32 = 4;
 const SECURE_WORD_COUNT: usize = 4;
 const M31_BITS: usize = 31;
-
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const BINARY_MASK_COLUMN: usize = 2;
-const SAMPLED_VALUE_MASK_COLUMN: usize = 3;
-const QUERIED_VALUE_MASK_COLUMN: usize = 4;
-const OODS_SEED_MASK_COLUMN: usize = 5;
-const DEEP_RANDOMNESS_MASK_COLUMN: usize = 6;
-const QUERY_BIT_MASK_COLUMN: usize = 7;
-const QUERY_POSITION_MASK_COLUMN: usize = 8;
-const ANSWER_MASK_COLUMN: usize = 9;
-const SELECTOR_MASK_COLUMN: usize = 10;
-const VERIFIER_ID_COLUMN: usize = 11;
-const CIRCUIT_ID_COLUMN: usize = 12;
-const NODE_ID_COLUMN: usize = 13;
-const USE_COUNT_COLUMN: usize = 14;
-const SOURCE_INDEX_0_COLUMN: usize = 15;
-const SOURCE_INDEX_1_COLUMN: usize = 16;
-const SOURCE_INDEX_2_COLUMN: usize = 17;
-const PREPROCESSED_COLUMN_COUNT: usize = 18;
 
 // The first FRI layer consumes each secure DEEP answer through four typed words.
 relation!(PcsDeepAnswerWordRelation, 4);
@@ -91,25 +70,20 @@ pub struct PcsDeepCircuitLane<'a> {
     pub circuit: &'a PcsDeepCircuit,
 }
 
+/// One circuit input node and the typed source it must be bound to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
+struct CircuitInputRow {
+    fixed: PcsDeepInputFixedRow,
     source: PcsDeepInputSource,
     lane: usize,
     binding: usize,
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    circuit_id: u32,
-    node_id: u32,
-    use_count: u32,
-    source_indices: [u32; 3],
 }
 
 /// Verifier-owned input-node layout for both segment lanes and two child lanes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PcsDeepInputPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<CircuitInputRow>,
 }
 
 impl PcsDeepInputPreprocessed {
@@ -168,19 +142,25 @@ impl PcsDeepInputPreprocessed {
                         use_count,
                     }
                 })?;
-                let source_indices =
+                let source_index =
                     validate_source(binding.source, lane.circuit, &mut selector_count)?;
-                rows.push(PreprocessedRow {
-                    source: binding.source,
-                    lane: lane_index,
-                    binding: binding_index,
+                let mut fixed = PcsDeepInputFixedRow {
+                    row_mask: 1,
                     segment_mask,
                     binary_mask,
                     verifier_id: lane.verifier_id,
                     circuit_id: lane.circuit_id,
                     node_id: binding.node_id,
                     use_count,
-                    source_indices,
+                    source_index,
+                    ..Default::default()
+                };
+                *source_mask(&mut fixed, binding.source) = 1;
+                rows.push(CircuitInputRow {
+                    fixed,
+                    source: binding.source,
+                    lane: lane_index,
+                    binding: binding_index,
                 });
             }
             if selector_count != 1 {
@@ -225,57 +205,21 @@ impl PcsDeepInputPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (row_index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][row_index] = 1;
-            columns[SEGMENT_MASK_COLUMN][row_index] = row.segment_mask;
-            columns[BINARY_MASK_COLUMN][row_index] = row.binary_mask;
-            columns[SAMPLED_VALUE_MASK_COLUMN][row_index] = u32::from(matches!(
-                row.source,
-                PcsDeepInputSource::SampledValueWord { .. }
-            ));
-            columns[QUERIED_VALUE_MASK_COLUMN][row_index] = u32::from(matches!(
-                row.source,
-                PcsDeepInputSource::QueriedValue { .. }
-            ));
-            columns[OODS_SEED_MASK_COLUMN][row_index] = u32::from(matches!(
-                row.source,
-                PcsDeepInputSource::OodsSeedWord { .. }
-            ));
-            columns[DEEP_RANDOMNESS_MASK_COLUMN][row_index] = u32::from(matches!(
-                row.source,
-                PcsDeepInputSource::DeepRandomnessWord { .. }
-            ));
-            columns[QUERY_BIT_MASK_COLUMN][row_index] =
-                u32::from(matches!(row.source, PcsDeepInputSource::QueryBit { .. }));
-            columns[QUERY_POSITION_MASK_COLUMN][row_index] = u32::from(matches!(
-                row.source,
-                PcsDeepInputSource::QueryPosition { .. }
-            ));
-            columns[ANSWER_MASK_COLUMN][row_index] =
-                u32::from(matches!(row.source, PcsDeepInputSource::AnswerWord { .. }));
-            columns[SELECTOR_MASK_COLUMN][row_index] =
-                u32::from(row.source == PcsDeepInputSource::ActiveSelector);
-            columns[VERIFIER_ID_COLUMN][row_index] = row.verifier_id;
-            columns[CIRCUIT_ID_COLUMN][row_index] = row.circuit_id;
-            columns[NODE_ID_COLUMN][row_index] = row.node_id;
-            columns[USE_COUNT_COLUMN][row_index] = row.use_count;
-            columns[SOURCE_INDEX_0_COLUMN][row_index] = row.source_indices[0];
-            columns[SOURCE_INDEX_1_COLUMN][row_index] = row.source_indices[1];
-            columns[SOURCE_INDEX_2_COLUMN][row_index] = row.source_indices[2];
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().map(|row| row.fixed), self.log_size)
+    }
+}
+
+/// The one-hot mask column owned by a typed input source.
+const fn source_mask(row: &mut PcsDeepInputFixedRow, source: PcsDeepInputSource) -> &mut u32 {
+    match source {
+        PcsDeepInputSource::SampledValueWord { .. } => &mut row.sampled_value_mask,
+        PcsDeepInputSource::QueriedValue { .. } => &mut row.queried_value_mask,
+        PcsDeepInputSource::OodsSeedWord { .. } => &mut row.oods_seed_mask,
+        PcsDeepInputSource::DeepRandomnessWord { .. } => &mut row.deep_randomness_mask,
+        PcsDeepInputSource::QueryBit { .. } => &mut row.query_bit_mask,
+        PcsDeepInputSource::QueryPosition { .. } => &mut row.query_position_mask,
+        PcsDeepInputSource::AnswerWord { .. } => &mut row.answer_mask,
+        PcsDeepInputSource::ActiveSelector => &mut row.selector_mask,
     }
 }
 
@@ -468,9 +412,7 @@ stwo_macros::define_air_fns! {
         circuit_id: "recursion_pcs_deep_input_circuit_id",
         node_id: "recursion_pcs_deep_input_node_id",
         use_count: "recursion_pcs_deep_input_use_count",
-        source_index_0: "recursion_pcs_deep_input_source_index_0",
-        source_index_1: "recursion_pcs_deep_input_source_index_1",
-        source_index_2: "recursion_pcs_deep_input_source_index_2",
+        source_index: ["recursion_pcs_deep_input_source_index_{}"; 3],
     },
     embedded_params: [
         segment_active, binary_active, sampled_value_kind, oods_point_kind,
@@ -630,8 +572,8 @@ pub fn push_pcs_deep_inputs(
     for row in &preprocessed.rows {
         let reference = references[row.lane];
         let witness = witnesses[row.lane];
-        if row.verifier_id != reference.verifier_id
-            || row.circuit_id != reference.circuit_id
+        if row.fixed.verifier_id != reference.verifier_id
+            || row.fixed.circuit_id != reference.circuit_id
             || reference
                 .circuit
                 .input_bindings()
@@ -639,44 +581,45 @@ pub fn push_pcs_deep_inputs(
                 .is_none()
         {
             return Err(PcsDeepInputError::PreprocessedCoordinateMismatch {
-                verifier_id: row.verifier_id,
-                node_id: row.node_id,
+                verifier_id: row.fixed.verifier_id,
+                node_id: row.fixed.node_id,
             });
         }
         let reference_binding = reference.circuit.input_bindings()[row.binding];
         let witness_binding = witness.circuit.input_bindings()[row.binding];
         if reference_binding != witness_binding
-            || row.node_id != witness_binding.node_id
+            || row.fixed.node_id != witness_binding.node_id
             || row.source != witness_binding.source
         {
             return Err(PcsDeepInputError::InputCoordinateMismatch {
-                verifier_id: row.verifier_id,
-                node_id: row.node_id,
+                verifier_id: row.fixed.verifier_id,
+                node_id: row.fixed.node_id,
             });
         }
-        let node_index =
-            usize::try_from(row.node_id).map_err(|_| PcsDeepInputError::NodeIdDoesNotFitUsize {
-                node_id: row.node_id,
-            })?;
+        let node_index = usize::try_from(row.fixed.node_id).map_err(|_| {
+            PcsDeepInputError::NodeIdDoesNotFitUsize {
+                node_id: row.fixed.node_id,
+            }
+        })?;
         let arena = witness.circuit.circuit().arena();
         let node = arena
             .nodes
             .get(node_index)
             .ok_or(PcsDeepInputError::NodeMissing {
-                node_id: row.node_id,
+                node_id: row.fixed.node_id,
             })?;
         if node.op != Op::Input {
             return Err(PcsDeepInputError::BindingTargetsNonInput {
-                node_id: row.node_id,
+                node_id: row.fixed.node_id,
             });
         }
         let limbs = node.value.to_m31_array();
         if limbs[1..].iter().any(|limb| limb.0 != 0) {
             return Err(PcsDeepInputError::InputIsNotBaseField {
-                node_id: row.node_id,
+                node_id: row.fixed.node_id,
             });
         }
-        let active = verifier_is_active(row.verifier_id, proof_kind)?;
+        let active = verifier_is_active(row.fixed.verifier_id, proof_kind)?;
         let expected = if row.source == PcsDeepInputSource::ActiveSelector {
             u32::from(active)
         } else if active {
@@ -686,8 +629,8 @@ pub fn push_pcs_deep_inputs(
         };
         if limbs[0].0 != expected {
             return Err(PcsDeepInputError::InactiveInputIsNonZero {
-                verifier_id: row.verifier_id,
-                node_id: row.node_id,
+                verifier_id: row.fixed.verifier_id,
+                node_id: row.fixed.node_id,
             });
         }
         table.push(expected);
@@ -800,6 +743,8 @@ mod tests {
     use stwo::core::fields::qm31::SecureField;
     use stwo::core::pcs::TreeVec;
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
+
+    use stwo::core::poly::circle::CanonicCoset;
 
     use super::*;
     use crate::pcs_deep_circuit::{
