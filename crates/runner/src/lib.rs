@@ -31,6 +31,14 @@ pub(crate) fn get_or_decode(cache: &mut InstCache, mem: &Memory, pc: u32) -> Opt
     Some(decoded)
 }
 
+/// The program table only holds instructions at word boundaries.
+fn fetch(cache: &mut InstCache, mem: &Memory, pc: u32) -> Result<DecodedInst, RunError> {
+    if !pc.is_multiple_of(4) {
+        return Err(RunError::MisalignedPc { pc });
+    }
+    get_or_decode(cache, mem, pc).ok_or(RunError::InvalidInstruction { pc })
+}
+
 pub use air::MAX_TREE_HEIGHT;
 pub use air::instructions;
 pub use air::poseidon2;
@@ -51,6 +59,9 @@ pub enum RunError {
 
     #[error("Invalid instruction at PC=0x{pc:08x}")]
     InvalidInstruction { pc: u32 },
+
+    #[error("Instruction address 0x{pc:08x} is not a multiple of 4")]
+    MisalignedPc { pc: u32 },
 
     #[error("Unsupported syscall {id} at PC=0x{pc:08x}")]
     UnsupportedSyscall { pc: u32, id: u32 },
@@ -274,8 +285,7 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
         // Decoding is pure (no trace side effects), so the next instruction
         // can steer the boundary: a first output-region store closes the
         // current segment so the whole output tail lands in the final one.
-        let next_inst = get_or_decode(&mut cache, &mem, cpu.pc)
-            .ok_or(RunError::InvalidInstruction { pc: cpu.pc })?;
+        let next_inst = fetch(&mut cache, &mem, cpu.pc)?;
         // Reject stores into read-only code and any access to the null page
         // before it can silently corrupt a shadow location.
         if let Some(fault) = memory_fault(&cpu, &next_inst, &text_range, null_page_top) {
@@ -658,6 +668,19 @@ mod tests {
         assert!(matches!(
             next_clock(MAX_SEGMENT_CLOCK - 1),
             Ok(MAX_SEGMENT_CLOCK)
+        ));
+    }
+
+    /// The bytes at address 2 decode, yet no program row can hold them.
+    #[test]
+    fn a_misaligned_instruction_address_is_an_error() {
+        let mut memory = Memory::new();
+        memory.write_u16(2, 0x0013);
+        memory.write_u16(4, 0x0000);
+
+        assert!(matches!(
+            fetch(&mut InstCache::default(), &memory, 2),
+            Err(RunError::MisalignedPc { pc: 2 })
         ));
     }
 

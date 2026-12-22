@@ -166,6 +166,9 @@ stwo_macros::define_air! {
                 // Emit each fetched instruction `multiplicity` times (consumed by
                 // the opcode components' program accesses).
                 multiplicity * program_access(addr, value_0, value_1, value_2, value_3),
+                // An instruction starts at a multiple of four below
+                // PROGRAM_ADDRESS_LIMIT: any other address leaves the range.
+                -enabler * range_check_20(addr * inv(4)),
                 // The four instruction limbs are leaves of the program
                 // commitment tree (role 0) at consecutive indices.
                 -enabler * merkle(

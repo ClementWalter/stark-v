@@ -131,6 +131,11 @@ impl MemoryLayout {
 pub enum CommitmentError {
     #[error("Failed to decode instruction at PC=0x{pc:08x} (word=0x{word:08x})")]
     DecodeFailure { pc: u32, word: u32 },
+    #[error(
+        "Code at 0x{base:08x}..0x{end:08x} is not word-aligned below 0x{:08x}",
+        air::PROGRAM_ADDRESS_LIMIT
+    )]
+    UnsupportedCodeRange { base: u32, end: u32 },
 }
 
 /// Roots of the three commitment trees of a segment.

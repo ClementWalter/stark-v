@@ -33,3 +33,7 @@ pub mod vm;
 /// `MAX_TREE_HEIGHT - 1` because depth counts edges from the root to a leaf
 /// index.
 pub const MAX_TREE_HEIGHT: u32 = 31;
+
+/// First address past the ones a program row can hold: the word index of an
+/// instruction is a 20-bit value.
+pub const PROGRAM_ADDRESS_LIMIT: u32 = 4 << 20;
