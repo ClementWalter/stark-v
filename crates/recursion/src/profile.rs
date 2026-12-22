@@ -119,7 +119,7 @@ pub const RECURSION_TABLE_COUNT: usize = 2221;
 /// Universal OODS samples compiled from the checked-in component roster.
 pub const RECURSION_SAMPLED_VALUE_COUNT: usize = 2365;
 /// Universal AIR constraints compiled from the checked-in component roster.
-pub const RECURSION_AIR_INSTRUCTION_COUNT: usize = 1319;
+pub const RECURSION_AIR_INSTRUCTION_COUNT: usize = 1320;
 /// Universal preprocessing columns in canonical commitment order.
 pub const RECURSION_PREPROCESSED_COLUMN_COUNT: usize = 587;
 /// Flat authenticated recursion values across every raw query.
@@ -899,7 +899,7 @@ mod tests {
         ];
         assert_eq!(
             actual,
-            [1807, 4, 1915, 20, 773, 14, 2221, 4, 2365, 22, 1319, 587, 36]
+            [1807, 4, 1915, 20, 773, 14, 2221, 4, 2365, 22, 1320, 587, 36]
         );
     }
 

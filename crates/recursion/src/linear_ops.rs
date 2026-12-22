@@ -180,6 +180,8 @@ stwo_macros::define_air_fns! {
         constrain enabler * (lhs_id - schedule_lhs_id);
         constrain enabler * (rhs_id - schedule_rhs_id);
         constrain enabler * (uses - schedule_uses);
+        // A disabled row has no scheduled node, so it emits nothing.
+        constrain (1 - enabler) * uses;
 
         constrain is_add * (lhs_0 + rhs_0)
             + is_sub * (lhs_0 - rhs_0) - is_neg * lhs_0 - out_0;
@@ -262,5 +264,26 @@ mod tests {
                 uses: 1,
             }],
         );
+    }
+
+    #[test]
+    #[should_panic]
+    fn test_linear_ops_constraints_reject_an_emission_on_a_disabled_row() {
+        let mut table = LinearOpsTable::new();
+        table.push(1, 2, 1, 0, 0, 3, 4, 5, 0, 0, 0, 7, 0, 0, 0, 12, 0, 0, 0, 1);
+        table.enabler[0] = 0;
+        table.is_add[0] = 0;
+        table.out_0[0] = 0;
+        assert_table_satisfies_constraints(table, Vec::new());
+    }
+
+    #[test]
+    fn test_linear_ops_constraints_accept_a_disabled_row_without_emission() {
+        let mut table = LinearOpsTable::new();
+        table.push(1, 2, 1, 0, 0, 3, 4, 5, 0, 0, 0, 7, 0, 0, 0, 12, 0, 0, 0, 0);
+        table.enabler[0] = 0;
+        table.is_add[0] = 0;
+        table.out_0[0] = 0;
+        assert_table_satisfies_constraints(table, Vec::new());
     }
 }
