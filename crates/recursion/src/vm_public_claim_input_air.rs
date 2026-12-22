@@ -11,19 +11,17 @@
 use core::fmt;
 
 use prover::relations::Relations;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 use stwo_constraint_framework::relation;
 
+use super::fixed_columns::fixed_columns;
 use super::vm_public_claim::{
     VmPublicClaimError, VmPublicClaimShape, VmPublicClaimWordKind,
     canonical_layout as claim_layout, canonical_vm_public_claim_word_kinds,
@@ -34,18 +32,6 @@ use prover::public_data::PublicData;
 
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-const ROW_MASK_COLUMN: usize = 0;
-const WORD_INDEX_COLUMN: usize = 1;
-const CONSTANT_MASK_COLUMN: usize = 2;
-const BOOLEAN_MASK_COLUMN: usize = 3;
-const U16_MASK_COLUMN: usize = 4;
-const CONSTANT_COLUMN: usize = 5;
-const INPUT_IO_MASK_COLUMN: usize = 6;
-const INPUT_IO_INDEX_COLUMN: usize = 7;
-const OUTPUT_IO_MASK_COLUMN: usize = 8;
-const OUTPUT_IO_INDEX_COLUMN: usize = 9;
-const PREPROCESSED_COLUMN_COUNT: usize = 10;
 
 /// Scope consumed by the VM claim-to-statement semantic circuit.
 pub const VM_CLAIM_SEMANTICS_SCOPE: u32 = 0;
@@ -96,7 +82,7 @@ impl VmPublicClaimInputRelations {
 pub struct VmPublicClaimInputPreprocessed {
     shape: VmPublicClaimShape,
     log_size: u32,
-    kinds: Vec<VmPublicClaimWordKind>,
+    rows: Vec<VmPublicClaimInputFixedRow>,
 }
 
 impl VmPublicClaimInputPreprocessed {
@@ -111,10 +97,36 @@ impl VmPublicClaimInputPreprocessed {
         if log_size > MAX_LOG_SIZE {
             return Err(VmPublicClaimInputError::LogSizeOutOfRange { log_size });
         }
+        let mut rows = Vec::with_capacity(kinds.len());
+        for (index, kind) in kinds.into_iter().enumerate() {
+            let mut row = VmPublicClaimInputFixedRow {
+                row_mask: 1,
+                word_index: u32::try_from(index).expect("validated claim word index fits u32"),
+                ..Default::default()
+            };
+            match kind {
+                VmPublicClaimWordKind::Constant(value) => {
+                    row.constant_mask = 1;
+                    row.constant_value = value.as_u32();
+                }
+                VmPublicClaimWordKind::Boolean => row.boolean_mask = 1,
+                VmPublicClaimWordKind::U16 => row.u16_mask = 1,
+                VmPublicClaimWordKind::Field => {}
+            }
+            if let Some(io_index) = input_io_index(shape, index) {
+                row.input_io_mask = 1;
+                row.input_io_index = io_index;
+            }
+            if let Some(io_index) = output_io_index(shape, index) {
+                row.output_io_mask = 1;
+                row.output_io_index = io_index;
+            }
+            rows.push(row);
+        }
         Ok(Self {
             shape,
             log_size,
-            kinds,
+            rows,
         })
     }
 
@@ -127,7 +139,7 @@ impl VmPublicClaimInputPreprocessed {
     }
 
     pub fn word_count(&self) -> usize {
-        self.kinds.len()
+        self.rows.len()
     }
 
     pub fn column_ids() -> Vec<PreProcessedColumnId> {
@@ -137,41 +149,7 @@ impl VmPublicClaimInputPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, kind) in self.kinds.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[WORD_INDEX_COLUMN][index] =
-                u32::try_from(index).expect("validated claim word index fits u32");
-            match kind {
-                VmPublicClaimWordKind::Constant(value) => {
-                    columns[CONSTANT_MASK_COLUMN][index] = 1;
-                    columns[CONSTANT_COLUMN][index] = value.as_u32();
-                }
-                VmPublicClaimWordKind::Boolean => columns[BOOLEAN_MASK_COLUMN][index] = 1,
-                VmPublicClaimWordKind::U16 => columns[U16_MASK_COLUMN][index] = 1,
-                VmPublicClaimWordKind::Field => {}
-            }
-            if let Some(io_index) = input_io_index(self.shape, index) {
-                columns[INPUT_IO_MASK_COLUMN][index] = 1;
-                columns[INPUT_IO_INDEX_COLUMN][index] = io_index;
-            }
-            if let Some(io_index) = output_io_index(self.shape, index) {
-                columns[OUTPUT_IO_MASK_COLUMN][index] = 1;
-                columns[OUTPUT_IO_INDEX_COLUMN][index] = io_index;
-            }
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().copied(), self.log_size)
     }
 }
 
@@ -363,8 +341,10 @@ pub fn register_range_check_multiplicities(
         .map(|column| &column.values.data)
         .collect::<Vec<_>>();
     let segment = BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf));
+    let row_mask = pp[VmPublicClaimInputFixedRow::COLUMNS.row_mask as usize];
+    let u16_mask = pp[VmPublicClaimInputFixedRow::COLUMNS.u16_mask as usize];
     let multiplicities = (0..trace[0].values.data.len())
-        .map(|row| -(pp[ROW_MASK_COLUMN][row] * pp[U16_MASK_COLUMN][row] * segment))
+        .map(|row| -(row_mask[row] * u16_mask[row] * segment))
         .collect::<Vec<_>>();
     counters.range_check_8_8.register_many(
         &multiplicities,
@@ -406,13 +386,11 @@ pub fn push_vm_public_claim_word_inputs(
             actual: words.len(),
         });
     }
-    for (kind, word) in preprocessed.kinds.iter().zip(words.iter().copied()) {
-        if let VmPublicClaimWordKind::Constant(expected) = kind {
-            if active && *expected != word {
-                return Err(VmPublicClaimInputError::ConstantMismatch);
-            }
+    for (row, word) in preprocessed.rows.iter().zip(words.iter().copied()) {
+        if active && row.constant_mask == 1 && row.constant_value != word.as_u32() {
+            return Err(VmPublicClaimInputError::ConstantMismatch);
         }
-        let (low_byte, high_byte) = if active && *kind == VmPublicClaimWordKind::U16 {
+        let (low_byte, high_byte) = if active && row.u16_mask == 1 {
             let value = u16::try_from(word.as_u32()).map_err(|_| {
                 VmPublicClaimInputError::IntegerWordOutOfRange {
                     value: word.as_u32(),
@@ -474,6 +452,7 @@ mod tests {
     use rstest::rstest;
     use stwo::core::fields::m31::M31;
     use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
     use stwo::prover::backend::Column;
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
 
@@ -584,9 +563,9 @@ mod tests {
             .into_iter()
             .fold(M31::zero(), |sum, value| sum + value);
         let expected = preprocessing
-            .kinds
+            .rows
             .iter()
-            .filter(|kind| **kind == VmPublicClaimWordKind::U16)
+            .filter(|row| row.u16_mask == 1)
             .count();
         assert_eq!(
             registered,

@@ -8,13 +8,10 @@
 use core::fmt;
 
 use air::digest::M31Word;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -22,6 +19,7 @@ use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 use crate::circuit::use_counts_for_outputs;
 use crate::relations::RecursionRelations;
 
+use super::fixed_columns::fixed_columns;
 use super::statement_input_air::{StatementInputRelations, VM_CLAIM_STATEMENT_SCOPE};
 use super::vm_public_claim_input_air::{VM_CLAIM_SEMANTICS_SCOPE, VmPublicClaimInputRelations};
 use super::vm_public_claim_semantics_circuit::{
@@ -33,43 +31,11 @@ use super::wire::ProofKind;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 
-const ROW_MASK_COLUMN: usize = 0;
-const CLAIM_MASK_COLUMN: usize = 1;
-const STATEMENT_MASK_COLUMN: usize = 2;
-const SELECTOR_MASK_COLUMN: usize = 3;
-const PRIVATE_MASK_COLUMN: usize = 4;
-const IO_DIGEST_MASK_COLUMN: usize = 5;
-const IO_KIND_COLUMN: usize = 6;
-const CIRCUIT_ID_COLUMN: usize = 7;
-const NODE_ID_COLUMN: usize = 8;
-const USE_COUNT_COLUMN: usize = 9;
-const WORD_INDEX_COLUMN: usize = 10;
-const PREPROCESSED_COLUMN_COUNT: usize = 11;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InputSource {
-    Claim,
-    Statement,
-    Selector,
-    Private,
-    IoDigest,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    source: InputSource,
-    circuit_id: u32,
-    node_id: u32,
-    use_count: u32,
-    word_index: u32,
-    io_kind: u32,
-}
-
 /// Trusted input-node ownership for one fixed semantic circuit id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VmPublicClaimSemanticsInputPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<VmPublicClaimSemanticsInputFixedRow>,
 }
 
 impl VmPublicClaimSemanticsInputPreprocessed {
@@ -100,32 +66,11 @@ impl VmPublicClaimSemanticsInputPreprocessed {
                     use_count,
                 }
             })?;
-            let (source, word_index, io_kind) = match binding.source {
-                VmClaimCircuitInputSource::ClaimWord { index } => (InputSource::Claim, index, 0),
-                VmClaimCircuitInputSource::StatementWord { index } => {
-                    (InputSource::Statement, index, 0)
-                }
-                VmClaimCircuitInputSource::IoDigestWord { io_kind, limb } => {
-                    if io_kind > 1 {
-                        return Err(VmPublicClaimSemanticsInputError::UnknownIoKind { io_kind });
-                    }
-                    if limb >= 8 {
-                        return Err(VmPublicClaimSemanticsInputError::IoDigestLimbOutOfRange {
-                            limb,
-                        });
-                    }
-                    (InputSource::IoDigest, limb, io_kind)
-                }
-                VmClaimCircuitInputSource::SegmentSelector => (InputSource::Selector, 0, 0),
-                VmClaimCircuitInputSource::PrivateWitness => (InputSource::Private, 0, 0),
-            };
-            rows.push(PreprocessedRow {
-                source,
+            rows.push(VmPublicClaimSemanticsInputFixedRow {
                 circuit_id,
                 node_id: binding.node_id,
                 use_count,
-                word_index,
-                io_kind,
+                ..source_row(binding.source)?
             });
         }
         drop(arena);
@@ -156,32 +101,7 @@ impl VmPublicClaimSemanticsInputPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[CLAIM_MASK_COLUMN][index] = u32::from(row.source == InputSource::Claim);
-            columns[STATEMENT_MASK_COLUMN][index] = u32::from(row.source == InputSource::Statement);
-            columns[SELECTOR_MASK_COLUMN][index] = u32::from(row.source == InputSource::Selector);
-            columns[PRIVATE_MASK_COLUMN][index] = u32::from(row.source == InputSource::Private);
-            columns[IO_DIGEST_MASK_COLUMN][index] = u32::from(row.source == InputSource::IoDigest);
-            columns[IO_KIND_COLUMN][index] = row.io_kind;
-            columns[CIRCUIT_ID_COLUMN][index] = row.circuit_id;
-            columns[NODE_ID_COLUMN][index] = row.node_id;
-            columns[USE_COUNT_COLUMN][index] = row.use_count;
-            columns[WORD_INDEX_COLUMN][index] = row.word_index;
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().copied(), self.log_size)
     }
 }
 
@@ -336,11 +256,13 @@ pub fn push_vm_public_claim_semantics_inputs(
     }
     let arena = witness.circuit().arena();
     for (row, binding) in preprocessed.rows.iter().zip(witness.input_bindings()) {
-        if row.node_id != binding.node_id
-            || row.source != source_kind(binding.source)
-            || row.word_index != source_index(binding.source)
-            || row.io_kind != source_io_kind(binding.source)
-        {
+        let expected = VmPublicClaimSemanticsInputFixedRow {
+            circuit_id: row.circuit_id,
+            node_id: binding.node_id,
+            use_count: row.use_count,
+            ..source_row(binding.source)?
+        };
+        if *row != expected {
             return Err(VmPublicClaimSemanticsInputError::InputCoordinateMismatch {
                 node_id: binding.node_id,
             });
@@ -387,33 +309,48 @@ pub fn push_vm_public_claim_semantics_inputs(
     Ok(())
 }
 
-const fn source_kind(source: VmClaimCircuitInputSource) -> InputSource {
-    match source {
-        VmClaimCircuitInputSource::ClaimWord { .. } => InputSource::Claim,
-        VmClaimCircuitInputSource::StatementWord { .. } => InputSource::Statement,
-        VmClaimCircuitInputSource::SegmentSelector => InputSource::Selector,
-        VmClaimCircuitInputSource::PrivateWitness => InputSource::Private,
-        VmClaimCircuitInputSource::IoDigestWord { .. } => InputSource::IoDigest,
-    }
-}
-
-const fn source_index(source: VmClaimCircuitInputSource) -> u32 {
-    match source {
-        VmClaimCircuitInputSource::ClaimWord { index }
-        | VmClaimCircuitInputSource::StatementWord { index } => index,
-        VmClaimCircuitInputSource::IoDigestWord { limb, .. } => limb,
-        VmClaimCircuitInputSource::SegmentSelector | VmClaimCircuitInputSource::PrivateWitness => 0,
-    }
-}
-
-const fn source_io_kind(source: VmClaimCircuitInputSource) -> u32 {
-    match source {
-        VmClaimCircuitInputSource::IoDigestWord { io_kind, .. } => io_kind,
-        VmClaimCircuitInputSource::ClaimWord { .. }
-        | VmClaimCircuitInputSource::StatementWord { .. }
-        | VmClaimCircuitInputSource::SegmentSelector
-        | VmClaimCircuitInputSource::PrivateWitness => 0,
-    }
+/// Source-owned columns of one input node; the caller adds its circuit wire.
+fn source_row(
+    source: VmClaimCircuitInputSource,
+) -> Result<VmPublicClaimSemanticsInputFixedRow, VmPublicClaimSemanticsInputError> {
+    let row = VmPublicClaimSemanticsInputFixedRow {
+        row_mask: 1,
+        ..Default::default()
+    };
+    Ok(match source {
+        VmClaimCircuitInputSource::ClaimWord { index } => VmPublicClaimSemanticsInputFixedRow {
+            claim_mask: 1,
+            word_index: index,
+            ..row
+        },
+        VmClaimCircuitInputSource::StatementWord { index } => VmPublicClaimSemanticsInputFixedRow {
+            statement_mask: 1,
+            word_index: index,
+            ..row
+        },
+        VmClaimCircuitInputSource::IoDigestWord { io_kind, limb } => {
+            if io_kind > 1 {
+                return Err(VmPublicClaimSemanticsInputError::UnknownIoKind { io_kind });
+            }
+            if limb >= 8 {
+                return Err(VmPublicClaimSemanticsInputError::IoDigestLimbOutOfRange { limb });
+            }
+            VmPublicClaimSemanticsInputFixedRow {
+                io_digest_mask: 1,
+                io_kind,
+                word_index: limb,
+                ..row
+            }
+        }
+        VmClaimCircuitInputSource::SegmentSelector => VmPublicClaimSemanticsInputFixedRow {
+            selector_mask: 1,
+            ..row
+        },
+        VmClaimCircuitInputSource::PrivateWitness => VmPublicClaimSemanticsInputFixedRow {
+            private_mask: 1,
+            ..row
+        },
+    })
 }
 
 /// Invalid fixed input layout or witness value.
@@ -446,6 +383,7 @@ impl std::error::Error for VmPublicClaimSemanticsInputError {}
 mod tests {
     use rstest::rstest;
     use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
 
     use super::*;

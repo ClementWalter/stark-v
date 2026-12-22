@@ -10,14 +10,11 @@
 use core::fmt;
 
 use air::digest::{M31Word, ProtocolId};
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -27,6 +24,7 @@ use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
     SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::protocol::CanonicalWords;
 use super::transcript::{RecordingTranscriptBackend, TranscriptTrace};
@@ -40,26 +38,6 @@ const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 const DIGEST_WORDS: usize = 8;
 const QM31_WORDS: u32 = 4;
-
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const BINARY_MASK_COLUMN: usize = 2;
-const VERIFIER_ID_COLUMN: usize = 3;
-const SEQUENCE_COLUMN: usize = 4;
-const TAG_COLUMN: usize = 5;
-const ARG_0_COLUMN: usize = 6;
-const ARG_1_COLUMN: usize = 7;
-const ARG_2_COLUMN: usize = 8;
-const ARG_3_COLUMN: usize = 9;
-const PAYLOAD_INDEX_COLUMN: usize = 10;
-const SOURCE_KIND_COLUMN: usize = 11;
-const ITEM_INDEX_COLUMN: usize = 12;
-const LIMB_INDEX_COLUMN: usize = 13;
-const CONSTANT_MASK_COLUMN: usize = 14;
-const INPUT_USE_COUNT_COLUMN: usize = 15;
-const CONSTANT_COLUMN: usize = 16;
-const VM_AIR_CLAIMED_SUM_MASK_COLUMN: usize = 17;
-const PREPROCESSED_COLUMN_COUNT: usize = 18;
 
 // One shared verifier input word: verifier, source, item, limb, and value.
 relation!(VerifierInputWordRelation, 5);
@@ -150,20 +128,6 @@ impl PayloadSource {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    sequence: u32,
-    tag: u32,
-    args: [u32; 4],
-    payload_index: u32,
-    source: PayloadSource,
-    hash_id: u32,
-    word_index: u32,
-}
-
 #[derive(Clone, Copy)]
 struct LaneContext<'a> {
     plan: &'a VerifierControlPlan,
@@ -174,11 +138,19 @@ struct LaneContext<'a> {
     binary_mask: u32,
 }
 
+/// One payload word and the transcript frame cell that supplies its value.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PayloadRow {
+    fixed: TranscriptPayloadFixedRow,
+    hash_id: u32,
+    word_index: u32,
+}
+
 /// Universal payload-source layout for one protocol and three verifier plans.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct TranscriptPayloadPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<PayloadRow>,
     vm_layout: TranscriptLayout,
     poseidon2_layout: TranscriptLayout,
     recursion_layout: TranscriptLayout,
@@ -281,8 +253,8 @@ impl TranscriptPayloadPreprocessed {
         self.rows
             .iter()
             .filter(|row| match kind {
-                ProofKind::SegmentLeaf => row.segment_mask == 1,
-                ProofKind::BinaryNode => row.binary_mask == 1,
+                ProofKind::SegmentLeaf => row.fixed.segment_mask == 1,
+                ProofKind::BinaryNode => row.fixed.binary_mask == 1,
                 ProofKind::EmptyLeaf => false,
             })
             .count()
@@ -292,10 +264,10 @@ impl TranscriptPayloadPreprocessed {
         self.rows
             .iter()
             .filter(|row| {
-                row.source.input_relation_use_count(row.verifier_id) != 0
+                row.fixed.input_use_count != 0
                     && match kind {
-                        ProofKind::SegmentLeaf => row.segment_mask == 1,
-                        ProofKind::BinaryNode => row.binary_mask == 1,
+                        ProofKind::SegmentLeaf => row.fixed.segment_mask == 1,
+                        ProofKind::BinaryNode => row.fixed.binary_mask == 1,
                         ProofKind::EmptyLeaf => false,
                     }
             })
@@ -309,43 +281,7 @@ impl TranscriptPayloadPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[SEQUENCE_COLUMN][index] = row.sequence;
-            columns[TAG_COLUMN][index] = row.tag;
-            columns[ARG_0_COLUMN][index] = row.args[0];
-            columns[ARG_1_COLUMN][index] = row.args[1];
-            columns[ARG_2_COLUMN][index] = row.args[2];
-            columns[ARG_3_COLUMN][index] = row.args[3];
-            columns[PAYLOAD_INDEX_COLUMN][index] = row.payload_index;
-            columns[SOURCE_KIND_COLUMN][index] = row.source.kind.as_u32();
-            columns[ITEM_INDEX_COLUMN][index] = row.source.item_index;
-            columns[LIMB_INDEX_COLUMN][index] = row.source.limb_index;
-            columns[CONSTANT_MASK_COLUMN][index] = u32::from(row.source.constant.is_some());
-            columns[INPUT_USE_COUNT_COLUMN][index] =
-                row.source.input_relation_use_count(row.verifier_id);
-            columns[CONSTANT_COLUMN][index] = row.source.constant.unwrap_or(M31Word::ZERO).as_u32();
-            columns[VM_AIR_CLAIMED_SUM_MASK_COLUMN][index] = u32::from(
-                matches!(row.verifier_id, SEGMENT_VERIFIER_ID | POSEIDON2_VERIFIER_ID)
-                    && row.source.kind == VerifierInputKind::ClaimedSum,
-            );
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().map(|row| row.fixed), self.log_size)
     }
 }
 
@@ -366,7 +302,7 @@ fn payload_count(layout: &TranscriptLayout) -> Result<usize, TranscriptPayloadEr
 }
 
 fn append_layout_rows(
-    rows: &mut Vec<PreprocessedRow>,
+    rows: &mut Vec<PayloadRow>,
     layout: &TranscriptLayout,
     lane: LaneContext<'_>,
 ) -> Result<(), TranscriptPayloadError> {
@@ -396,21 +332,36 @@ fn append_layout_rows(
             }
             let word_index = u32::try_from(word_index)
                 .map_err(|_| TranscriptPayloadError::WordIndexOutOfRange { word_index })?;
-            rows.push(PreprocessedRow {
-                segment_mask: lane.segment_mask,
-                binary_mask: lane.binary_mask,
-                verifier_id: lane.verifier_id,
-                sequence: operation.sequence(),
-                tag: encoded.tag(),
-                args: encoded.args(),
-                payload_index: index,
-                source: payload_source(
-                    lane.plan,
-                    lane.protocol_words,
-                    lane.poseidon2_log_size,
-                    operation.step(),
-                    index,
-                )?,
+            let source = payload_source(
+                lane.plan,
+                lane.protocol_words,
+                lane.poseidon2_log_size,
+                operation.step(),
+                index,
+            )?;
+            rows.push(PayloadRow {
+                fixed: TranscriptPayloadFixedRow {
+                    row_mask: 1,
+                    segment_mask: lane.segment_mask,
+                    binary_mask: lane.binary_mask,
+                    verifier_id: lane.verifier_id,
+                    sequence: operation.sequence(),
+                    tag: encoded.tag(),
+                    arg: encoded.args(),
+                    payload_index: index,
+                    source_kind: source.kind.as_u32(),
+                    item_index: source.item_index,
+                    limb_index: source.limb_index,
+                    constant_mask: u32::from(source.constant.is_some()),
+                    input_use_count: source.input_relation_use_count(lane.verifier_id),
+                    constant_value: source.constant.unwrap_or(M31Word::ZERO).as_u32(),
+                    vm_air_claimed_sum_mask: u32::from(
+                        matches!(
+                            lane.verifier_id,
+                            SEGMENT_VERIFIER_ID | POSEIDON2_VERIFIER_ID
+                        ) && source.kind == VerifierInputKind::ClaimedSum,
+                    ),
+                },
                 hash_id: frame.hash_id(),
                 word_index,
             });
@@ -632,10 +583,7 @@ stwo_macros::define_air_fns! {
         verifier_id: "recursion_transcript_payload_verifier_id",
         sequence: "recursion_transcript_payload_sequence",
         tag: "recursion_transcript_payload_tag",
-        arg_0: "recursion_transcript_payload_arg_0",
-        arg_1: "recursion_transcript_payload_arg_1",
-        arg_2: "recursion_transcript_payload_arg_2",
-        arg_3: "recursion_transcript_payload_arg_3",
+        arg: ["recursion_transcript_payload_arg_{}"; 4],
         payload_index: "recursion_transcript_payload_index",
         source_kind: "recursion_transcript_payload_source_kind",
         item_index: "recursion_transcript_payload_item_index",
@@ -742,7 +690,7 @@ pub fn push_transcript_payloads(
     };
 
     for row in &preprocessed.rows {
-        let trace = match row.verifier_id {
+        let trace = match row.fixed.verifier_id {
             SEGMENT_VERIFIER_ID => segment,
             POSEIDON2_VERIFIER_ID => poseidon2,
             LEFT_RECURSION_VERIFIER_ID => left,
@@ -766,7 +714,7 @@ pub fn push_transcript_payloads(
                 .and_then(|frame| frame.words.get(word_index))
                 .copied()
                 .ok_or(TranscriptPayloadError::WordMissing {
-                    verifier_id: row.verifier_id,
+                    verifier_id: row.fixed.verifier_id,
                     hash_id: row.hash_id,
                     word_index: row.word_index,
                 })?
@@ -1006,10 +954,10 @@ mod tests {
             .rows
             .iter()
             .filter(|row| {
-                row.source.kind == VerifierInputKind::InteractionPowNonce
+                row.fixed.source_kind == VerifierInputKind::InteractionPowNonce.as_u32()
                     && match kind {
-                        ProofKind::SegmentLeaf => row.segment_mask == 1,
-                        ProofKind::BinaryNode => row.binary_mask == 1,
+                        ProofKind::SegmentLeaf => row.fixed.segment_mask == 1,
+                        ProofKind::BinaryNode => row.fixed.binary_mask == 1,
                         ProofKind::EmptyLeaf => false,
                     }
             })
@@ -1019,7 +967,7 @@ mod tests {
                 active_nonce_rows.len(),
                 active_nonce_rows
                     .iter()
-                    .all(|row| row.source.input_relation_use_count(row.verifier_id) == expected),
+                    .all(|row| row.fixed.input_use_count == expected),
             ),
             (8, true),
         );

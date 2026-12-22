@@ -12,19 +12,17 @@ use air::poseidon2::{T, poseidon2_traced_state};
 use air::trace::Poseidon2Table;
 use prover::public_data::PublicData;
 use prover::relations::Relations;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::channel::Channel;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 use stwo_constraint_framework::relation;
 
+use super::fixed_columns::fixed_columns;
 use super::vm_public_claim::{
     VmPublicClaimError, VmPublicClaimShape, canonical_public_input_words_from_claim,
     canonical_public_output_words_from_claim, canonical_vm_public_claim_words,
@@ -45,16 +43,6 @@ const PUBLIC_INPUT_HASH_DOMAIN: u32 = 0x5649;
 const PUBLIC_OUTPUT_HASH_DOMAIN: u32 = 0x564f;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-const ROW_MASK_COLUMN: usize = 0;
-const IO_KIND_COLUMN: usize = 1;
-const STEP_COLUMN: usize = 2;
-const FIRST_MASK_COLUMN: usize = 3;
-const LAST_MASK_COLUMN: usize = 4;
-const DOMAIN_COLUMN: usize = 5;
-const CHUNK_COLUMNS_START: usize = 6;
-const CHUNK_COLUMNS_PER_WORD: usize = 3;
-const PREPROCESSED_COLUMN_COUNT: usize = CHUNK_COLUMNS_START + RATE * CHUNK_COLUMNS_PER_WORD;
 
 // Internal state tuple: IO kind, fixed step, and the complete state.
 relation!(VmPublicIoHashStateRelation, 18);
@@ -84,28 +72,12 @@ impl VmPublicIoHashRelations {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum ChunkSource {
-    IoWord(u32),
-    Constant(u32),
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    io_kind: u32,
-    step: u32,
-    first: bool,
-    last: bool,
-    domain: u32,
-    chunks: [ChunkSource; RATE],
-}
-
 /// Trusted two-lane sponge schedule for one claim capacity.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VmPublicIoHashPreprocessed {
     shape: VmPublicClaimShape,
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<VmPublicIoHashFixedRow>,
 }
 
 impl VmPublicIoHashPreprocessed {
@@ -158,42 +130,12 @@ impl VmPublicIoHashPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (row_index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][row_index] = 1;
-            columns[IO_KIND_COLUMN][row_index] = row.io_kind;
-            columns[STEP_COLUMN][row_index] = row.step;
-            columns[FIRST_MASK_COLUMN][row_index] = u32::from(row.first);
-            columns[LAST_MASK_COLUMN][row_index] = u32::from(row.last);
-            columns[DOMAIN_COLUMN][row_index] = row.domain;
-            for (slot, source) in row.chunks.into_iter().enumerate() {
-                let start = chunk_column(slot);
-                match source {
-                    ChunkSource::IoWord(index) => {
-                        columns[start][row_index] = 1;
-                        columns[start + 1][row_index] = index;
-                    }
-                    ChunkSource::Constant(value) => columns[start + 2][row_index] = value,
-                }
-            }
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().copied(), self.log_size)
     }
 }
 
 fn append_lane(
-    rows: &mut Vec<PreprocessedRow>,
+    rows: &mut Vec<VmPublicIoHashFixedRow>,
     io_kind: u32,
     domain: u32,
     word_count: usize,
@@ -203,32 +145,41 @@ fn append_lane(
         .ok_or(VmPublicIoHashError::RowCountOverflow)?;
     let row_count = padded_word_count.div_ceil(RATE);
     for step in 0..row_count {
-        let mut chunks = [ChunkSource::Constant(0); RATE];
+        let mut chunks = [VmPublicIoHashFixedChunk::default(); RATE];
         for (slot, source) in chunks.iter_mut().enumerate() {
             let index = step
                 .checked_mul(RATE)
                 .and_then(|start| start.checked_add(slot))
                 .ok_or(VmPublicIoHashError::RowCountOverflow)?;
             *source = if index < 3 {
-                ChunkSource::Constant(io_prefix_word(io_kind, word_count, index)?)
+                VmPublicIoHashFixedChunk {
+                    constant: io_prefix_word(io_kind, word_count, index)?,
+                    ..Default::default()
+                }
             } else if index < word_count {
-                ChunkSource::IoWord(
-                    u32::try_from(index)
+                VmPublicIoHashFixedChunk {
+                    source_mask: 1,
+                    word_index: u32::try_from(index)
                         .map_err(|_| VmPublicIoHashError::WordIndexOutOfRange { index })?,
-                )
+                    constant: 0,
+                }
             } else if index == word_count {
-                ChunkSource::Constant(1)
+                VmPublicIoHashFixedChunk {
+                    constant: 1,
+                    ..Default::default()
+                }
             } else {
-                ChunkSource::Constant(0)
+                VmPublicIoHashFixedChunk::default()
             };
         }
-        rows.push(PreprocessedRow {
+        rows.push(VmPublicIoHashFixedRow {
+            row_mask: 1,
             io_kind,
             step: u32::try_from(step).map_err(|_| VmPublicIoHashError::StepOutOfRange { step })?,
-            first: step == 0,
-            last: step + 1 == row_count,
-            domain,
-            chunks,
+            first: u32::from(step == 0),
+            last: u32::from(step + 1 == row_count),
+            hash_domain: domain,
+            chunk: chunks,
         });
     }
     Ok(())
@@ -256,10 +207,6 @@ fn io_prefix_word(
         2 => capacity >> 16,
         _ => return Err(VmPublicIoHashError::PrefixIndexOutOfRange { index }),
     })
-}
-
-const fn chunk_column(slot: usize) -> usize {
-    CHUNK_COLUMNS_START + slot * CHUNK_COLUMNS_PER_WORD
 }
 
 /// Relation instances used by the macro-generated public-IO hash component.
@@ -302,30 +249,11 @@ stwo_macros::define_air_fns! {
         first: "recursion_vm_io_hash_first_mask",
         last: "recursion_vm_io_hash_last_mask",
         hash_domain: "recursion_vm_io_hash_domain",
-        chunk_0_source_mask: "recursion_vm_io_hash_chunk_0_source_mask",
-        chunk_0_word_index: "recursion_vm_io_hash_chunk_0_word_index",
-        chunk_0_constant: "recursion_vm_io_hash_chunk_0_constant",
-        chunk_1_source_mask: "recursion_vm_io_hash_chunk_1_source_mask",
-        chunk_1_word_index: "recursion_vm_io_hash_chunk_1_word_index",
-        chunk_1_constant: "recursion_vm_io_hash_chunk_1_constant",
-        chunk_2_source_mask: "recursion_vm_io_hash_chunk_2_source_mask",
-        chunk_2_word_index: "recursion_vm_io_hash_chunk_2_word_index",
-        chunk_2_constant: "recursion_vm_io_hash_chunk_2_constant",
-        chunk_3_source_mask: "recursion_vm_io_hash_chunk_3_source_mask",
-        chunk_3_word_index: "recursion_vm_io_hash_chunk_3_word_index",
-        chunk_3_constant: "recursion_vm_io_hash_chunk_3_constant",
-        chunk_4_source_mask: "recursion_vm_io_hash_chunk_4_source_mask",
-        chunk_4_word_index: "recursion_vm_io_hash_chunk_4_word_index",
-        chunk_4_constant: "recursion_vm_io_hash_chunk_4_constant",
-        chunk_5_source_mask: "recursion_vm_io_hash_chunk_5_source_mask",
-        chunk_5_word_index: "recursion_vm_io_hash_chunk_5_word_index",
-        chunk_5_constant: "recursion_vm_io_hash_chunk_5_constant",
-        chunk_6_source_mask: "recursion_vm_io_hash_chunk_6_source_mask",
-        chunk_6_word_index: "recursion_vm_io_hash_chunk_6_word_index",
-        chunk_6_constant: "recursion_vm_io_hash_chunk_6_constant",
-        chunk_7_source_mask: "recursion_vm_io_hash_chunk_7_source_mask",
-        chunk_7_word_index: "recursion_vm_io_hash_chunk_7_word_index",
-        chunk_7_constant: "recursion_vm_io_hash_chunk_7_constant",
+        chunk: [{
+            source_mask: "recursion_vm_io_hash_chunk_{}_source_mask",
+            word_index: "recursion_vm_io_hash_chunk_{}_word_index",
+            constant: "recursion_vm_io_hash_chunk_{}_constant",
+        }; 8],
     },
     embedded_params: [segment_active],
 
@@ -681,6 +609,7 @@ mod tests {
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
     use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
 
     use super::*;

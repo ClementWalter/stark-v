@@ -9,13 +9,10 @@
 
 use core::fmt;
 
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -23,6 +20,7 @@ use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 use super::control_air::{
     ControlRelations, POSEIDON2_VERIFIER_ID, SEGMENT_VERIFIER_ID, VerifierStepRelation,
 };
+use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::transcript_payload_air::VerifierInputWordRelation;
 use super::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
@@ -34,39 +32,11 @@ use super::wire::ProofKind;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const VERIFIER_ID_COLUMN: usize = 2;
-const SEQUENCE_COLUMN: usize = 3;
-const TAG_COLUMN: usize = 4;
-const ARG_0_COLUMN: usize = 5;
-const ARG_1_COLUMN: usize = 6;
-const ARG_2_COLUMN: usize = 7;
-const ARG_3_COLUMN: usize = 8;
-const CONTROL_MASK_COLUMN: usize = 9;
-const SEED_MASK_COLUMN: usize = 10;
-const NONCE_MASK_COLUMN: usize = 11;
-const CANCELLATION_MASK_COLUMN: usize = 12;
-const ITEM_INDEX_COLUMN: usize = 13;
-const LIMB_INDEX_COLUMN: usize = 14;
-const PREPROCESSED_COLUMN_COUNT: usize = 15;
 const VM_ASSERTIONS: [VerifierStep; 2] = [
     VerifierStep::AssertVmSharedRelation,
     VerifierStep::AssertSegmentSharedRelationZero,
 ];
 const RECURSION_ASSERTIONS: [VerifierStep; 1] = [VerifierStep::AssertGlobalLogupZero];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    segment_mask: u32,
-    verifier_id: u32,
-    sequence: u32,
-    tag: u32,
-    args: [u32; 4],
-    binder: BinderKind,
-    item_index: u32,
-    limb_index: u32,
-}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum BinderKind {
@@ -76,11 +46,25 @@ enum BinderKind {
     Cancellation,
 }
 
+impl BinderKind {
+    const fn of(row: &VmPublicLogupControlFixedRow) -> Self {
+        if row.seed_mask == 1 {
+            Self::Seed
+        } else if row.nonce_mask == 1 {
+            Self::Nonce
+        } else if row.cancellation_mask == 1 {
+            Self::Cancellation
+        } else {
+            Self::None
+        }
+    }
+}
+
 /// Trusted universal public-LogUp control rows for fixed term counts.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VmPublicLogupControlPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<VmPublicLogupControlFixedRow>,
     vm_public_term_count: u32,
     recursion_public_term_count: u32,
 }
@@ -162,41 +146,11 @@ impl VmPublicLogupControlPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[SEQUENCE_COLUMN][index] = row.sequence;
-            columns[TAG_COLUMN][index] = row.tag;
-            columns[ARG_0_COLUMN][index] = row.args[0];
-            columns[ARG_1_COLUMN][index] = row.args[1];
-            columns[ARG_2_COLUMN][index] = row.args[2];
-            columns[ARG_3_COLUMN][index] = row.args[3];
-            columns[CONTROL_MASK_COLUMN][index] = u32::from(row.binder == BinderKind::None);
-            columns[SEED_MASK_COLUMN][index] = u32::from(row.binder == BinderKind::Seed);
-            columns[NONCE_MASK_COLUMN][index] = u32::from(row.binder == BinderKind::Nonce);
-            columns[CANCELLATION_MASK_COLUMN][index] =
-                u32::from(row.binder == BinderKind::Cancellation);
-            columns[ITEM_INDEX_COLUMN][index] = row.item_index;
-            columns[LIMB_INDEX_COLUMN][index] = row.limb_index;
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().copied(), self.log_size)
     }
 }
 
-fn append_segment_binder_rows(rows: &mut Vec<PreprocessedRow>) {
+fn append_segment_binder_rows(rows: &mut Vec<VmPublicLogupControlFixedRow>) {
     for item_index in 0..2 {
         for limb_index in 0..4 {
             rows.push(binder_row(BinderKind::Seed, item_index, limb_index));
@@ -210,16 +164,35 @@ fn append_segment_binder_rows(rows: &mut Vec<PreprocessedRow>) {
     }
 }
 
-const fn binder_row(binder: BinderKind, item_index: u32, limb_index: u32) -> PreprocessedRow {
-    PreprocessedRow {
+fn binder_row(
+    binder: BinderKind,
+    item_index: u32,
+    limb_index: u32,
+) -> VmPublicLogupControlFixedRow {
+    let row = VmPublicLogupControlFixedRow {
+        row_mask: 1,
         segment_mask: 1,
-        verifier_id: 0,
-        sequence: 0,
-        tag: 0,
-        args: [0; 4],
-        binder,
         item_index,
         limb_index,
+        ..Default::default()
+    };
+    match binder {
+        BinderKind::None => VmPublicLogupControlFixedRow {
+            control_mask: 1,
+            ..row
+        },
+        BinderKind::Seed => VmPublicLogupControlFixedRow {
+            seed_mask: 1,
+            ..row
+        },
+        BinderKind::Nonce => VmPublicLogupControlFixedRow {
+            nonce_mask: 1,
+            ..row
+        },
+        BinderKind::Cancellation => VmPublicLogupControlFixedRow {
+            cancellation_mask: 1,
+            ..row
+        },
     }
 }
 
@@ -227,7 +200,7 @@ fn validated_rows(
     plan: &VerifierControlPlan,
     public_term_count: u32,
     verifier_id: u32,
-) -> Result<Vec<PreprocessedRow>, VmPublicLogupControlError> {
+) -> Result<Vec<VmPublicLogupControlFixedRow>, VmPublicLogupControlError> {
     let mut rows = Vec::new();
     let mut expected_term = 0_u32;
     let mut assertion_index = 0_usize;
@@ -302,19 +275,19 @@ fn encoded_row(
     sequence: usize,
     step: VerifierStep,
     verifier_id: u32,
-) -> Result<PreprocessedRow, VmPublicLogupControlError> {
+) -> Result<VmPublicLogupControlFixedRow, VmPublicLogupControlError> {
     let sequence = u32::try_from(sequence)
         .map_err(|_| VmPublicLogupControlError::SequenceOutOfRange { sequence })?;
     let encoded = step.encode();
-    Ok(PreprocessedRow {
+    Ok(VmPublicLogupControlFixedRow {
+        row_mask: 1,
         segment_mask: u32::from(verifier_id == super::control_air::SEGMENT_VERIFIER_ID),
         verifier_id,
         sequence,
         tag: encoded.tag(),
-        args: encoded.args(),
-        binder: BinderKind::None,
-        item_index: 0,
-        limb_index: 0,
+        arg: encoded.args(),
+        control_mask: 1,
+        ..Default::default()
     })
 }
 
@@ -353,10 +326,7 @@ stwo_macros::define_air_fns! {
         verifier_id: "recursion_vm_public_logup_control_verifier_id",
         sequence: "recursion_vm_public_logup_control_sequence",
         tag: "recursion_vm_public_logup_control_tag",
-        arg_0: "recursion_vm_public_logup_control_arg_0",
-        arg_1: "recursion_vm_public_logup_control_arg_1",
-        arg_2: "recursion_vm_public_logup_control_arg_2",
-        arg_3: "recursion_vm_public_logup_control_arg_3",
+        arg: ["recursion_vm_public_logup_control_arg_{}"; 4],
         control_mask: "recursion_vm_public_logup_control_control_mask",
         seed_mask: "recursion_vm_public_logup_control_seed_mask",
         nonce_mask: "recursion_vm_public_logup_control_nonce_mask",
@@ -535,7 +505,7 @@ pub fn push_vm_public_logup_control(
         }
     };
     for row in &preprocessed.rows {
-        let (value_a, value_b) = match (row.binder, segment) {
+        let (value_a, value_b) = match (BinderKind::of(row), segment) {
             (BinderKind::Seed, Some(segment)) => (
                 segment.interaction_seeds[row.item_index as usize].to_m31_array()
                     [row.limb_index as usize]
@@ -616,6 +586,7 @@ mod tests {
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
     use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
 
     use super::*;
@@ -751,7 +722,7 @@ mod tests {
         let control_sum = preprocessing
             .rows
             .iter()
-            .filter(|row| match (kind, row.binder) {
+            .filter(|row| match (kind, BinderKind::of(row)) {
                 (ProofKind::SegmentLeaf, BinderKind::None) => {
                     row.verifier_id == SEGMENT_VERIFIER_ID
                 }
@@ -763,10 +734,10 @@ mod tests {
                     M31::from(row.verifier_id),
                     M31::from(row.sequence),
                     M31::from(row.tag),
-                    M31::from(row.args[0]),
-                    M31::from(row.args[1]),
-                    M31::from(row.args[2]),
-                    M31::from(row.args[3]),
+                    M31::from(row.arg[0]),
+                    M31::from(row.arg[1]),
+                    M31::from(row.arg[2]),
+                    M31::from(row.arg[3]),
                 ]);
                 sum + denominator.inverse()
             });
@@ -775,7 +746,7 @@ mod tests {
         }
         let segment_binding = segment_binding.expect("segment mode carries binding values");
         preprocessing.rows.iter().fold(control_sum, |sum, row| {
-            let (value_a, value_b) = match row.binder {
+            let (value_a, value_b) = match BinderKind::of(row) {
                 BinderKind::Seed => (
                     segment_binding.interaction_seeds[row.item_index as usize].to_m31_array()
                         [row.limb_index as usize],
@@ -794,7 +765,7 @@ mod tests {
                 ),
                 BinderKind::None => (M31::zero(), M31::zero()),
             };
-            match row.binder {
+            match BinderKind::of(row) {
                 BinderKind::Seed => {
                     let randomness: QM31 = randomness_relations.word.combine(&[
                         M31::from(row.item_index),

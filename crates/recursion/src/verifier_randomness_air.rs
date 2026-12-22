@@ -9,13 +9,10 @@
 use core::fmt;
 
 use air::digest::M31Word;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -25,6 +22,7 @@ use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
     SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::transcript::RecordingTranscriptBackend;
 use super::transcript_binding_air::UniversalTranscriptWitness;
@@ -36,22 +34,6 @@ const DRAW_WORDS: usize = 8;
 const SECURE_FIELD_WORDS: u32 = 4;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const BINARY_MASK_COLUMN: usize = 2;
-const VERIFIER_ID_COLUMN: usize = 3;
-const SEQUENCE_COLUMN: usize = 4;
-const TAG_COLUMN: usize = 5;
-const ARG_0_COLUMN: usize = 6;
-const ARG_1_COLUMN: usize = 7;
-const ARG_2_COLUMN: usize = 8;
-const ARG_3_COLUMN: usize = 9;
-const KIND_COLUMN: usize = 10;
-const ITEM_BASE_COLUMN: usize = 11;
-const QUERY_ITEMS_COLUMN: usize = 12;
-const SEMANTIC_MULTIPLICITY_START_COLUMN: usize = 13;
-const PREPROCESSED_COLUMN_COUNT: usize = SEMANTIC_MULTIPLICITY_START_COLUMN + DRAW_WORDS;
 
 // Typed word: verifier, semantic kind, item, word index, and value.
 relation!(VerifierRandomnessWordRelation, 5);
@@ -117,23 +99,18 @@ impl DrawDescriptor {
     }
 }
 
+/// One transcript draw and the verifier step that must have produced it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    sequence: u32,
+struct DrawRow {
+    fixed: VerifierRandomnessFixedRow,
     step: VerifierStep,
-    tag: u32,
-    args: [u32; 4],
-    descriptor: DrawDescriptor,
 }
 
 /// Trusted non-relation draw operations for all four verifier lanes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VerifierRandomnessPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<DrawRow>,
     vm_draw_count: u32,
     poseidon2_draw_count: u32,
     recursion_draw_count: u32,
@@ -215,44 +192,12 @@ impl VerifierRandomnessPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[SEQUENCE_COLUMN][index] = row.sequence;
-            columns[TAG_COLUMN][index] = row.tag;
-            columns[ARG_0_COLUMN][index] = row.args[0];
-            columns[ARG_1_COLUMN][index] = row.args[1];
-            columns[ARG_2_COLUMN][index] = row.args[2];
-            columns[ARG_3_COLUMN][index] = row.args[3];
-            columns[KIND_COLUMN][index] = row.descriptor.kind.as_u32();
-            columns[ITEM_BASE_COLUMN][index] = row.descriptor.item_base;
-            columns[QUERY_ITEMS_COLUMN][index] = u32::from(row.descriptor.query_items);
-            for word in 0..DRAW_WORDS {
-                columns[SEMANTIC_MULTIPLICITY_START_COLUMN + word][index] =
-                    row.descriptor.semantic_use_count()
-                        * u32::from(word < row.descriptor.word_count as usize);
-            }
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().map(|row| row.fixed), self.log_size)
     }
 }
 
 fn append_plan_rows(
-    rows: &mut Vec<PreprocessedRow>,
+    rows: &mut Vec<DrawRow>,
     plan: &VerifierControlPlan,
     verifier_id: u32,
     segment_mask: u32,
@@ -266,15 +211,24 @@ fn append_plan_rows(
         let sequence = u32::try_from(sequence)
             .map_err(|_| VerifierRandomnessError::SequenceOutOfRange { sequence })?;
         let encoded = step.encode();
-        rows.push(PreprocessedRow {
-            segment_mask,
-            binary_mask,
-            verifier_id,
-            sequence,
+        rows.push(DrawRow {
+            fixed: VerifierRandomnessFixedRow {
+                row_mask: 1,
+                segment_mask,
+                binary_mask,
+                verifier_id,
+                sequence,
+                tag: encoded.tag(),
+                arg: encoded.args(),
+                kind: descriptor.kind.as_u32(),
+                item_base: descriptor.item_base,
+                query_items: u32::from(descriptor.query_items),
+                word: core::array::from_fn(|word| VerifierRandomnessFixedWord {
+                    multiplicity: descriptor.semantic_use_count()
+                        * u32::from(word < descriptor.word_count as usize),
+                }),
+            },
             step,
-            tag: encoded.tag(),
-            args: encoded.args(),
-            descriptor,
         });
         draw_count = draw_count
             .checked_add(1)
@@ -388,21 +342,11 @@ stwo_macros::define_air_fns! {
         verifier_id: "recursion_verifier_randomness_verifier_id",
         sequence: "recursion_verifier_randomness_sequence",
         tag: "recursion_verifier_randomness_tag",
-        arg_0: "recursion_verifier_randomness_arg_0",
-        arg_1: "recursion_verifier_randomness_arg_1",
-        arg_2: "recursion_verifier_randomness_arg_2",
-        arg_3: "recursion_verifier_randomness_arg_3",
+        arg: ["recursion_verifier_randomness_arg_{}"; 4],
         kind: "recursion_verifier_randomness_kind",
         item_base: "recursion_verifier_randomness_item_base",
         query_items: "recursion_verifier_randomness_query_items",
-        word_0_multiplicity: "recursion_verifier_randomness_word_0_multiplicity",
-        word_1_multiplicity: "recursion_verifier_randomness_word_1_multiplicity",
-        word_2_multiplicity: "recursion_verifier_randomness_word_2_multiplicity",
-        word_3_multiplicity: "recursion_verifier_randomness_word_3_multiplicity",
-        word_4_multiplicity: "recursion_verifier_randomness_word_4_multiplicity",
-        word_5_multiplicity: "recursion_verifier_randomness_word_5_multiplicity",
-        word_6_multiplicity: "recursion_verifier_randomness_word_6_multiplicity",
-        word_7_multiplicity: "recursion_verifier_randomness_word_7_multiplicity",
+        word: [{ multiplicity: "recursion_verifier_randomness_word_{}_multiplicity" }; 8],
     },
     embedded_params: [segment_active, binary_active],
 
@@ -523,7 +467,7 @@ pub fn push_verifier_randomness(
         UniversalTranscriptWitness::Empty => (None, None, None, None),
     };
     for row in &preprocessed.rows {
-        let execution = match row.verifier_id {
+        let execution = match row.fixed.verifier_id {
             SEGMENT_VERIFIER_ID => segment,
             POSEIDON2_VERIFIER_ID => poseidon2,
             LEFT_RECURSION_VERIFIER_ID => left,
@@ -542,20 +486,20 @@ pub fn push_verifier_randomness(
 
 fn operation_draw(
     execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
-    row: &PreprocessedRow,
+    row: &DrawRow,
 ) -> Result<[M31Word; DRAW_WORDS], VerifierRandomnessError> {
     let operation = execution
         .operations()
         .iter()
-        .find(|operation| operation.sequence() == row.sequence)
+        .find(|operation| operation.sequence() == row.fixed.sequence)
         .ok_or(VerifierRandomnessError::OperationMissing {
-            verifier_id: row.verifier_id,
-            sequence: row.sequence,
+            verifier_id: row.fixed.verifier_id,
+            sequence: row.fixed.sequence,
         })?;
     if operation.step() != row.step {
         return Err(VerifierRandomnessError::OperationMismatch {
-            verifier_id: row.verifier_id,
-            sequence: row.sequence,
+            verifier_id: row.fixed.verifier_id,
+            sequence: row.fixed.sequence,
             expected: row.step,
             actual: operation.step(),
         });
@@ -563,8 +507,8 @@ fn operation_draw(
     operation
         .draw()
         .ok_or(VerifierRandomnessError::DrawMissing {
-            verifier_id: row.verifier_id,
-            sequence: row.sequence,
+            verifier_id: row.fixed.verifier_id,
+            sequence: row.fixed.sequence,
         })
 }
 
@@ -642,6 +586,7 @@ mod tests {
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
     use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
 
     use super::*;
@@ -799,9 +744,9 @@ mod tests {
         preprocessing
             .rows
             .iter()
-            .filter(|row| row.segment_mask == 1)
+            .filter(|row| row.fixed.segment_mask == 1)
             .fold(QM31::zero(), |sum, row| {
-                let execution = if row.verifier_id == SEGMENT_VERIFIER_ID {
+                let execution = if row.fixed.verifier_id == SEGMENT_VERIFIER_ID {
                     vm_execution
                 } else {
                     poseidon2_execution
@@ -809,13 +754,13 @@ mod tests {
                 let draw =
                     operation_draw(execution, row).expect("fixture operation has a verifier draw");
                 let mut tuple = vec![
-                    M31::from(row.verifier_id),
-                    M31::from(row.sequence),
-                    M31::from(row.tag),
-                    M31::from(row.args[0]),
-                    M31::from(row.args[1]),
-                    M31::from(row.args[2]),
-                    M31::from(row.args[3]),
+                    M31::from(row.fixed.verifier_id),
+                    M31::from(row.fixed.sequence),
+                    M31::from(row.fixed.tag),
+                    M31::from(row.fixed.arg[0]),
+                    M31::from(row.fixed.arg[1]),
+                    M31::from(row.fixed.arg[2]),
+                    M31::from(row.fixed.arg[3]),
                 ];
                 tuple.extend(draw.map(|word| M31::from(word.as_u32())));
                 let denominator: QM31 = relations.draw_output.combine(&tuple);
@@ -834,26 +779,29 @@ mod tests {
         preprocessing
             .rows
             .iter()
-            .filter(|row| row.segment_mask == 1)
+            .filter(|row| row.fixed.segment_mask == 1)
             .flat_map(|row| {
-                let execution = if row.verifier_id == SEGMENT_VERIFIER_ID {
+                let execution = if row.fixed.verifier_id == SEGMENT_VERIFIER_ID {
                     vm_execution
                 } else {
                     poseidon2_execution
                 };
                 let draw =
                     operation_draw(execution, row).expect("fixture operation has a verifier draw");
+                let descriptor = draw_descriptor(row.step)
+                    .expect("fixture draw is valid")
+                    .expect("fixture draw exports randomness");
                 draw.into_iter()
-                    .take(row.descriptor.word_count as usize)
+                    .take(descriptor.word_count as usize)
                     .enumerate()
                     .map(move |(word_index, word)| {
                         let verifier_id = if swap_verifier {
                             LEFT_RECURSION_VERIFIER_ID
                         } else {
-                            row.verifier_id
+                            row.fixed.verifier_id
                         };
                         let kind = if swap_kind {
-                            match row.descriptor.kind {
+                            match descriptor.kind {
                                 VerifierRandomnessKind::CompositionRandomness => {
                                     VerifierRandomnessKind::OodsPoint
                                 }
@@ -863,14 +811,14 @@ mod tests {
                                 kind => kind,
                             }
                         } else {
-                            row.descriptor.kind
+                            descriptor.kind
                         };
                         let word_index =
                             u32::try_from(word_index).expect("draw word index fits u32");
-                        let (item, semantic_word) = if row.descriptor.query_items {
-                            (row.descriptor.item_base + word_index, 0)
+                        let (item, semantic_word) = if descriptor.query_items {
+                            (descriptor.item_base + word_index, 0)
                         } else {
-                            (row.descriptor.item_base, word_index)
+                            (descriptor.item_base, word_index)
                         };
                         let denominator: QM31 = relations.word.combine(&[
                             M31::from(verifier_id),
@@ -879,7 +827,7 @@ mod tests {
                             M31::from(semantic_word),
                             M31::from(word.as_u32()),
                         ]);
-                        -QM31::from(M31::from(row.descriptor.semantic_use_count()))
+                        -QM31::from(M31::from(descriptor.semantic_use_count()))
                             * denominator.inverse()
                     })
             })
@@ -949,18 +897,22 @@ mod tests {
             .rows
             .iter()
             .filter(|row| {
-                row.verifier_id == SEGMENT_VERIFIER_ID
-                    && row.descriptor.kind == VerifierRandomnessKind::RawQuery
+                row.fixed.verifier_id == SEGMENT_VERIFIER_ID
+                    && row.fixed.kind == VerifierRandomnessKind::RawQuery.as_u32()
             })
             .map(|row| {
                 (
-                    row.descriptor.item_base,
-                    row.descriptor.word_count,
-                    row.descriptor.query_items,
+                    row.fixed.item_base,
+                    row.fixed
+                        .word
+                        .iter()
+                        .filter(|word| word.multiplicity != 0)
+                        .count(),
+                    row.fixed.query_items,
                 )
             })
             .collect::<Vec<_>>();
-        assert_eq!(query_rows, vec![(0, 8, true), (8, 1, true)]);
+        assert_eq!(query_rows, vec![(0, 8, 1), (8, 1, 1)]);
     }
 
     #[rstest]

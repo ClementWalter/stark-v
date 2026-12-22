@@ -10,13 +10,11 @@ use core::fmt;
 use std::collections::HashSet;
 
 use air::digest::M31Word;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::{CanonicCoset, MAX_CIRCLE_DOMAIN_LOG_SIZE};
+use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -26,6 +24,7 @@ use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
     SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
 use super::fri_merkle_air::FriMerkleRelations;
 use super::fri_verifier_circuit::{FriVerifierCircuit, FriVerifierInputSource, FriVerifierProfile};
 use super::pcs_deep_input_air::PcsDeepRelations;
@@ -40,28 +39,6 @@ use crate::relations::RecursionRelations;
 const MIN_LOG_SIZE: u32 = 4;
 const SECURE_WORD_COUNT: usize = 4;
 const M31_BITS: usize = 31;
-
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const BINARY_MASK_COLUMN: usize = 2;
-const DEEP_ANSWER_MASK_COLUMN: usize = 3;
-const AUTHENTICATED_VALUE_MASK_COLUMN: usize = 4;
-const FRI_ALPHA_MASK_COLUMN: usize = 5;
-const QUERY_BIT_MASK_COLUMN: usize = 6;
-const FRI_POSITION_MASK_COLUMN: usize = 7;
-const FRI_OFFSET_MASK_COLUMN: usize = 8;
-const LAST_POSITION_MASK_COLUMN: usize = 9;
-const COEFFICIENT_MASK_COLUMN: usize = 10;
-const SELECTOR_MASK_COLUMN: usize = 11;
-const VERIFIER_ID_COLUMN: usize = 12;
-const CIRCUIT_ID_COLUMN: usize = 13;
-const NODE_ID_COLUMN: usize = 14;
-const USE_COUNT_COLUMN: usize = 15;
-const SOURCE_INDEX_0_COLUMN: usize = 16;
-const SOURCE_INDEX_1_COLUMN: usize = 17;
-const SOURCE_INDEX_2_COLUMN: usize = 18;
-const SOURCE_INDEX_3_COLUMN: usize = 19;
-const PREPROCESSED_COLUMN_COUNT: usize = 20;
 
 /// Scalar fields exported by the trusted FRI route adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -108,25 +85,20 @@ pub struct FriVerifierCircuitLane<'a> {
     pub circuit: &'a FriVerifierCircuit,
 }
 
+/// One circuit input node and the typed source it must be bound to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
+struct CircuitInputRow {
+    fixed: FriVerifierInputFixedRow,
     source: FriVerifierInputSource,
     lane: usize,
     binding: usize,
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    circuit_id: u32,
-    node_id: u32,
-    use_count: u32,
-    source_indices: [u32; 4],
 }
 
 /// Verifier-owned FRI input-node layout for both segment lanes and two child lanes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FriVerifierInputPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<CircuitInputRow>,
 }
 
 impl FriVerifierInputPreprocessed {
@@ -186,19 +158,25 @@ impl FriVerifierInputPreprocessed {
                         use_count,
                     }
                 })?;
-                let source_indices =
+                let source_index =
                     validate_source(binding.source, lane.circuit.profile(), &mut selector_count)?;
-                rows.push(PreprocessedRow {
-                    source: binding.source,
-                    lane: lane_index,
-                    binding: binding_index,
+                let mut fixed = FriVerifierInputFixedRow {
+                    row_mask: 1,
                     segment_mask,
                     binary_mask,
                     verifier_id: lane.verifier_id,
                     circuit_id: lane.circuit_id,
                     node_id: binding.node_id,
                     use_count,
-                    source_indices,
+                    source_index,
+                    ..Default::default()
+                };
+                *source_mask(&mut fixed, binding.source) = 1;
+                rows.push(CircuitInputRow {
+                    fixed,
+                    source: binding.source,
+                    lane: lane_index,
+                    binding: binding_index,
                 });
             }
             if selector_count != 1 {
@@ -243,37 +221,25 @@ impl FriVerifierInputPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = zero_columns(PREPROCESSED_COLUMN_COUNT, size);
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[source_mask_column(row.source)][index] = 1;
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[CIRCUIT_ID_COLUMN][index] = row.circuit_id;
-            columns[NODE_ID_COLUMN][index] = row.node_id;
-            columns[USE_COUNT_COLUMN][index] = row.use_count;
-            columns[SOURCE_INDEX_0_COLUMN][index] = row.source_indices[0];
-            columns[SOURCE_INDEX_1_COLUMN][index] = row.source_indices[1];
-            columns[SOURCE_INDEX_2_COLUMN][index] = row.source_indices[2];
-            columns[SOURCE_INDEX_3_COLUMN][index] = row.source_indices[3];
-        }
-        into_evaluations(columns, self.log_size)
+        fixed_columns(self.rows.iter().map(|row| row.fixed), self.log_size)
     }
 }
 
-fn source_mask_column(source: FriVerifierInputSource) -> usize {
+/// The one-hot mask column owned by a typed input source.
+const fn source_mask(
+    row: &mut FriVerifierInputFixedRow,
+    source: FriVerifierInputSource,
+) -> &mut u32 {
     match source {
-        FriVerifierInputSource::ActiveSelector => SELECTOR_MASK_COLUMN,
-        FriVerifierInputSource::DeepAnswerWord { .. } => DEEP_ANSWER_MASK_COLUMN,
-        FriVerifierInputSource::AuthenticatedValueWord { .. } => AUTHENTICATED_VALUE_MASK_COLUMN,
-        FriVerifierInputSource::FriAlphaWord { .. } => FRI_ALPHA_MASK_COLUMN,
-        FriVerifierInputSource::QueryBit { .. } => QUERY_BIT_MASK_COLUMN,
-        FriVerifierInputSource::FriPosition { .. } => FRI_POSITION_MASK_COLUMN,
-        FriVerifierInputSource::FriOffset { .. } => FRI_OFFSET_MASK_COLUMN,
-        FriVerifierInputSource::LastLayerPosition { .. } => LAST_POSITION_MASK_COLUMN,
-        FriVerifierInputSource::LastLayerCoefficientWord { .. } => COEFFICIENT_MASK_COLUMN,
+        FriVerifierInputSource::ActiveSelector => &mut row.selector_mask,
+        FriVerifierInputSource::DeepAnswerWord { .. } => &mut row.deep_answer_mask,
+        FriVerifierInputSource::AuthenticatedValueWord { .. } => &mut row.authenticated_value_mask,
+        FriVerifierInputSource::FriAlphaWord { .. } => &mut row.alpha_mask,
+        FriVerifierInputSource::QueryBit { .. } => &mut row.query_bit_mask,
+        FriVerifierInputSource::FriPosition { .. } => &mut row.fri_position_mask,
+        FriVerifierInputSource::FriOffset { .. } => &mut row.fri_offset_mask,
+        FriVerifierInputSource::LastLayerPosition { .. } => &mut row.last_position_mask,
+        FriVerifierInputSource::LastLayerCoefficientWord { .. } => &mut row.coefficient_mask,
     }
 }
 
@@ -434,27 +400,6 @@ fn expected_input_count(profile: &FriVerifierProfile) -> Result<usize, FriVerifi
         .ok_or(FriVerifierInputError::RowCountOverflow)
 }
 
-fn zero_columns(count: usize, size: usize) -> Vec<AlignedVec<u32>> {
-    (0..count)
-        .map(|_| {
-            let mut column = AlignedVec::with_capacity(size);
-            column.resize(size, 0);
-            column
-        })
-        .collect()
-}
-
-fn into_evaluations(
-    columns: Vec<AlignedVec<u32>>,
-    log_size: u32,
-) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-    let domain = CanonicCoset::new(log_size).circle_domain();
-    columns
-        .into_iter()
-        .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-        .collect()
-}
-
 /// Relations used by the macro-generated FRI verifier input component.
 #[derive(Clone)]
 pub struct FriVerifierInputComponentRelations {
@@ -515,10 +460,7 @@ stwo_macros::define_air_fns! {
         circuit_id: "recursion_fri_verifier_input_circuit_id",
         node_id: "recursion_fri_verifier_input_node_id",
         use_count: "recursion_fri_verifier_input_use_count",
-        source_index_0: "recursion_fri_verifier_input_source_index_0",
-        source_index_1: "recursion_fri_verifier_input_source_index_1",
-        source_index_2: "recursion_fri_verifier_input_source_index_2",
-        source_index_3: "recursion_fri_verifier_input_source_index_3",
+        source_index: ["recursion_fri_verifier_input_source_index_{}"; 4],
     },
     embedded_params: [
         segment_active, binary_active, fri_alpha_kind, fri_fold_kind,
@@ -693,8 +635,8 @@ pub fn push_fri_verifier_inputs(
     for row in &preprocessed.rows {
         let reference = references[row.lane];
         let witness = witnesses[row.lane];
-        if row.verifier_id != reference.verifier_id
-            || row.circuit_id != reference.circuit_id
+        if row.fixed.verifier_id != reference.verifier_id
+            || row.fixed.circuit_id != reference.circuit_id
             || reference
                 .circuit
                 .input_bindings()
@@ -702,24 +644,24 @@ pub fn push_fri_verifier_inputs(
                 .is_none()
         {
             return Err(FriVerifierInputError::PreprocessedCoordinateMismatch {
-                verifier_id: row.verifier_id,
-                node_id: row.node_id,
+                verifier_id: row.fixed.verifier_id,
+                node_id: row.fixed.node_id,
             });
         }
         let reference_binding = reference.circuit.input_bindings()[row.binding];
         let witness_binding = witness.circuit.input_bindings()[row.binding];
         if reference_binding != witness_binding
-            || row.node_id != witness_binding.node_id
+            || row.fixed.node_id != witness_binding.node_id
             || row.source != witness_binding.source
         {
             return Err(FriVerifierInputError::InputCoordinateMismatch {
-                verifier_id: row.verifier_id,
-                node_id: row.node_id,
+                verifier_id: row.fixed.verifier_id,
+                node_id: row.fixed.node_id,
             });
         }
-        let node_index = usize::try_from(row.node_id).map_err(|_| {
+        let node_index = usize::try_from(row.fixed.node_id).map_err(|_| {
             FriVerifierInputError::NodeIdDoesNotFitUsize {
-                node_id: row.node_id,
+                node_id: row.fixed.node_id,
             }
         })?;
         let arena = witness.circuit.circuit().arena();
@@ -727,20 +669,20 @@ pub fn push_fri_verifier_inputs(
             .nodes
             .get(node_index)
             .ok_or(FriVerifierInputError::NodeMissing {
-                node_id: row.node_id,
+                node_id: row.fixed.node_id,
             })?;
         if node.op != Op::Input {
             return Err(FriVerifierInputError::BindingTargetsNonInput {
-                node_id: row.node_id,
+                node_id: row.fixed.node_id,
             });
         }
         let limbs = node.value.to_m31_array();
         if limbs[1..].iter().any(|limb| limb.0 != 0) {
             return Err(FriVerifierInputError::InputIsNotBaseField {
-                node_id: row.node_id,
+                node_id: row.fixed.node_id,
             });
         }
-        let active = verifier_is_active(row.verifier_id, proof_kind)?;
+        let active = verifier_is_active(row.fixed.verifier_id, proof_kind)?;
         let expected = if row.source == FriVerifierInputSource::ActiveSelector {
             u32::from(active)
         } else if active {
@@ -750,8 +692,8 @@ pub fn push_fri_verifier_inputs(
         };
         if limbs[0].0 != expected {
             return Err(FriVerifierInputError::InactiveInputIsNonZero {
-                verifier_id: row.verifier_id,
-                node_id: row.node_id,
+                verifier_id: row.fixed.verifier_id,
+                node_id: row.fixed.node_id,
             });
         }
         table.push(expected);
@@ -866,6 +808,8 @@ mod tests {
     use stwo::core::fields::qm31::SecureField;
     use stwo::core::pcs::TreeVec;
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
+
+    use stwo::core::poly::circle::CanonicCoset;
 
     use super::*;
     use crate::fri_verifier_circuit::{

@@ -9,13 +9,11 @@
 use core::fmt;
 
 use air::digest::M31Word;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::{CanonicCoset, MAX_CIRCLE_DOMAIN_LOG_SIZE};
+use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -24,6 +22,7 @@ use super::control_air::{
     ControlRelations, LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID,
     RIGHT_RECURSION_VERIFIER_ID, SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
 use super::fri_verifier_circuit::FriVerifierProfile;
 use super::fri_verifier_input_air::{FriVerifierRouteField, FriVerifierRouteRelations};
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
@@ -33,23 +32,6 @@ use super::query_position_air::{
 use super::wire::ProofKind;
 
 const MIN_LOG_SIZE: u32 = 4;
-
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const BINARY_MASK_COLUMN: usize = 2;
-const ROUTE_MASK_COLUMN: usize = 3;
-const OFFSET_OUTPUT_MASK_COLUMN: usize = 4;
-const VERIFIER_ID_COLUMN: usize = 5;
-const ROUTE_KIND_COLUMN: usize = 6;
-const ITEM_COLUMN: usize = 7;
-const QUERY_COLUMN: usize = 8;
-const SEQUENCE_COLUMN: usize = 9;
-const TAG_COLUMN: usize = 10;
-const ARG_0_COLUMN: usize = 11;
-const ARG_1_COLUMN: usize = 12;
-const ARG_2_COLUMN: usize = 13;
-const ARG_3_COLUMN: usize = 14;
-const PREPROCESSED_COLUMN_COUNT: usize = 15;
 
 /// One verifier plan and its fixed FRI circuit geometry.
 #[derive(Clone, Copy)]
@@ -66,26 +48,19 @@ pub struct FriVerifierQueryLane<'a> {
     pub raw_queries: &'a [M31Word],
 }
 
+/// One control step and the query route that supplies its witness.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
+struct RouteRow {
+    fixed: FriVerifierControlFixedRow,
     lane: usize,
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
     route_kind: Option<QueryPositionKind>,
-    item: u32,
-    query: u32,
-    offset_output: bool,
-    sequence: u32,
-    tag: u32,
-    args: [u32; 4],
 }
 
 /// Trusted PCS-arithmetic control steps and route coordinates for all lanes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct FriVerifierControlPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<RouteRow>,
     query_counts: [usize; 4],
 }
 
@@ -149,26 +124,7 @@ impl FriVerifierControlPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = zero_columns(PREPROCESSED_COLUMN_COUNT, size);
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[ROUTE_MASK_COLUMN][index] = u32::from(row.route_kind.is_some());
-            columns[OFFSET_OUTPUT_MASK_COLUMN][index] = u32::from(row.offset_output);
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[ROUTE_KIND_COLUMN][index] = row.route_kind.map_or(0, QueryPositionKind::as_u32);
-            columns[ITEM_COLUMN][index] = row.item;
-            columns[QUERY_COLUMN][index] = row.query;
-            columns[SEQUENCE_COLUMN][index] = row.sequence;
-            columns[TAG_COLUMN][index] = row.tag;
-            columns[ARG_0_COLUMN][index] = row.args[0];
-            columns[ARG_1_COLUMN][index] = row.args[1];
-            columns[ARG_2_COLUMN][index] = row.args[2];
-            columns[ARG_3_COLUMN][index] = row.args[3];
-        }
-        into_evaluations(columns, self.log_size)
+        fixed_columns(self.rows.iter().map(|row| row.fixed), self.log_size)
     }
 }
 
@@ -226,7 +182,7 @@ fn validated_lane_rows(
     verifier_id: u32,
     steps: &[VerifierStep],
     profile: &FriVerifierProfile,
-) -> Result<Vec<PreprocessedRow>, FriVerifierControlError> {
+) -> Result<Vec<RouteRow>, FriVerifierControlError> {
     let mut rows = Vec::new();
     let mut deep_query = 0_usize;
     let mut fold_index = 0_usize;
@@ -295,19 +251,24 @@ fn validated_lane_rows(
             };
         if let Some((route_kind, item, query, offset_output)) = route {
             let encoded = step.encode();
-            rows.push(PreprocessedRow {
+            rows.push(RouteRow {
+                fixed: FriVerifierControlFixedRow {
+                    row_mask: 1,
+                    segment_mask,
+                    binary_mask,
+                    route_mask: u32::from(route_kind.is_some()),
+                    offset_output_mask: u32::from(offset_output),
+                    verifier_id,
+                    route_kind: route_kind.map_or(0, QueryPositionKind::as_u32),
+                    item,
+                    query,
+                    sequence: u32::try_from(sequence)
+                        .map_err(|_| FriVerifierControlError::SequenceOutOfRange { sequence })?,
+                    tag: encoded.tag(),
+                    arg: encoded.args(),
+                },
                 lane,
-                segment_mask,
-                binary_mask,
-                verifier_id,
                 route_kind,
-                item,
-                query,
-                offset_output,
-                sequence: u32::try_from(sequence)
-                    .map_err(|_| FriVerifierControlError::SequenceOutOfRange { sequence })?,
-                tag: encoded.tag(),
-                args: encoded.args(),
             });
         }
     }
@@ -338,27 +299,6 @@ fn validated_lane_rows(
 
 fn checked_u32(field: &'static str, value: usize) -> Result<u32, FriVerifierControlError> {
     u32::try_from(value).map_err(|_| FriVerifierControlError::IndexOutOfRange { field, value })
-}
-
-fn zero_columns(count: usize, size: usize) -> Vec<AlignedVec<u32>> {
-    (0..count)
-        .map(|_| {
-            let mut column = AlignedVec::with_capacity(size);
-            column.resize(size, 0);
-            column
-        })
-        .collect()
-}
-
-fn into_evaluations(
-    columns: Vec<AlignedVec<u32>>,
-    log_size: u32,
-) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-    let domain = CanonicCoset::new(log_size).circle_domain();
-    columns
-        .into_iter()
-        .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-        .collect()
 }
 
 /// Relations used by the macro-generated FRI control and route adapter.
@@ -403,10 +343,7 @@ stwo_macros::define_air_fns! {
         query: "recursion_fri_control_query",
         sequence: "recursion_fri_control_sequence",
         tag: "recursion_fri_control_tag",
-        arg_0: "recursion_fri_control_arg_0",
-        arg_1: "recursion_fri_control_arg_1",
-        arg_2: "recursion_fri_control_arg_2",
-        arg_3: "recursion_fri_control_arg_3",
+        arg: ["recursion_fri_control_arg_{}"; 4],
     },
     embedded_params: [segment_active, binary_active, position_field, offset_field],
 
@@ -517,13 +454,19 @@ pub fn push_fri_verifier_control(
         }
     }
     for row in &preprocessed.rows {
-        let active = verifier_is_active(row.verifier_id, proof_kind)?;
+        let active = verifier_is_active(row.fixed.verifier_id, proof_kind)?;
         let (position, offset) = if active {
             match row.route_kind {
                 Some(kind) => {
-                    let raw = query_lanes[row.lane].raw_queries[row.query as usize];
+                    let raw = query_lanes[row.lane].raw_queries[row.fixed.query as usize];
                     query_preprocessed
-                        .evaluate_route(row.verifier_id, kind, row.item, row.query, raw)
+                        .evaluate_route(
+                            row.fixed.verifier_id,
+                            kind,
+                            row.fixed.item,
+                            row.fixed.query,
+                            raw,
+                        )
                         .map_err(FriVerifierControlError::QueryRoute)?
                 }
                 None => (0, 0),
@@ -631,6 +574,8 @@ mod tests {
     use rstest::rstest;
     use stwo::core::pcs::TreeVec;
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
+
+    use stwo::core::poly::circle::CanonicCoset;
 
     use super::*;
     use crate::kernel::VerifierProgramSpec;

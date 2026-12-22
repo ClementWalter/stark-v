@@ -10,19 +10,17 @@ use core::fmt;
 
 use air::digest::M31Word;
 use prover::relations::Relations;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::circuit::use_counts_for_outputs;
 
+use super::fixed_columns::fixed_columns;
 use super::statement::canonical_layout;
 use super::statement_input_air::StatementInputRelations;
 use super::statement_semantics_circuit::{
@@ -33,45 +31,11 @@ use super::wire::ProofKind;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 
-const ROW_MASK_COLUMN: usize = 0;
-const STATEMENT_MASK_COLUMN: usize = 1;
-const SELECTOR_MASK_COLUMN: usize = 2;
-const PRIVATE_MASK_COLUMN: usize = 3;
-const INTEGER_MASK_COLUMN: usize = 4;
-const SEGMENT_ACTIVE_COLUMN: usize = 5;
-const BINARY_ACTIVE_COLUMN: usize = 6;
-const EMPTY_ACTIVE_COLUMN: usize = 7;
-const CIRCUIT_ID_COLUMN: usize = 8;
-const NODE_ID_COLUMN: usize = 9;
-const USE_COUNT_COLUMN: usize = 10;
-const STATEMENT_SCOPE_COLUMN: usize = 11;
-const WORD_INDEX_COLUMN: usize = 12;
-const PREPROCESSED_COLUMN_COUNT: usize = 13;
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum InputSource {
-    Statement,
-    Selector,
-    Private,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    source: InputSource,
-    integer: bool,
-    active_kinds: ProofKindSet,
-    circuit_id: u32,
-    node_id: u32,
-    use_count: u32,
-    statement_scope: u32,
-    word_index: u32,
-}
-
 /// Fixed input-node ownership for one universal statement circuit id.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatementSemanticsInputPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<StatementSemanticsInputFixedRow>,
 }
 
 impl StatementSemanticsInputPreprocessed {
@@ -102,40 +66,11 @@ impl StatementSemanticsInputPreprocessed {
                     use_count,
                 }
             })?;
-            let (source, active_kinds, statement_scope, word_index, integer) = match binding.source
-            {
-                StatementCircuitInputSource::StatementWord {
-                    scope,
-                    index,
-                    active_kinds,
-                } => {
-                    let index_usize = usize::try_from(index).map_err(|_| {
-                        StatementSemanticsInputError::WordIndexDoesNotFitUsize { word_index: index }
-                    })?;
-                    (
-                        InputSource::Statement,
-                        active_kinds,
-                        scope,
-                        index,
-                        canonical_layout::is_integer_word(index_usize),
-                    )
-                }
-                StatementCircuitInputSource::ProofSelector { kind } => {
-                    (InputSource::Selector, kind_set(kind), 0, 0, false)
-                }
-                StatementCircuitInputSource::PrivateWitness { active_kinds } => {
-                    (InputSource::Private, active_kinds, 0, 0, false)
-                }
-            };
-            rows.push(PreprocessedRow {
-                source,
-                integer,
-                active_kinds,
+            rows.push(StatementSemanticsInputFixedRow {
                 circuit_id,
                 node_id: binding.node_id,
                 use_count,
-                statement_scope,
-                word_index,
+                ..source_row(binding.source)?
             });
         }
         drop(arena);
@@ -163,7 +98,7 @@ impl StatementSemanticsInputPreprocessed {
     pub fn active_statement_count(&self, kind: ProofKind) -> usize {
         self.rows
             .iter()
-            .filter(|row| row.source == InputSource::Statement && row.active_kinds.contains(kind))
+            .filter(|row| row.statement_mask == 1 && is_enabled(row, kind))
             .count()
     }
 
@@ -174,35 +109,7 @@ impl StatementSemanticsInputPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[STATEMENT_MASK_COLUMN][index] = u32::from(row.source == InputSource::Statement);
-            columns[SELECTOR_MASK_COLUMN][index] = u32::from(row.source == InputSource::Selector);
-            columns[PRIVATE_MASK_COLUMN][index] = u32::from(row.source == InputSource::Private);
-            columns[INTEGER_MASK_COLUMN][index] = u32::from(row.integer);
-            let [segment, binary, empty] = row.active_kinds.selectors();
-            columns[SEGMENT_ACTIVE_COLUMN][index] = u32::from(segment);
-            columns[BINARY_ACTIVE_COLUMN][index] = u32::from(binary);
-            columns[EMPTY_ACTIVE_COLUMN][index] = u32::from(empty);
-            columns[CIRCUIT_ID_COLUMN][index] = row.circuit_id;
-            columns[NODE_ID_COLUMN][index] = row.node_id;
-            columns[USE_COUNT_COLUMN][index] = row.use_count;
-            columns[STATEMENT_SCOPE_COLUMN][index] = row.statement_scope;
-            columns[WORD_INDEX_COLUMN][index] = row.word_index;
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().copied(), self.log_size)
     }
 }
 
@@ -358,12 +265,15 @@ pub fn register_range_check_multiplicities(
     let segment = BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf));
     let binary = BaseField::from(u32::from(proof_kind == ProofKind::BinaryNode));
     let empty = BaseField::from(u32::from(proof_kind == ProofKind::EmptyLeaf));
+    let column = StatementSemanticsInputFixedRow::COLUMNS;
     let multiplicities = (0..simd_size)
         .map(|row| {
-            let active = pp[SEGMENT_ACTIVE_COLUMN][row] * segment
-                + pp[BINARY_ACTIVE_COLUMN][row] * binary
-                + pp[EMPTY_ACTIVE_COLUMN][row] * empty;
-            -(pp[STATEMENT_MASK_COLUMN][row] * pp[INTEGER_MASK_COLUMN][row] * active)
+            let active = pp[column.segment_enabled as usize][row] * segment
+                + pp[column.binary_enabled as usize][row] * binary
+                + pp[column.empty_enabled as usize][row] * empty;
+            -(pp[column.statement_mask as usize][row]
+                * pp[column.integer_mask as usize][row]
+                * active)
         })
         .collect::<Vec<_>>();
     counters.range_check_8_8.register_many(
@@ -387,21 +297,28 @@ pub fn push_statement_semantics_inputs(
     }
     let arena = circuit.circuit().arena();
     for (row, binding) in preprocessed.rows.iter().zip(circuit.input_bindings()) {
-        if row.node_id != binding.node_id
-            || row_source(binding.source) != row.source
-            || source_active_kinds(binding.source) != row.active_kinds
-        {
+        let expected = StatementSemanticsInputFixedRow {
+            circuit_id: row.circuit_id,
+            node_id: binding.node_id,
+            use_count: row.use_count,
+            ..source_row(binding.source)?
+        };
+        let coordinates = StatementSemanticsInputFixedRow {
+            statement_scope: expected.statement_scope,
+            word_index: expected.word_index,
+            integer_mask: expected.integer_mask,
+            ..*row
+        };
+        if coordinates != expected {
             return Err(StatementSemanticsInputError::InputLayoutMismatch {
                 expected_node: row.node_id,
                 actual_node: binding.node_id,
             });
         }
-        if let StatementCircuitInputSource::StatementWord { scope, index, .. } = binding.source {
-            if row.statement_scope != scope || row.word_index != index {
-                return Err(StatementSemanticsInputError::StatementCoordinateMismatch {
-                    node_id: row.node_id,
-                });
-            }
+        if *row != expected {
+            return Err(StatementSemanticsInputError::StatementCoordinateMismatch {
+                node_id: row.node_id,
+            });
         }
         let node_id = usize::try_from(row.node_id).map_err(|_| {
             StatementSemanticsInputError::NodeIdDoesNotFitUsize {
@@ -422,9 +339,8 @@ pub fn push_statement_semantics_inputs(
             });
         }
         let value = value[0].0;
-        let active_integer = row.active_kinds.contains(proof_kind)
-            && row.source == InputSource::Statement
-            && row.integer;
+        let active_integer =
+            is_enabled(row, proof_kind) && row.statement_mask == 1 && row.integer_mask == 1;
         let (low_byte, high_byte) = if active_integer {
             let value = u16::try_from(value).map_err(|_| {
                 StatementSemanticsInputError::IntegerWordOutOfRange {
@@ -442,19 +358,58 @@ pub fn push_statement_semantics_inputs(
     Ok(())
 }
 
-fn row_source(source: StatementCircuitInputSource) -> InputSource {
-    match source {
-        StatementCircuitInputSource::StatementWord { .. } => InputSource::Statement,
-        StatementCircuitInputSource::ProofSelector { .. } => InputSource::Selector,
-        StatementCircuitInputSource::PrivateWitness { .. } => InputSource::Private,
-    }
+/// Source-owned columns of one input node; the caller adds its circuit wire.
+fn source_row(
+    source: StatementCircuitInputSource,
+) -> Result<StatementSemanticsInputFixedRow, StatementSemanticsInputError> {
+    let (row, active_kinds) = match source {
+        StatementCircuitInputSource::StatementWord {
+            scope,
+            index,
+            active_kinds,
+        } => {
+            let index_usize = usize::try_from(index).map_err(|_| {
+                StatementSemanticsInputError::WordIndexDoesNotFitUsize { word_index: index }
+            })?;
+            let row = StatementSemanticsInputFixedRow {
+                statement_mask: 1,
+                integer_mask: u32::from(canonical_layout::is_integer_word(index_usize)),
+                statement_scope: scope,
+                word_index: index,
+                ..Default::default()
+            };
+            (row, active_kinds)
+        }
+        StatementCircuitInputSource::ProofSelector { kind } => {
+            let row = StatementSemanticsInputFixedRow {
+                selector_mask: 1,
+                ..Default::default()
+            };
+            (row, kind_set(kind))
+        }
+        StatementCircuitInputSource::PrivateWitness { active_kinds } => {
+            let row = StatementSemanticsInputFixedRow {
+                private_mask: 1,
+                ..Default::default()
+            };
+            (row, active_kinds)
+        }
+    };
+    let [segment, binary, empty] = active_kinds.selectors();
+    Ok(StatementSemanticsInputFixedRow {
+        row_mask: 1,
+        segment_enabled: u32::from(segment),
+        binary_enabled: u32::from(binary),
+        empty_enabled: u32::from(empty),
+        ..row
+    })
 }
 
-fn source_active_kinds(source: StatementCircuitInputSource) -> ProofKindSet {
-    match source {
-        StatementCircuitInputSource::StatementWord { active_kinds, .. }
-        | StatementCircuitInputSource::PrivateWitness { active_kinds } => active_kinds,
-        StatementCircuitInputSource::ProofSelector { kind } => kind_set(kind),
+const fn is_enabled(row: &StatementSemanticsInputFixedRow, kind: ProofKind) -> bool {
+    match kind {
+        ProofKind::SegmentLeaf => row.segment_enabled == 1,
+        ProofKind::BinaryNode => row.binary_enabled == 1,
+        ProofKind::EmptyLeaf => row.empty_enabled == 1,
     }
 }
 
@@ -577,6 +532,7 @@ mod tests {
     use stwo::core::fields::FieldExpOps;
     use stwo::core::fields::m31::M31;
     use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
 
     use super::*;
@@ -723,9 +679,9 @@ mod tests {
             .rows
             .iter()
             .position(|row| {
-                row.integer
-                    && row.source == InputSource::Statement
-                    && row.active_kinds.contains(ProofKind::BinaryNode)
+                row.integer_mask == 1
+                    && row.statement_mask == 1
+                    && is_enabled(row, ProofKind::BinaryNode)
             })
             .expect("statement layout has integer words");
         assert_constraints(ProofKind::BinaryNode, Some(integer_row));
@@ -766,11 +722,7 @@ mod tests {
         let expected_count = preprocessing
             .rows
             .iter()
-            .filter(|row| {
-                row.source == InputSource::Statement
-                    && row.integer
-                    && row.active_kinds.contains(kind)
-            })
+            .filter(|row| row.statement_mask == 1 && row.integer_mask == 1 && is_enabled(row, kind))
             .count();
         let expected_count =
             u32::try_from(expected_count).expect("active integer row count fits u32");

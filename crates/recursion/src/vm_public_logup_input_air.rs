@@ -10,13 +10,10 @@ use std::collections::HashSet;
 
 use air::digest::M31Word;
 use prover::public_boundary::PUBLIC_CHALLENGES;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -26,6 +23,7 @@ use crate::recorder::Op;
 use crate::relations::RecursionRelations;
 
 use super::control_air::SEGMENT_VERIFIER_ID;
+use super::fixed_columns::fixed_columns;
 use super::relation_challenge_air::{RelationChallengeRelations, VM_PUBLIC_LOGUP_CHALLENGE_SCOPE};
 use super::transcript_payload_air::{VerifierInputKind, VerifierInputRelations};
 use super::vm_public_claim::{VmPublicClaimWordKind, canonical_vm_public_claim_word_kinds};
@@ -38,35 +36,18 @@ const MAX_LOG_SIZE: u32 = 30;
 const QM31_LIMBS: u32 = 4;
 const CHALLENGE_WORDS: u32 = crate::air_relation_parameters::RELATION_CHALLENGE_WORD_COUNT as u32;
 
-const ROW_MASK_COLUMN: usize = 0;
-const CLAIM_WORD_MASK_COLUMN: usize = 1;
-const CLAIM_BYTE_MASK_COLUMN: usize = 2;
-const CHALLENGE_MASK_COLUMN: usize = 3;
-const CLAIMED_SUM_MASK_COLUMN: usize = 4;
-const SELECTOR_MASK_COLUMN: usize = 5;
-const CIRCUIT_ID_COLUMN: usize = 6;
-const NODE_ID_COLUMN: usize = 7;
-const USE_COUNT_COLUMN: usize = 8;
-const SOURCE_INDEX_0_COLUMN: usize = 9;
-const SOURCE_INDEX_1_COLUMN: usize = 10;
-const SHARED_RELATION_SUM_MASK_COLUMN: usize = 11;
-const PREPROCESSED_COLUMN_COUNT: usize = 12;
-
+/// One circuit input node and the typed source it must be bound to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
+struct CircuitInputRow {
+    fixed: VmPublicLogupInputFixedRow,
     source: VmPublicLogupInputSource,
-    circuit_id: u32,
-    node_id: u32,
-    use_count: u32,
-    source_index_0: u32,
-    source_index_1: u32,
 }
 
 /// Verifier-owned input-node layout for one fixed public-LogUp circuit.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct VmPublicLogupInputPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<CircuitInputRow>,
 }
 
 impl VmPublicLogupInputPreprocessed {
@@ -111,19 +92,34 @@ impl VmPublicLogupInputPreprocessed {
                     use_count,
                 }
             })?;
-            let (source_index_0, source_index_1) = validate_source(
+            let source_index = validate_source(
                 binding.source,
                 &claim_kinds,
                 reference.claimed_sum_count(),
                 &mut selector_count,
             )?;
-            rows.push(PreprocessedRow {
-                source: binding.source,
+            let mut fixed = VmPublicLogupInputFixedRow {
+                row_mask: 1,
                 circuit_id,
                 node_id: binding.node_id,
                 use_count,
-                source_index_0,
-                source_index_1,
+                source_index,
+                ..Default::default()
+            };
+            let source_mask = match binding.source {
+                VmPublicLogupInputSource::ClaimWord { .. } => &mut fixed.claim_word_mask,
+                VmPublicLogupInputSource::ClaimByte { .. } => &mut fixed.claim_byte_mask,
+                VmPublicLogupInputSource::RelationChallengeWord { .. } => &mut fixed.challenge_mask,
+                VmPublicLogupInputSource::ClaimedSumWord { .. } => &mut fixed.claimed_sum_mask,
+                VmPublicLogupInputSource::SharedRelationSumWord { .. } => {
+                    &mut fixed.shared_relation_sum_mask
+                }
+                VmPublicLogupInputSource::SegmentSelector => &mut fixed.selector_mask,
+            };
+            *source_mask = 1;
+            rows.push(CircuitInputRow {
+                fixed,
+                source: binding.source,
             });
         }
         if selector_count != 1 {
@@ -166,49 +162,7 @@ impl VmPublicLogupInputPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[CLAIM_WORD_MASK_COLUMN][index] = u32::from(matches!(
-                row.source,
-                VmPublicLogupInputSource::ClaimWord { .. }
-            ));
-            columns[CLAIM_BYTE_MASK_COLUMN][index] = u32::from(matches!(
-                row.source,
-                VmPublicLogupInputSource::ClaimByte { .. }
-            ));
-            columns[CHALLENGE_MASK_COLUMN][index] = u32::from(matches!(
-                row.source,
-                VmPublicLogupInputSource::RelationChallengeWord { .. }
-            ));
-            columns[CLAIMED_SUM_MASK_COLUMN][index] = u32::from(matches!(
-                row.source,
-                VmPublicLogupInputSource::ClaimedSumWord { .. }
-            ));
-            columns[SELECTOR_MASK_COLUMN][index] =
-                u32::from(row.source == VmPublicLogupInputSource::SegmentSelector);
-            columns[SHARED_RELATION_SUM_MASK_COLUMN][index] = u32::from(matches!(
-                row.source,
-                VmPublicLogupInputSource::SharedRelationSumWord { .. }
-            ));
-            columns[CIRCUIT_ID_COLUMN][index] = row.circuit_id;
-            columns[NODE_ID_COLUMN][index] = row.node_id;
-            columns[USE_COUNT_COLUMN][index] = row.use_count;
-            columns[SOURCE_INDEX_0_COLUMN][index] = row.source_index_0;
-            columns[SOURCE_INDEX_1_COLUMN][index] = row.source_index_1;
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().map(|row| row.fixed), self.log_size)
     }
 }
 
@@ -217,11 +171,11 @@ fn validate_source(
     claim_kinds: &[VmPublicClaimWordKind],
     claimed_sum_count: u32,
     selector_count: &mut usize,
-) -> Result<(u32, u32), VmPublicLogupInputError> {
+) -> Result<[u32; 2], VmPublicLogupInputError> {
     match source {
         VmPublicLogupInputSource::ClaimWord { index } => {
             require_claim_index(claim_kinds, index)?;
-            Ok((index, 0))
+            Ok([index, 0])
         }
         VmPublicLogupInputSource::ClaimByte {
             word_index,
@@ -234,7 +188,7 @@ fn validate_source(
             if byte_index >= 2 {
                 return Err(VmPublicLogupInputError::ByteIndexOutOfRange { byte_index });
             }
-            Ok((word_index, byte_index))
+            Ok([word_index, byte_index])
         }
         VmPublicLogupInputSource::RelationChallengeWord {
             challenge,
@@ -246,7 +200,7 @@ fn validate_source(
             if word_index >= CHALLENGE_WORDS {
                 return Err(VmPublicLogupInputError::ChallengeWordOutOfRange { word_index });
             }
-            Ok((challenge, word_index))
+            Ok([challenge, word_index])
         }
         VmPublicLogupInputSource::ClaimedSumWord {
             item_index,
@@ -258,19 +212,19 @@ fn validate_source(
             if limb_index >= QM31_LIMBS {
                 return Err(VmPublicLogupInputError::ClaimedSumLimbOutOfRange { limb_index });
             }
-            Ok((item_index, limb_index))
+            Ok([item_index, limb_index])
         }
         VmPublicLogupInputSource::SharedRelationSumWord { limb_index } => {
             if limb_index >= QM31_LIMBS {
                 return Err(VmPublicLogupInputError::ClaimedSumLimbOutOfRange { limb_index });
             }
-            Ok((0, limb_index))
+            Ok([0, limb_index])
         }
         VmPublicLogupInputSource::SegmentSelector => {
             *selector_count = selector_count
                 .checked_add(1)
                 .ok_or(VmPublicLogupInputError::RowCountOverflow)?;
-            Ok((0, 0))
+            Ok([0, 0])
         }
     }
 }
@@ -360,8 +314,7 @@ stwo_macros::define_air_fns! {
         circuit_id: "recursion_vm_public_logup_input_circuit_id",
         node_id: "recursion_vm_public_logup_input_node_id",
         use_count: "recursion_vm_public_logup_input_use_count",
-        source_index_0: "recursion_vm_public_logup_input_source_index_0",
-        source_index_1: "recursion_vm_public_logup_input_source_index_1",
+        source_index: ["recursion_vm_public_logup_input_source_index_{}"; 2],
         shared_relation_sum_mask: "recursion_vm_public_logup_input_shared_relation_sum_mask",
     },
     embedded_params: [
@@ -494,7 +447,7 @@ pub fn push_vm_public_logup_inputs(
     let arena = witness.circuit().arena();
     let active = proof_kind == ProofKind::SegmentLeaf;
     for (row, binding) in preprocessed.rows.iter().zip(witness.input_bindings()) {
-        if row.node_id != binding.node_id || row.source != binding.source {
+        if row.fixed.node_id != binding.node_id || row.source != binding.source {
             return Err(VmPublicLogupInputError::InputCoordinateMismatch {
                 node_id: binding.node_id,
             });
@@ -624,6 +577,7 @@ mod tests {
     use rstest::rstest;
     use stwo::core::fields::qm31::SecureField;
     use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
 
     use super::*;
