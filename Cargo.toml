@@ -14,7 +14,8 @@ members = [
   "guest/guest-lib",
 ]
 # STWO inherits its edition and dependencies from its own workspace root.
-exclude = ["external/stwo", "guest/guest-bin"]
+# leanvm/ is a workspace of its own, over another field.
+exclude = ["external/stwo", "guest/guest-bin", "leanvm"]
 
 [workspace.package]
 version = "0.0.1"

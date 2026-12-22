@@ -78,6 +78,7 @@ words:
   - keccak
   - kitem
   - lateout
+  - leanvm
   - littleriscv
   - loadb
   - loadbu
@@ -159,6 +160,7 @@ words:
   - smmalloc
   - smul
   - soundcalc
+  - sphincs
   - srai
   - srli
   - starknet
@@ -195,5 +197,7 @@ words:
   - worktrees
   - writeback
   - xlen
+  - xmss
   - xori
+  - zkdsl
   - zkvm

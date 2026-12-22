@@ -1,0 +1,6 @@
+[build]
+rustdocflags = ["-D", "warnings"]
+
+# The prover's field kernels pick their SIMD width at compile time.
+[target.'cfg(all())']
+rustflags = ["-C", "target-cpu=native"]

@@ -1,0 +1,61 @@
+# leanVM over GF(2^64) / GF(2^192). A workspace of its own: its lockfile, toolchain and target features never reach
+# the M31 crates of the root workspace.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+exclude = ["reference"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+# Numeric kernels index by loop variable and take many arguments, as in the reference.
+[workspace.lints.clippy]
+needless_range_loop = "allow"
+too_many_arguments = "allow"
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(leanvm_tier)"] }
+
+[workspace.dependencies]
+lean_vm_core = { path = "crates/lean_vm_core" }
+verifier = { path = "crates/verifier" }
+
+# The reference's crates, with `verifier` and `lean_vm_core` replaced by ours (see the patch below).
+aggregation = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+allocator = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+bench_harness = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+claims = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+dispatch = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+fiat_shamir_prover = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+isa = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+keccak256 = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+keccak_gkr = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+lean_da = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+lean_sphincs = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+lean_xmss = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+parallel = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+pcs = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+primitives = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+zkdsl_compiler = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+
+# The untouched reference, for conformance tests only.
+reference_verifier = { package = "verifier", path = "reference/crates/verifier" }
+reference_lean_vm_core = { package = "lean_vm_core", path = "reference/crates/prover/lean_vm_core" }
+reference_isa = { package = "isa", path = "reference/crates/isa" }
+reference_zkdsl_compiler = { package = "zkdsl_compiler", path = "reference/crates/zkdsl_compiler" }
+reference_primitives = { package = "primitives", path = "reference/crates/prover/primitives" }
+
+rand = { version = "0.9", features = ["small_rng"] }
+rstest = "0.26.1"
+syn = { version = "2", features = ["full", "visit"] }
+toml = "0.9"
+tracing = "0.1.26"
+
+[patch."https://github.com/leanEthereum/leanVM"]
+lean_vm_core = { path = "crates/lean_vm_core" }
+verifier = { path = "crates/verifier" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
