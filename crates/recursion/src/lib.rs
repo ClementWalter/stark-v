@@ -95,6 +95,8 @@ pub use qm31_mul::Qm31MulTable;
 #[cfg(test)]
 mod fri_verifier_binding_tests;
 #[cfg(test)]
+mod private_wires;
+#[cfg(test)]
 pub(crate) mod test_fixtures;
 #[cfg(test)]
 mod vm_leaf_binding_tests;
