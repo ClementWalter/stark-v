@@ -133,3 +133,32 @@ fn swap_first_two_poseidon2_outputs(table: &mut Poseidon2Table) {
     table.poseidon2_t424.swap(0, 1);
     table.poseidon2_t425.swap(0, 1);
 }
+
+/// Runs the guest that echoes its input length in segments of one cycle, so
+/// that the length word is carried memory when the guest reads it.
+fn late_length_read() -> Vec<runner::RunResult> {
+    ensure_guest_built();
+    let elf = std::fs::read(guest_bin_dir().join("input_len_echo"))
+        .expect("the input_len_echo guest binary is readable");
+    run_segments_with_input(&elf, &[7; 5], Some(1), 10_000_000)
+        .expect("the segmented guest run succeeds")
+}
+
+#[test]
+fn the_length_word_is_first_read_after_the_first_segment() {
+    let segments = late_length_read();
+    let length_word = segments[0].input_len_addr;
+    let reader = segments
+        .iter()
+        .position(|segment| segment.tracer.mem_clock.contains_key(&length_word));
+    assert!(reader.is_some_and(|segment| segment > 0));
+}
+
+#[test_log::test]
+fn a_length_word_read_in_a_later_segment_is_provable() {
+    let config = PcsConfig::default();
+    let preprocessing = prover::preprocess(config);
+    let proofs = prove_segments(late_length_read(), config, &preprocessing);
+
+    assert!(verify_segments(proofs, config, &preprocessing).is_ok());
+}

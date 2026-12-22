@@ -173,7 +173,7 @@ mod tests {
             initial_rw_root: None,
             final_rw_root: None,
             io_entries: IoEntries {
-                input_start: 0,
+                input_len_addr: 0,
                 input_len: 0,
                 input_words: Vec::new(),
                 output_len: 0,

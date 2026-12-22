@@ -122,6 +122,9 @@ pub fn verify_rv32im_with_channel<MC: MerkleChannel>(
     } = proof;
     check_clock_range(vm.public_data.clock, &vm.claim.component_log_sizes())?;
     check_final_pc(vm.public_data.final_pc)?;
+    if !vm.public_data.io_entries.input_is_canonical() {
+        return Err(VerificationError::NonCanonicalInput);
+    }
     let (mut vm_channel, mut vm_commitment_scheme) =
         replay_vm_main::<MC>(&vm, config, preprocessing)?;
     let vm_seed = vm_channel.draw_secure_felt();

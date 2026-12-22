@@ -12,6 +12,12 @@ pub enum ElfError {
     Not32Bit,
     #[error("Not a RISC-V ELF")]
     NotRiscV,
+    #[error("ELF has no __input_len symbol for the public input length word")]
+    MissingInputLength,
+    #[error(
+        "__input_start (0x{input_start:08x}) must follow the word-aligned __input_len (0x{input_len:08x}) by 4 bytes"
+    )]
+    MisplacedInput { input_len: u32, input_start: u32 },
 }
 
 /// Loaded ELF with entry point and memory initialization.
@@ -46,10 +52,10 @@ pub struct LoadedElf {
     pub input_start_addr: u32,
     /// Address of input data end (from __input_end linker symbol).
     pub input_end_addr: u32,
-    /// Address of the input length word (from __input_len linker symbol), if
-    /// the program exposes one. The host writes the actual input byte count
-    /// here so the guest need not treat the whole buffer as live.
-    pub input_len_addr: Option<u32>,
+    /// Address of the input length word (from __input_len linker symbol),
+    /// directly before the input data. The host writes the actual input byte
+    /// count here so the guest need not treat the whole buffer as live.
+    pub input_len_addr: u32,
 }
 
 /// Load an ELF file and return the entry point, initial registers, and memory.
@@ -101,7 +107,8 @@ pub fn load_elf(bytes: &[u8]) -> Result<LoadedElf, ElfError> {
     let output_end_addr = find_symbol("__output_end").unwrap_or(0x001F_FC00);
     let input_start_addr = find_symbol("__input_start").unwrap_or(output_len_addr);
     let input_end_addr = find_symbol("__input_end").unwrap_or(input_start_addr);
-    let input_len_addr = find_symbol("__input_len");
+    let input_len_addr = find_symbol("__input_len").ok_or(ElfError::MissingInputLength)?;
+    check_input_layout(input_len_addr, input_start_addr)?;
     debug!(
         halt_flag = format_args!("0x{:08x}", halt_flag_addr),
         output_len = format_args!("0x{:08x}", output_len_addr),
@@ -169,4 +176,37 @@ pub fn load_elf(bytes: &[u8]) -> Result<LoadedElf, ElfError> {
         input_end_addr,
         input_len_addr,
     })
+}
+
+/// The length word and the data are one run of public input words.
+fn check_input_layout(input_len: u32, input_start: u32) -> Result<(), ElfError> {
+    if !input_len.is_multiple_of(4) || input_len.checked_add(4) != Some(input_start) {
+        return Err(ElfError::MisplacedInput {
+            input_len,
+            input_start,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_data_after_its_length_word_is_accepted() {
+        assert!(check_input_layout(0x1000, 0x1004).is_ok());
+    }
+
+    #[rstest::rstest]
+    #[case::gap_after_the_length_word(0x1000, 0x1008)]
+    #[case::length_word_inside_the_data(0x1004, 0x1004)]
+    #[case::misaligned_length_word(0x1002, 0x1006)]
+    #[case::end_of_the_address_space(0xFFFF_FFFC, 0)]
+    fn another_input_layout_is_rejected(#[case] input_len: u32, #[case] input_start: u32) {
+        assert!(matches!(
+            check_input_layout(input_len, input_start),
+            Err(ElfError::MisplacedInput { .. })
+        ));
+    }
 }

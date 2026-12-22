@@ -68,9 +68,12 @@ impl MemoryLayout {
         }
     }
 
-    pub(crate) fn from_loaded(loaded: &crate::elf::LoadedElf) -> Self {
+    /// `input_len` is the byte length of the public input. The rest of the
+    /// input buffer is ordinary memory.
+    pub(crate) fn from_loaded(loaded: &crate::elf::LoadedElf, input_len: u32) -> Self {
         let mut io_base = loaded
             .halt_flag_addr
+            .min(loaded.input_len_addr)
             .min(loaded.output_len_addr)
             .min(loaded.output_data_addr);
         let mut io_end = loaded
@@ -93,8 +96,8 @@ impl MemoryLayout {
             stack_top: loaded.sp,
             io_base,
             io_end,
-            input_base: loaded.input_start_addr,
-            input_end: loaded.input_end_addr,
+            input_base: loaded.input_len_addr,
+            input_end: loaded.input_start_addr + input_len.next_multiple_of(4),
             output_len_addr: loaded.output_len_addr,
             output_data_addr: loaded.output_data_addr,
             output_base: loaded.output_len_addr,
@@ -102,6 +105,7 @@ impl MemoryLayout {
         }
     }
 
+    /// Whether `addr` belongs to the length word or the data of the input.
     pub(crate) fn is_input_addr(&self, addr: u32) -> bool {
         addr >= self.input_base && addr < self.input_end
     }
@@ -563,7 +567,7 @@ mod tests {
         mut tracer: Tracer,
     ) -> Result<RunResult, RunError> {
         let loaded = load_elf(elf_bytes)?;
-        let layout = MemoryLayout::from_loaded(&loaded);
+        let layout = MemoryLayout::from_loaded(&loaded, 0);
 
         let mut cpu = crate::Cpu::new(loaded.entry, loaded.sp, loaded.gp);
         let initial_pc = cpu.pc;
@@ -601,8 +605,8 @@ mod tests {
                     journal_last_clock: tracer.commit.clock.last().copied().unwrap_or(0),
                     output,
                     input: Vec::new(),
-                    input_start: loaded.input_start_addr,
-                    input_end: loaded.input_end_addr,
+                    input_len_addr: loaded.input_len_addr,
+                    input_words: vec![0],
                     output_len,
                     output_len_addr: loaded.output_len_addr,
                     output_data_addr: loaded.output_data_addr,
@@ -654,8 +658,8 @@ mod tests {
                     journal_last_clock: tracer.commit.clock.last().copied().unwrap_or(0),
                     output,
                     input: Vec::new(),
-                    input_start: loaded.input_start_addr,
-                    input_end: loaded.input_end_addr,
+                    input_len_addr: loaded.input_len_addr,
+                    input_words: vec![0],
                     output_len,
                     output_len_addr: loaded.output_len_addr,
                     output_data_addr: loaded.output_data_addr,
@@ -697,8 +701,8 @@ mod tests {
                     journal_last_clock: tracer.commit.clock.last().copied().unwrap_or(0),
                     output,
                     input: Vec::new(),
-                    input_start: loaded.input_start_addr,
-                    input_end: loaded.input_end_addr,
+                    input_len_addr: loaded.input_len_addr,
+                    input_words: vec![0],
                     output_len,
                     output_len_addr: loaded.output_len_addr,
                     output_data_addr: loaded.output_data_addr,

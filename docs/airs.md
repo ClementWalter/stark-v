@@ -132,6 +132,11 @@ only, so an instruction cannot come from a memory tree.
   word in the initial tree or a public output word in the final tree, and its
   leaves are zero. The initial root of a segment is thus independent of the
   public input.
+- The public input words are the length word and the data after it, up to the
+  input length. They are public in the first segment only. Later segments
+  receive them, like any other memory, through the root that the previous
+  segment ends with, so they claim no input word. The rest of the input buffer
+  is ordinary memory.
 - Initial words are emitted at clock zero, before the first access.
 
 ## Single-source requirement

@@ -67,15 +67,15 @@ pub const RECURSION_MAX_MERKLE_DEPTH: usize = 23;
 /// Constant final polynomial under a zero last-layer log-degree bound.
 pub const LAST_LAYER_COEFFICIENT_COUNT: usize = 1;
 
-/// Maximum public input covered by one recursive VM leaf, in machine words.
-pub const MAX_PUBLIC_INPUT_WORDS: u32 = 1024;
+/// Maximum public input coverage includes the length word and 4 KiB of data.
+pub const MAX_PUBLIC_INPUT_WORDS: u32 = 1025;
 /// Maximum public output coverage includes the length word and 4 KiB of data.
 pub const MAX_PUBLIC_OUTPUT_WORDS: u32 = 1025;
 /// Exact canonical word count of the frozen VM public-claim capacity.
 ///
 /// The profile constructor checks this constant against the canonical claim
 /// encoder, so a claim-layout change cannot leave the fixed leaf type stale.
-pub const VM_PUBLIC_CLAIM_WORD_COUNT: usize = 10_530;
+pub const VM_PUBLIC_CLAIM_WORD_COUNT: usize = 10_533;
 
 /// Maximum rows allocated to ordinary instruction and access components.
 pub const VM_DYNAMIC_COMPONENT_LOG_SIZE: u32 = 6;

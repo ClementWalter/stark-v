@@ -2198,7 +2198,7 @@ pub(crate) mod tests {
     fn runner_public_io_disagreement_is_rejected() {
         let fixture = real_fixture();
         let mut metadata = fixture.metadata.clone();
-        metadata.public_data.io_entries.input_start ^= 4;
+        metadata.public_data.io_entries.input_len_addr ^= 4;
         assert_eq!(
             adapt_vm_segment_leaf(&fixture.profile, &fixture.proof, &metadata, fixture.job),
             Err(SegmentLeafError::RunnerMetadataMismatch { field: "public IO" })

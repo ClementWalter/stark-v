@@ -148,12 +148,13 @@ pub struct RunResult {
     pub journal_last_clock: u32,
     /// Output bytes from guest (postcard-serialized data).
     pub output: Option<Vec<u8>>,
-    /// Raw input bytes provided to the guest.
+    /// Raw input bytes provided to the guest. Empty after the first segment.
     pub input: Vec<u8>,
-    /// Input region start address.
-    pub input_start: u32,
-    /// Input region end address (exclusive).
-    pub input_end: u32,
+    /// Address of the input length word. The data follows it.
+    pub input_len_addr: u32,
+    /// Public input words: the length word, then the data. Empty after the
+    /// first segment, where they are ordinary carried memory.
+    pub input_words: Vec<u32>,
     /// Output length (value stored at output_len_addr).
     pub output_len: u32,
     /// Address of output length word.
@@ -232,12 +233,20 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
     max_cycles: u64,
 ) -> Result<Vec<RunResult>, RunError> {
     let loaded = load_elf(elf_bytes)?;
-    let layout = commitment::MemoryLayout::from_loaded(&loaded);
+    let input_capacity = loaded
+        .input_end_addr
+        .saturating_sub(loaded.input_start_addr) as usize;
+    if input.len() > input_capacity {
+        return Err(RunError::InputTooLarge {
+            len: input.len(),
+            capacity: input_capacity,
+        });
+    }
+    let layout = commitment::MemoryLayout::from_loaded(&loaded, input.len() as u32);
 
     let mut cpu = Cpu::new(loaded.entry, loaded.sp, loaded.gp);
     let io_addrs = IoAddrs {
-        input_start: loaded.input_start_addr,
-        input_end: loaded.input_end_addr,
+        input_len: loaded.input_len_addr,
         halt_flag: loaded.halt_flag_addr,
         output_len: loaded.output_len_addr,
         output_data: loaded.output_data_addr,
@@ -248,24 +257,14 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
     let text_range = loaded.text_base..loaded.text_end;
     let null_page_top = loaded.text_base;
     let mut mem = loaded.memory;
-    let input_start = io_addrs.input_start;
-    let input_end = io_addrs.input_end;
-    let input_capacity = input_end.saturating_sub(input_start) as usize;
-    if input.len() > input_capacity {
-        return Err(RunError::InputTooLarge {
-            len: input.len(),
-            capacity: input_capacity,
-        });
-    }
+    let input_start = loaded.input_start_addr;
     for (idx, byte) in input.iter().enumerate() {
         let addr = input_start.wrapping_add(idx as u32);
         mem.write_u8(addr, *byte);
     }
     // Publish the actual input length so the guest reads only live bytes
     // instead of treating the whole buffer as input.
-    if let Some(addr) = loaded.input_len_addr {
-        mem.write_u32(addr, input.len() as u32);
-    }
+    mem.write_u32(io_addrs.input_len, input.len() as u32);
     let mut cache: InstCache = InstCache::default();
     let mut tracer = Tracer::default();
 
@@ -323,18 +322,14 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
                 cpu.regs(),
                 seg_initial_public_io_state,
                 cpu.public_io_state(),
-                input,
+                role.is_first.then_some(input),
                 &mem,
                 io_addrs,
             );
-            // Outputs are anchored in the last segment only; inputs in
-            // the first only.
+            // Outputs are anchored in the last segment only.
             result.output = None;
             result.output_len = 0;
             result.output_words = Vec::new();
-            if !role.is_first {
-                result.input = Vec::new();
-            }
             segments.push(result);
             seg_initial_pc = cpu.pc;
             seg_initial_regs = cpu.regs();
@@ -388,7 +383,7 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
     };
     let roots = commitment::finalize_commitments_with_role(&mut tracer, &mem, &layout, role)?;
     ensure_finalized_segment_capacity(&tracer, segments.len(), max_rows)?;
-    let mut result = make_run_result(
+    let result = make_run_result(
         tracer,
         roots,
         seg_initial_pc,
@@ -397,13 +392,10 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
         cpu.regs(),
         seg_initial_public_io_state,
         cpu.public_io_state(),
-        input,
+        role.is_first.then_some(input),
         &mem,
         io_addrs,
     );
-    if !role.is_first {
-        result.input = Vec::new();
-    }
     segments.push(result);
     Ok(segments)
 }
@@ -573,8 +565,7 @@ fn memory_fault(
 /// moved into the execution loop.
 #[derive(Clone, Copy)]
 struct IoAddrs {
-    input_start: u32,
-    input_end: u32,
+    input_len: u32,
     halt_flag: u32,
     output_len: u32,
     output_data: u32,
@@ -582,7 +573,7 @@ struct IoAddrs {
 }
 
 /// Assemble a [`RunResult`] for a finished segment, reading the current
-/// output region from memory.
+/// output region from memory. Only the first segment has an `input`.
 #[allow(clippy::too_many_arguments)]
 fn make_run_result(
     tracer: Tracer,
@@ -593,7 +584,7 @@ fn make_run_result(
     final_regs: [u32; 32],
     initial_public_io_state: Poseidon2Digest,
     final_public_io_state: Poseidon2Digest,
-    input: &[u8],
+    input: Option<&[u8]>,
     mem: &Memory,
     io_addrs: IoAddrs,
 ) -> RunResult {
@@ -620,9 +611,9 @@ fn make_run_result(
         journal_count,
         journal_last_clock,
         output,
-        input: input.to_vec(),
-        input_start: io_addrs.input_start,
-        input_end: io_addrs.input_end,
+        input: input.unwrap_or_default().to_vec(),
+        input_len_addr: io_addrs.input_len,
+        input_words: input.map_or_else(Vec::new, public_input_words),
         output_len,
         output_len_addr: io_addrs.output_len,
         output_data_addr: io_addrs.output_data,
@@ -631,6 +622,16 @@ fn make_run_result(
         roots,
         tracer,
     }
+}
+
+/// The input length word followed by the data, padded with zero bytes.
+pub fn public_input_words(input: &[u8]) -> Vec<u32> {
+    let data = input.chunks(4).map(|bytes| {
+        let mut word = [0; 4];
+        word[..bytes.len()].copy_from_slice(bytes);
+        u32::from_le_bytes(word)
+    });
+    core::iter::once(input.len() as u32).chain(data).collect()
 }
 
 pub(crate) fn collect_output_words(
@@ -665,6 +666,15 @@ pub(crate) fn collect_output_words(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[rstest::rstest]
+    #[case::no_data(&[], &[0])]
+    #[case::one_byte(&[7], &[1, 7])]
+    #[case::whole_word(&[1, 2, 3, 4], &[4, 0x0403_0201])]
+    #[case::padded_second_word(&[1, 2, 3, 4, 5], &[5, 0x0403_0201, 5])]
+    fn the_length_word_precedes_the_padded_input(#[case] input: &[u8], #[case] expected: &[u32]) {
+        assert_eq!(public_input_words(input), expected);
+    }
 
     #[test]
     fn the_longest_segment_reaches_the_clock_limit() {

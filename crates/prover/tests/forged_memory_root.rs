@@ -126,7 +126,7 @@ fn test_full_proof_rejects_a_nonzero_initial_leaf_under_a_public_input_word() {
     let mut run = runner::run_with_input(&elf, &5_u32.to_le_bytes(), 1_000_000).expect("run");
     let program = program_leaves(&run.tracer);
     let finals = memory_leaves(&run.tracer, FINAL);
-    let address = run.input_start;
+    let address = run.input_len_addr + 4;
     let memory = &mut run.tracer.memory;
     let row = (0..memory.addr.len())
         .find(|&row| memory.role[row] == INITIAL && memory.addr[row] == address)

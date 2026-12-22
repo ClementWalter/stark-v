@@ -187,10 +187,11 @@ stwo_macros::define_air_fns! {
 pub use component::air::{Component, Eval};
 
 fn input_io_index(shape: VmPublicClaimShape, claim_index: usize) -> Option<u32> {
-    let mapped = if (claim_layout::INPUT_START_START..claim_layout::INPUT_START_START + 4)
+    let mapped = if (claim_layout::INPUT_LENGTH_ADDRESS_START
+        ..claim_layout::INPUT_LENGTH_ADDRESS_START + 4)
         .contains(&claim_index)
     {
-        3 + claim_index - claim_layout::INPUT_START_START
+        3 + claim_index - claim_layout::INPUT_LENGTH_ADDRESS_START
     } else if (claim_layout::INPUT_WORD_COUNT_START..claim_layout::INPUT_WORD_COUNT_START + 2)
         .contains(&claim_index)
     {

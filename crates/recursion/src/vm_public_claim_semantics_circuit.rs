@@ -321,6 +321,9 @@ fn constrain_vector_layout(
     );
 
     let input_present = edge_present(builder, gate, statement, statement_layout::INPUT_EDGE_TAG);
+    // An empty input still has its length word, so it has one encoding.
+    let first_input = input_flags.first().cloned().unwrap_or_else(|| constant(0));
+    constrain_equal(builder, gate, first_input, input_present.clone());
     for flag in &input_flags {
         builder.constrain(gate, flag.clone() * (constant(1) - input_present.clone()));
     }
@@ -332,6 +335,18 @@ fn constrain_vector_layout(
         );
     }
     constrain_input_byte_length(builder, gate, claim, &input_flags);
+    if !input_flags.is_empty() {
+        // Slot 0 is the length word. An absent input has zeros on both sides.
+        copy_range(
+            builder,
+            gate,
+            claim,
+            claim_layout::INPUT_LENGTH_START,
+            claim,
+            claim_layout::input_slot_value_start(0),
+            2,
+        );
+    }
     for limb in 0..8 {
         builder.constrain(
             gate,
@@ -439,25 +454,24 @@ fn constrain_input_byte_length(
 ) {
     let count = compose_u32(claim, claim_layout::INPUT_WORD_COUNT_START);
     let length = compose_u32(claim, claim_layout::INPUT_LENGTH_START);
-    let has_words = flags.first().cloned().unwrap_or_else(|| constant(0));
+    let has_length_word = flags.first().cloned().unwrap_or_else(|| constant(0));
+    let has_data = flags.get(1).cloned().unwrap_or_else(|| constant(0));
     let raw_count = raw_u32(claim, claim_layout::INPUT_WORD_COUNT_START);
     let raw_length = raw_u32(claim, claim_layout::INPUT_LENGTH_START);
-    let raw_padding = if raw_count == 0 {
+    let raw_padding = if raw_count <= 1 {
         0
     } else {
-        raw_count.wrapping_mul(4).wrapping_sub(raw_length)
+        (raw_count - 1).wrapping_mul(4).wrapping_sub(raw_length)
     };
     let padding_low = builder.private(raw_padding & 1);
     let padding_high = builder.private((raw_padding >> 1) & 1);
     constrain_boolean(builder, gate, &padding_low);
     constrain_boolean(builder, gate, &padding_high);
-    builder.constrain(
-        gate,
-        (constant(1) - has_words.clone()) * padding_low.clone(),
-    );
-    builder.constrain(gate, (constant(1) - has_words) * padding_high.clone());
+    builder.constrain(gate, (constant(1) - has_data.clone()) * padding_low.clone());
+    builder.constrain(gate, (constant(1) - has_data) * padding_high.clone());
     let padding = padding_low + constant(2) * padding_high;
-    builder.constrain(gate, length - constant(4) * count + padding);
+    let data_count = count - has_length_word;
+    builder.constrain(gate, length - constant(4) * data_count + padding);
 }
 
 fn constrain_output_header_and_addresses(
@@ -570,7 +584,7 @@ fn constrain_relation_field_bounds(
         claim_layout::CLOCK_START,
         claim_layout::JOURNAL_COUNT_START,
         claim_layout::JOURNAL_LAST_CLOCK_START,
-        claim_layout::INPUT_START_START,
+        claim_layout::INPUT_LENGTH_ADDRESS_START,
         claim_layout::INPUT_WORD_COUNT_START,
         claim_layout::OUTPUT_LENGTH_ADDRESS_START,
         claim_layout::OUTPUT_DATA_ADDRESS_START,
@@ -1071,11 +1085,63 @@ pub(crate) mod tests {
         assert_ne!(circuit(&claim, &statement).nonzero_output_count(), 0);
     }
 
+    /// The claim and statement of a first segment whose input words are `words`.
+    fn with_input_words(input_len: u32, words: &[u32]) -> (Vec<M31Word>, StatementWords, Digest8) {
+        let (_, mut statement) = valid_words();
+        let mut data = public_data();
+        data.io_entries.input_len = input_len;
+        data.io_entries.input_words = words.to_vec();
+        let claim =
+            canonical_vm_public_claim_words(&data, shape()).expect("fixture claim is canonical");
+        let digest = public_input_digest(&data.io_entries, shape())
+            .expect("fixture input digest is canonical")
+            .into_digest();
+        statement[statement_layout::INPUT_EDGE_DIGEST_START..][..8].copy_from_slice(digest.words());
+        (claim, statement, digest)
+    }
+
+    fn circuit_with_input(
+        claim: &[M31Word],
+        statement: &StatementWords,
+        input_digest: &Digest8,
+    ) -> VmPublicClaimSemanticsCircuit {
+        build_vm_public_claim_semantics_circuit(
+            shape(),
+            VmPublicClaimSemanticsWitness {
+                segment_selector: true,
+                claim_words: claim,
+                statement_words: statement,
+                input_digest: input_digest.words(),
+                output_digest: &valid_digests().1,
+            },
+        )
+        .expect("fixture word widths are fixed")
+    }
+
+    #[rstest]
+    #[case::empty_input(0, &[0], true)]
+    #[case::one_byte(1, &[1, 7], true)]
+    #[case::two_data_words(8, &[8, 7, 9], true)]
+    #[case::no_length_word(0, &[], false)]
+    #[case::length_word_disagrees(4, &[3, 7], false)]
+    #[case::extra_data_word(4, &[4, 7, 9], false)]
+    #[case::missing_data_word(8, &[8, 7], false)]
+    fn first_segment_input_has_one_encoding(
+        #[case] input_len: u32,
+        #[case] words: &[u32],
+        #[case] accepted: bool,
+    ) {
+        let (claim, statement, input_digest) = with_input_words(input_len, words);
+        let circuit = circuit_with_input(&claim, &statement, &input_digest);
+        assert_eq!(circuit.nonzero_output_count() == 0, accepted);
+    }
+
     #[rstest]
     fn inactive_input_slot_data_fails() {
-        let (mut claim, statement) = valid_words();
+        let (mut claim, statement, input_digest) = with_input_words(1, &[1, 7]);
         claim[claim_layout::input_slot_value_start(2)] = M31Word::from(1);
-        assert_ne!(circuit(&claim, &statement).nonzero_output_count(), 0);
+        let circuit = circuit_with_input(&claim, &statement, &input_digest);
+        assert_ne!(circuit.nonzero_output_count(), 0);
     }
 
     #[rstest]

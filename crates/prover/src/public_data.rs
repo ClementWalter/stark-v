@@ -27,11 +27,12 @@ pub struct OutputWord {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IoEntries {
-    /// Input region start address.
-    pub input_start: u32,
+    /// Input length word address. The data starts at the next word.
+    pub input_len_addr: u32,
     /// Input length in bytes.
     pub input_len: u32,
-    /// Input words (little-endian, contiguous).
+    /// Input words (length word + data words, little-endian, contiguous).
+    /// Empty after the first segment, where they are ordinary carried memory.
     pub input_words: Vec<u32>,
     /// Output length in bytes.
     pub output_len: u32,
@@ -41,6 +42,24 @@ pub struct IoEntries {
     pub output_data_addr: u32,
     /// Output words (length word + data words).
     pub output_words: Vec<OutputWord>,
+}
+
+impl IoEntries {
+    /// Whether the input words encode `input_len` bytes in the one way the
+    /// runner writes them: the length word, then the data with zero padding.
+    /// A segment after the first one claims no word and no length.
+    pub fn input_is_canonical(&self) -> bool {
+        let Some((&length, data)) = self.input_words.split_first() else {
+            return self.input_len == 0;
+        };
+        // Number of bytes used in the last word.
+        let tail = length % 4;
+        let padding = match data.last() {
+            Some(last) if tail != 0 => last >> (8 * tail),
+            _ => 0,
+        };
+        length == self.input_len && data.len() == length.div_ceil(4) as usize && padding == 0
+    }
 }
 
 /// Public data required to verify an RV32IM proof.
@@ -81,7 +100,6 @@ impl PublicData {
         let tracer = &run_result.tracer;
 
         let clock = u32::try_from(run_result.cycles).expect("cycles overflow u32");
-        let input_words = pack_words(&run_result.input);
         let output_data_end = run_result
             .output_data_addr
             .wrapping_add(run_result.output_len);
@@ -103,9 +121,9 @@ impl PublicData {
             }
         }
         let io_entries = IoEntries {
-            input_start: run_result.input_start,
+            input_len_addr: run_result.input_len_addr,
             input_len: run_result.input.len() as u32,
-            input_words,
+            input_words: run_result.input_words.clone(),
             output_len: run_result.output_len,
             output_len_addr: run_result.output_len_addr,
             output_data_addr: run_result.output_data_addr,
@@ -151,7 +169,7 @@ impl PublicData {
         }
 
         channel.mix_u32s(&[
-            self.io_entries.input_start,
+            self.io_entries.input_len_addr,
             self.io_entries.input_len,
             self.io_entries.output_len_addr,
             self.io_entries.output_data_addr,
@@ -235,7 +253,7 @@ impl BoundaryClaim for PublicData {
             let offset = input_offset(i as u32);
             (
                 M31::one(),
-                M31::from(self.io_entries.input_start.wrapping_add(offset)),
+                M31::from(self.io_entries.input_len_addr.wrapping_add(offset)),
             )
         })
     }
@@ -245,28 +263,13 @@ impl BoundaryClaim for PublicData {
     }
 }
 
-fn pack_words(bytes: &[u8]) -> Vec<u32> {
-    if bytes.is_empty() {
-        return Vec::new();
-    }
-    let mut words = Vec::with_capacity(bytes.len().div_ceil(4));
-    let mut idx = 0;
-    while idx < bytes.len() {
-        let mut buf = [0u8; 4];
-        let end = (idx + 4).min(bytes.len());
-        buf[..end - idx].copy_from_slice(&bytes[idx..end]);
-        words.push(u32::from_le_bytes(buf));
-        idx = end;
-    }
-    words
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::relations::Relations;
     use air::trees::{FINAL_MEMORY_ROLE, INITIAL_MEMORY_ROLE};
     use num_traits::Zero;
+    use rstest::rstest;
     use runner::{IoWord, RunResult, Tracer};
     use stwo::core::channel::Blake2sChannel;
 
@@ -286,7 +289,7 @@ mod tests {
             initial_rw_root: None,
             final_rw_root: None,
             io_entries: IoEntries {
-                input_start: 0,
+                input_len_addr: 0,
                 input_len: 0,
                 input_words: vec![],
                 output_len: 0,
@@ -316,8 +319,8 @@ mod tests {
             journal_last_clock: 0,
             output: Some(vec![1, 2, 3, 4]),
             input: vec![],
-            input_start: 0,
-            input_end: 0,
+            input_len_addr: 0,
+            input_words: vec![0],
             output_len: 4,
             output_len_addr: 0x1004,
             output_data_addr: 0x1008,
@@ -335,6 +338,33 @@ mod tests {
             roots: Default::default(),
             tracer,
         }
+    }
+
+    fn input_claim(input_len: u32, input_words: &[u32]) -> IoEntries {
+        IoEntries {
+            input_len,
+            input_words: input_words.to_vec(),
+            ..empty_public_data().io_entries
+        }
+    }
+
+    #[rstest]
+    #[case::later_segment(0, &[])]
+    #[case::empty_input(0, &[0])]
+    #[case::whole_words(8, &[8, 1, u32::MAX])]
+    #[case::padded_word(5, &[5, 1, 0xff])]
+    fn canonical_input_is_accepted(#[case] input_len: u32, #[case] input_words: &[u32]) {
+        assert!(input_claim(input_len, input_words).input_is_canonical());
+    }
+
+    #[rstest]
+    #[case::length_without_words(4, &[])]
+    #[case::length_word_disagrees(4, &[3, 1])]
+    #[case::missing_data_word(5, &[5, 1])]
+    #[case::extra_data_word(4, &[4, 1, 2])]
+    #[case::nonzero_padding(5, &[5, 1, 0x1ff])]
+    fn non_canonical_input_is_rejected(#[case] input_len: u32, #[case] input_words: &[u32]) {
+        assert!(!input_claim(input_len, input_words).input_is_canonical());
     }
 
     #[test]

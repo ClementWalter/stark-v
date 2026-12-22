@@ -278,7 +278,7 @@ impl BoundaryClaim for BoundClaim {
     }
 
     fn inputs(&self) -> impl Iterator<Item = (Rec, Rec)> {
-        let start = self.u32(claim_layout::INPUT_START_START);
+        let start = self.u32(claim_layout::INPUT_LENGTH_ADDRESS_START);
         (0..self.shape.max_input_words()).map(move |i| {
             (
                 self.word(claim_layout::input_slot_present(i as usize)),
@@ -637,8 +637,8 @@ mod tests {
                 public_data.io_entries.output_words.clear();
             }
             DifferentialCase::FullIoCapacity => {
-                public_data.io_entries.input_len = 12;
-                public_data.io_entries.input_words.push(0xffff_0001);
+                public_data.io_entries.input_len = 8;
+                public_data.io_entries.input_words = vec![8, 0x4433_2211, 0xffff_0001];
                 public_data.io_entries.output_len = 8;
                 public_data.io_entries.output_words.push(OutputWord {
                     addr: 0x10_000c,
@@ -652,7 +652,7 @@ mod tests {
                 public_data.reg_last_clock[30] = public_data.clock;
             }
             DifferentialCase::InputAddressCrossesM31 => {
-                public_data.io_entries.input_start = M31_MODULUS - 2;
+                public_data.io_entries.input_len_addr = M31_MODULUS - 2;
             }
             DifferentialCase::MaximumCanonicalClock => {
                 public_data.clock = M31_MODULUS - 2;

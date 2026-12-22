@@ -153,7 +153,7 @@ pub mod canonical_layout {
     pub const JOURNAL_LAST_CLOCK_TAG: usize = 261;
     pub const JOURNAL_LAST_CLOCK_START: usize = 262;
     pub const IO_HEADER_TAG: usize = 264;
-    pub const INPUT_START_START: usize = 265;
+    pub const INPUT_LENGTH_ADDRESS_START: usize = 265;
     pub const INPUT_LENGTH_START: usize = 267;
     pub const OUTPUT_LENGTH_ADDRESS_START: usize = 269;
     pub const OUTPUT_DATA_ADDRESS_START: usize = 271;
@@ -399,7 +399,7 @@ pub fn canonical_public_input_words(
     let mut words = Vec::with_capacity(6 + INPUT_SLOT_WORDS * shape.max_input_words as usize);
     words.push(ClaimTag::PublicInput.word());
     append_u32(&mut words, shape.max_input_words);
-    append_u32(&mut words, io.input_start);
+    append_u32(&mut words, io.input_len_addr);
     append_u32(&mut words, io.input_len);
     append_length(&mut words, "input words", io.input_words.len())?;
     for index in 0..shape.max_input_words as usize {
@@ -419,7 +419,7 @@ pub fn canonical_public_input_words_from_claim(
     let mut words = Vec::with_capacity(6 + INPUT_SLOT_WORDS * shape.max_input_words as usize);
     words.push(ClaimTag::PublicInput.word());
     words.extend_from_slice(&claim[canonical_layout::MAX_INPUT_WORDS_START..][..2]);
-    words.extend_from_slice(&claim[canonical_layout::INPUT_START_START..][..2]);
+    words.extend_from_slice(&claim[canonical_layout::INPUT_LENGTH_ADDRESS_START..][..2]);
     words.extend_from_slice(&claim[canonical_layout::INPUT_LENGTH_START..][..2]);
     words.extend_from_slice(&claim[canonical_layout::INPUT_WORD_COUNT_START..][..2]);
     words.extend_from_slice(
@@ -602,7 +602,7 @@ fn append_tagged_digest(
 
 fn append_io_header(words: &mut Vec<M31Word>, io: &IoEntries) -> Result<(), VmPublicClaimError> {
     words.push(ClaimTag::IoHeader.word());
-    append_u32(words, io.input_start);
+    append_u32(words, io.input_len_addr);
     append_u32(words, io.input_len);
     append_u32(words, io.output_len_addr);
     append_u32(words, io.output_data_addr);
@@ -801,9 +801,9 @@ pub(crate) mod tests {
             initial_rw_root: Some([11, 12, 13, 14, 15, 16, 17, 18]),
             final_rw_root: Some([21, 22, 23, 24, 25, 26, 27, 28]),
             io_entries: IoEntries {
-                input_start: 0x20_0000,
+                input_len_addr: 0x20_0000,
                 input_len: 5,
-                input_words: vec![0x4433_2211, 0x55],
+                input_words: vec![5, 0x4433_2211, 0x55],
                 output_len: 4,
                 output_len_addr: 0x10_0004,
                 output_data_addr: 0x10_0008,
