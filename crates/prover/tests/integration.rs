@@ -464,7 +464,7 @@ fn jalr_standard_relations_prove_and_verify() {
     assert!(verify_rv32im(proof, config, &preprocessing).is_ok());
 }
 
-/// AUIPC's generated split rejects a destination limb inconsistent with PC plus immediate.
+/// AUIPC's destination register holds the value its row looks up in the program.
 #[test_log::test]
 fn auipc_destination_limb_mutation_fails_component_constraints() {
     use prover::components::{self, Components};
@@ -476,7 +476,7 @@ fn auipc_destination_limb_mutation_fails_component_constraints() {
     let elf_path = guest_bin_dir().join("auipc_output");
     let elf = std::fs::read(&elf_path).expect("read proof-capable AUIPC ELF");
     let mut run_result = run(&elf, 10_000).expect("execute AUIPC chunk");
-    run_result.tracer.auipc.rd_value_0[0] ^= 1;
+    run_result.tracer.auipc.value_0[0] ^= 1;
     let traces = components::gen_trace(run_result.tracer);
     let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         Components::assert_constraints_on_polys(&traces, &Relations::dummy());

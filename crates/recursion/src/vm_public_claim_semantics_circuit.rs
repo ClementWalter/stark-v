@@ -567,7 +567,6 @@ fn constrain_relation_field_bounds(
 ) {
     for start in [
         claim_layout::INITIAL_PC_START,
-        claim_layout::FINAL_PC_START,
         claim_layout::CLOCK_START,
         claim_layout::JOURNAL_COUNT_START,
         claim_layout::JOURNAL_LAST_CLOCK_START,
@@ -581,10 +580,15 @@ fn constrain_relation_field_bounds(
         constrain_canonical_m31_u32(builder, gate, claim, start);
     }
     constrain_canonical_m31_u32(builder, gate, claim, claim_layout::INPUT_LENGTH_START);
-    // Below 2^30 the length equation of the output holds over the integers.
-    let output_length_bits =
-        constrain_canonical_m31_u32(builder, gate, claim, claim_layout::OUTPUT_LENGTH_START);
-    constrain_zero(builder, gate, output_length_bits[30].clone());
+    // Below 2^30 the length equation of the output holds over the integers, and
+    // the final program counter is not a negative jump target.
+    for start in [
+        claim_layout::OUTPUT_LENGTH_START,
+        claim_layout::FINAL_PC_START,
+    ] {
+        let bits = constrain_canonical_m31_u32(builder, gate, claim, start);
+        constrain_zero(builder, gate, bits[30].clone());
+    }
     let mut clock_bits = u32_bits(builder, gate, claim, claim_layout::CLOCK_START);
     // MAX_SEGMENT_CLOCK is all ones below this bit.
     for bit in &clock_bits[MAX_SEGMENT_CLOCK.count_ones() as usize..] {
@@ -636,6 +640,7 @@ fn instruction_clock(timestamp_bits: &[Rec]) -> &[Rec] {
 
 const _: () = assert!(ACCESS_SLOTS.is_power_of_two());
 const _: () = assert!((MAX_SEGMENT_CLOCK + 1).is_power_of_two());
+const _: () = assert!(air::JUMP_ADDRESS_LIMIT == 1 << 30);
 
 fn constrain_canonical_m31_u32(
     builder: &mut TrackedBuilder,
@@ -1017,6 +1022,17 @@ pub(crate) mod tests {
         claim[claim_layout::CLOCK_START + 1] = M31Word::from(0x7fff_u16);
         statement[statement_layout::EXECUTED_CYCLE_COUNT_START] = M31Word::from(u16::MAX - 1);
         statement[statement_layout::EXECUTED_CYCLE_COUNT_START + 1] = M31Word::from(0x7fff_u16);
+        assert_ne!(circuit(&claim, &statement).nonzero_output_count(), 0);
+    }
+
+    #[rstest]
+    fn final_pc_past_the_address_range_fails() {
+        let (mut claim, mut statement) = valid_words();
+        let high = M31Word::from(1_u16 << 14);
+        claim[claim_layout::FINAL_PC_START + 1] = high;
+        statement[statement_layout::EXIT_STATE_START
+            + statement_layout::MACHINE_STATE_PC_START_OFFSET
+            + 1] = high;
         assert_ne!(circuit(&claim, &statement).nonzero_output_count(), 0);
     }
 

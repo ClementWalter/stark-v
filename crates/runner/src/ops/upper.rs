@@ -7,7 +7,6 @@ use air::opcodes::auipc::auipc_fill;
 use air::opcodes::lui::lui_fill;
 use stwo::core::fields::m31::BaseField;
 
-use super::utils::imm_to_felt;
 use crate::trace::Tracer;
 use crate::{Cpu, DecodedInst, MachineState, Memory};
 
@@ -39,11 +38,17 @@ pub fn lui(cpu: &mut Cpu, memory: &mut Memory, inst: &DecodedInst, tracer: &mut 
 
 pub fn auipc(cpu: &mut Cpu, memory: &mut Memory, inst: &DecodedInst, tracer: &mut Tracer) {
     // Decoding stays host-side; the generated function owns state mutation and tracing.
+    let value = cpu.pc.wrapping_add(inst.imm as u32).to_le_bytes();
+    let [value_0, value_1, value_2, value_3] =
+        value.map(|byte| BaseField::from_u32_unchecked(u32::from(byte)));
     let args = [
         BaseField::from_u32_unchecked(tracer.clock),
         BaseField::from_u32_unchecked(cpu.pc),
         BaseField::from_u32_unchecked(u32::from(inst.rd)),
-        BaseField::from_u32_unchecked(imm_to_felt(inst.imm)),
+        value_0,
+        value_1,
+        value_2,
+        value_3,
     ];
     let [next_pc] = {
         let mut state = MachineState::new(cpu, memory);
@@ -203,5 +208,47 @@ mod tests {
         auipc(&mut cpu, &mut memory, &inst, &mut tracer);
 
         assert_eq!(tracer.auipc.len(), 1);
+    }
+
+    #[test]
+    fn auipc_generated_execution_wraps_a_negative_sum_modulo_two_pow_32() {
+        let mut cpu = Cpu::new(0x1000, 0, 0);
+        let mut memory = Memory::new();
+        let inst = DecodedInst {
+            opcode: Opcode::Auipc,
+            rd: 5,
+            rs1: 0,
+            rs2: 0,
+            imm: -0x2000,
+        };
+        let mut tracer = Tracer {
+            clock: 1,
+            ..Default::default()
+        };
+
+        auipc(&mut cpu, &mut memory, &inst, &mut tracer);
+
+        assert_eq!(cpu.reg(5), 0xFFFF_F000);
+    }
+
+    #[test]
+    fn auipc_generated_execution_keeps_a_sum_of_two_pow_31() {
+        let mut cpu = Cpu::new(0x1000, 0, 0);
+        let mut memory = Memory::new();
+        let inst = DecodedInst {
+            opcode: Opcode::Auipc,
+            rd: 5,
+            rs1: 0,
+            rs2: 0,
+            imm: 0x7FFF_F000,
+        };
+        let mut tracer = Tracer {
+            clock: 1,
+            ..Default::default()
+        };
+
+        auipc(&mut cpu, &mut memory, &inst, &mut tracer);
+
+        assert_eq!(cpu.reg(5), 0x8000_0000);
     }
 }

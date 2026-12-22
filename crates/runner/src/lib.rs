@@ -63,6 +63,9 @@ pub enum RunError {
     #[error("Instruction address 0x{pc:08x} is not a multiple of 4")]
     MisalignedPc { pc: u32 },
 
+    #[error("Jump from PC=0x{pc:08x} to 0x{target:08x} leaves the provable address range")]
+    JumpOutOfRange { pc: u32, target: u32 },
+
     #[error("Unsupported syscall {id} at PC=0x{pc:08x}")]
     UnsupportedSyscall { pc: u32, id: u32 },
 

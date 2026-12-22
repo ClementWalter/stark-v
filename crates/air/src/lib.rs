@@ -37,3 +37,8 @@ pub const MAX_TREE_HEIGHT: u32 = 31;
 /// First address past the ones a program row can hold: the word index of an
 /// instruction is a 20-bit value.
 pub const PROGRAM_ADDRESS_LIMIT: u32 = 4 << 20;
+
+/// Bound on a jump base and on the final program counter. Below it, adding a
+/// 12-bit offset gives the same address in the field as in 32-bit arithmetic,
+/// or a negative one, which the field places above this bound.
+pub const JUMP_ADDRESS_LIMIT: u32 = 1 << 30;

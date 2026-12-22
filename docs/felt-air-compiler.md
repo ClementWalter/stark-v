@@ -268,12 +268,15 @@ Opcode compiler capabilities, in dependency order:
    signed or unsigned quotient, remainder, zero, overflow, and inverse
    witnesses; it adds no implicit soundness rule, so the felt body binds those
    columns through the wide product identity, absolute-remainder bound,
-   special-case constraints, and explicit range relations. AUIPC and JAL use the
-   split for their written word; JALR splits its canonical target and binds the
-   cleared low bit through `bitand`. Comparisons use the terminal borrow from
-   `sub_u32`; signed comparisons authenticate the standard sign-bit ordering
-   transform through `bitxor`. Equality branches prove equality by checking that
-   neither directional subtraction borrows.
+   special-case constraints, and explicit range relations. JAL uses the split
+   for its written word. AUIPC writes the 32-bit sum of its address and
+   immediate, which the committed program row holds as two 16-bit halves. JALR
+   bounds its base below 2^30, splits its canonical target and binds the cleared
+   low bit through `bitand`; a verifier refuses a final program counter at 2^30
+   or above, where the field places negative targets. Comparisons use the
+   terminal borrow from `sub_u32`; signed comparisons authenticate the standard
+   sign-bit ordering transform through `bitxor`. Equality branches prove
+   equality by checking that neither directional subtraction borrows.
 
 5. **Dispatch.** Opcode families with flag columns (`base_alu_reg`'s
    add/sub/xor/or/and) are one function with one-hot felt parameters. Arithmetic

@@ -23,7 +23,9 @@ mod tests {
     use stwo::core::fields::m31::BaseField;
 
     use crate::trace::access_timestamp;
-    use crate::trace::prover_columns::{BaseAluRegColumns, LoadStoreColumns};
+    use crate::trace::prover_columns::{
+        AuipcColumns, BaseAluRegColumns, JalrColumns, LoadStoreColumns,
+    };
 
     const CLOCK: u32 = 7;
 
@@ -57,5 +59,39 @@ mod tests {
             emitted_timestamps(entries),
             [0, 1, 2].map(|slot| access_timestamp(CLOCK, slot))
         );
+    }
+
+    #[test]
+    fn auipc_looks_up_its_value_as_two_halves_in_the_program() {
+        let columns = AuipcColumns::<()>::NAMES.iter().map(|name| match *name {
+            "enabler" => BaseField::from(1),
+            "value_0" => BaseField::from(0x11),
+            "value_1" => BaseField::from(0x22),
+            "value_2" => BaseField::from(0x33),
+            "value_3" => BaseField::from(0x44),
+            _ => BaseField::from(0),
+        });
+        let (_, entries) = AuipcColumns::from_iter(columns).evaluation();
+        let opcode = crate::instructions::Opcode::Auipc as u32;
+        assert!(entries.contains(&(
+            -BaseField::from(1),
+            [0, opcode, 0, 0x2211, 0x4433].map(BaseField::from).to_vec()
+        )));
+    }
+
+    /// The byte table holds the lookup for a top byte of 63, not for 64.
+    #[test]
+    fn a_jump_looks_up_four_times_the_top_byte_of_its_base() {
+        let columns = JalrColumns::<()>::NAMES.iter().map(|name| match *name {
+            "enabler" => BaseField::from(1),
+            "rs1_next_0" => BaseField::from(9),
+            "rs1_next_3" => BaseField::from(63),
+            _ => BaseField::from(0),
+        });
+        let (_, entries) = JalrColumns::from_iter(columns).evaluation();
+        assert!(entries.contains(&(
+            -BaseField::from(1),
+            vec![BaseField::from(4 * 63), BaseField::from(9)]
+        )));
     }
 }

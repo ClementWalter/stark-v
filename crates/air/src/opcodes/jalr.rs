@@ -28,7 +28,8 @@ stwo_macros::define_air_fns! {
             imm_felt,
         );
         read_reg rs1(clock, rs1_addr);
-        consume range_check_m31(rs1_next[0], rs1_next[3]);
+        // The base is below JUMP_ADDRESS_LIMIT, so the sum cannot wrap upwards.
+        consume range_check_8_8(4 * rs1_next[3], rs1_next[0]);
         let rs1_felt = rs1_next[0] + 256 * rs1_next[1]
             + 65536 * rs1_next[2] + 16777216 * rs1_next[3];
         let target = split_m31(rs1_felt + imm_felt);

@@ -56,7 +56,7 @@ pub fn execute(
 
         // Jumps
         Opcode::Jal => jump::jal(cpu, mem, inst, tracer),
-        Opcode::Jalr => jump::jalr(cpu, mem, inst, tracer),
+        Opcode::Jalr => jump::jalr(cpu, mem, inst, tracer)?,
 
         // Upper immediates
         Opcode::Lui => upper::lui(cpu, mem, inst, tracer),

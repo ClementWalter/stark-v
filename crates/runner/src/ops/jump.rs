@@ -3,13 +3,14 @@
 //! This file contains:
 //! - decode adapters for felt-defined JAL and JALR
 
+use air::JUMP_ADDRESS_LIMIT;
 use air::opcodes::jal::jal_fill;
 use air::opcodes::jalr::jalr_fill;
 use stwo::core::fields::m31::BaseField;
 
 use super::utils::imm_to_felt;
 use crate::trace::Tracer;
-use crate::{Cpu, DecodedInst, MachineState, Memory};
+use crate::{Cpu, DecodedInst, MachineState, Memory, RunError};
 
 // =============================================================================
 // JAL
@@ -34,7 +35,18 @@ pub fn jal(cpu: &mut Cpu, memory: &mut Memory, inst: &DecodedInst, tracer: &mut 
 // JALR
 // =============================================================================
 
-pub fn jalr(cpu: &mut Cpu, memory: &mut Memory, inst: &DecodedInst, tracer: &mut Tracer) {
+/// Fails when the base or the target is an address the AIR cannot jump with.
+pub fn jalr(
+    cpu: &mut Cpu,
+    memory: &mut Memory,
+    inst: &DecodedInst,
+    tracer: &mut Tracer,
+) -> Result<(), RunError> {
+    let base = cpu.reg(inst.rs1);
+    let target = base.wrapping_add(inst.imm as u32);
+    if base.max(target) >= JUMP_ADDRESS_LIMIT {
+        return Err(RunError::JumpOutOfRange { pc: cpu.pc, target });
+    }
     // Decoding stays host-side; the generated function owns state mutation and tracing.
     let args = [
         BaseField::from_u32_unchecked(tracer.clock),
@@ -48,6 +60,7 @@ pub fn jalr(cpu: &mut Cpu, memory: &mut Memory, inst: &DecodedInst, tracer: &mut
         jalr_fill(&mut state, tracer, args, [])
     };
     cpu.pc = next_pc.0;
+    Ok(())
 }
 
 #[cfg(test)]
@@ -115,7 +128,7 @@ mod tests {
             ..Default::default()
         };
 
-        jalr(&mut cpu, &mut memory, &inst, &mut tracer);
+        jalr(&mut cpu, &mut memory, &inst, &mut tracer).expect("jump inside the address range");
 
         assert_eq!(cpu.pc, 0x2002);
     }
@@ -137,7 +150,7 @@ mod tests {
             ..Default::default()
         };
 
-        jalr(&mut cpu, &mut memory, &inst, &mut tracer);
+        jalr(&mut cpu, &mut memory, &inst, &mut tracer).expect("jump inside the address range");
 
         assert_eq!(cpu.reg(5), 0x1004);
     }
@@ -159,8 +172,39 @@ mod tests {
             ..Default::default()
         };
 
-        jalr(&mut cpu, &mut memory, &inst, &mut tracer);
+        jalr(&mut cpu, &mut memory, &inst, &mut tracer).expect("jump inside the address range");
 
         assert_eq!(cpu.pc, 0x2000);
+    }
+
+    /// In the field, `0x7FFF_FFFE + 4` is address 2 and `0 - 4` is `p - 4`.
+    #[rstest::rstest]
+    #[case::base_near_the_field_modulus(0x7FFF_FFFE, 4, 0x8000_0002)]
+    #[case::first_base_past_the_limit(JUMP_ADDRESS_LIMIT, -4, JUMP_ADDRESS_LIMIT - 4)]
+    #[case::negative_target(0, -4, 0xFFFF_FFFC)]
+    fn jalr_refuses_an_address_the_field_cannot_hold(
+        #[case] base: u32,
+        #[case] imm: i32,
+        #[case] expected: u32,
+    ) {
+        let mut cpu = Cpu::new(0x1000, 0, 0);
+        cpu.set_reg(6, base);
+        let mut memory = Memory::new();
+        let inst = DecodedInst {
+            opcode: Opcode::Jalr,
+            rd: 5,
+            rs1: 6,
+            rs2: 0,
+            imm,
+        };
+        let mut tracer = Tracer {
+            clock: 1,
+            ..Default::default()
+        };
+
+        assert!(matches!(
+            jalr(&mut cpu, &mut memory, &inst, &mut tracer),
+            Err(RunError::JumpOutOfRange { pc: 0x1000, target }) if target == expected
+        ));
     }
 }

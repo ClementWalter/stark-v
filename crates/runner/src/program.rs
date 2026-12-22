@@ -71,7 +71,11 @@ pub fn decode_program_word(addr: u32, word: u32) -> Result<[u32; 4], CommitmentE
             let decoded_imm = (word >> 12) & 0xFFFFF;
             [opcode_id, inst.rd as u32, decoded_imm, 0]
         }
-        Opcode::Auipc => [opcode_id, inst.rd as u32, imm_to_felt(inst.imm), 0],
+        Opcode::Auipc => {
+            // The sum is resolved here, since the AIR has no 32-bit adder on pc.
+            let value = addr.wrapping_add(inst.imm as u32);
+            [opcode_id, inst.rd as u32, value & 0xFFFF, value >> 16]
+        }
         Opcode::Jal => [opcode_id, inst.rd as u32, imm_to_felt(inst.imm), 0],
         Opcode::Beq | Opcode::Bne | Opcode::Blt | Opcode::Bge | Opcode::Bltu | Opcode::Bgeu => [
             opcode_id,
@@ -195,15 +199,7 @@ mod tests {
         assert_eq!(lui_vals, [Opcode::Lui as u32, 7, 0xABCDE, 0,]);
 
         let auipc_vals = decode_program_word(base + 24, auipc).unwrap();
-        assert_eq!(
-            auipc_vals,
-            [
-                Opcode::Auipc as u32,
-                8,
-                imm_to_felt((auipc & 0xFFFFF000) as i32),
-                0,
-            ]
-        );
+        assert_eq!(auipc_vals, [Opcode::Auipc as u32, 8, 24, 0x1000]);
 
         let jal_vals = decode_program_word(base + 28, jal).unwrap();
         assert_eq!(jal_vals, [Opcode::Jal as u32, 1, imm_to_felt(16), 0,]);
