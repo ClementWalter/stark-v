@@ -94,12 +94,16 @@ inversion and contributes zero, so the graph is independent of the claim.
 
 ## Public values
 
-No constraint covers the public data of a segment. `check_public_data` in
-`crates/prover/src/public_checks.rs` therefore checks it before the transcript
-starts, and the recursive claim circuit enforces the same rules:
+`PublicData::new` collects the segment claim. It returns `RunClaimError` if the
+cycle count does not fit in a `u32` or a claimed output word has no recorded
+access. `prove_rv32im` propagates this as `ProvingError::PublicData`.
 
-- Every word that enters a tuple directly is below the field order. Register and
-  memory values enter as byte limbs and need no such check.
+The native verifier calls `check_public_data` in
+`crates/prover/src/public_checks.rs` before the transcript starts. The recursive
+claim circuit also checks these properties.
+
+- All three roots are present. Every word that enters a tuple directly is below
+  the field order. Register and memory values enter as byte limbs.
 - `x0` is zero at both ends, and no access is later than the last cycle.
 - The input, the output length word and the output data are word-aligned runs in
   this order. An address thus has at most one public term, which keeps one chain
@@ -113,15 +117,22 @@ that it computes from the bytes it expects.
 
 ## Limits of the address space
 
-- `jalr` requires a base register below 2^30, so base plus offset cannot pass
-  the field order. RV32 allows larger bases, and the runner refuses such a jump.
-- Loads and stores require a base register and an address below 2^22 (4 MiB). An
-  access whose base lies outside this range has no proof, even if its address is
-  valid.
-- Two guest faults are found by the runner only: a store into the program text,
-  and an access below the text origin. The constraints accept such an access and
-  treat its address as ordinary memory. This does not affect execution, because
-  instructions come from the separate program tree.
+- For `jalr`, the runner requires both the base and the target to be below
+  `JUMP_ADDRESS_LIMIT` (2^30). Otherwise it returns `RunError::JumpOutOfRange`.
+- Loads and stores require **both the base register and the effective address to
+  be below 2^22 bytes (4 MiB)**. In `crates/air/src/opcodes/load_store.rs`,
+  `range_check_20` checks the word index of each. A negative offset can bring
+  the effective address into range while the base still fails its check.
+
+The guest runner alone reports two memory faults. In `crates/runner/src/lib.rs`,
+`memory_fault` returns `RunError::MemoryFault` with one of the following
+`MemoryFaultKind` values.
+
+- `StoreIntoText` means a store overlaps the read-only code (TEXT) region.
+- `NullPage` means a load or store touches the null page below the TEXT origin.
+
+The AIR treats these addresses as ordinary read-write memory. Instruction
+fetches use the separately committed program tree.
 
 ## Why access chains cannot close on themselves
 
@@ -187,8 +198,8 @@ its list and satisfy the same rule.
 
 ## Verification expectations
 
-Each opcode family has a guest execution and constraint test in
-`crates/prover/src/components/mod.rs`. A migrated family also requires a real
-prove/verify test and focused mutation coverage in `crates/prover/tests` before
-its old schema and handler semantics are removed. Green witness-generation tests
-alone do not establish soundness.
+Each opcode family has guest execution and constraint coverage through
+`test_bin_e2e!` in `crates/prover/src/components/mod.rs`. The integration tests
+in `crates/prover/tests/` exercise real proofs and public-value mutations.
+`crates/continuation/tests/execution.rs` checks the complete execution against
+the expected program.

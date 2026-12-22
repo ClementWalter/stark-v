@@ -10,11 +10,11 @@ the runner and AIR currently support.
 ## Architecture
 
 stark-v uses [stwo](https://github.com/starkware-libs/stwo) Circle STARKs and
-LogUp relations to prove RV32IM execution traces. The active VM AIR schema in
-`crates/air/src/schema.rs` is declared through `define_air!`; Poseidon2 is
-declared through `define_air_fns!`. Those definitions generate trace columns,
-constraints, witness plumbing, relations, and component metadata used by the
-runner and prover.
+LogUp relations to prove RV32IM execution traces. `define_air!` declares the
+shared VM schema in `crates/air/src/schema.rs`. All 16 ordinary opcode families
+in `crates/air/src/opcodes/` use `define_air_fns!` to generate execution,
+witness rows and constraints together. Poseidon2 and the recursion verifier
+components use the same language.
 
 The main workspace boundaries are:
 
@@ -37,20 +37,25 @@ The main workspace boundaries are:
 
 ### Memory Layout
 
-The guest program uses a fixed memory layout defined in
-`guest/guest-bin/linker.ld`:
+The guest linker script `guest/guest-bin/linker.ld` defines these byte
+addresses. The end of each range is exclusive.
 
-```text
-Address Range           Region          Size
-─────────────────────────────────────────────────
-0x00000400 - 0x000FFFFF  TEXT (rx)      ~1 MB   Program code
-0x00100000 - 0x00100FFF  INPUT          4 KB    Input buffer
-0x00101000              HALT_FLAG       4 B     Halt detection
-0x00101004              OUTPUT_LEN      4 B     Output length
-0x00101008 - 0x001FFFBF  OUTPUT         ~1 MB   Output buffer
-0x001FFFC0 - 0x001FFFFF  STACK          1 KB    Stack (grows down)
-0x00200000 - 0x002FFFFF  DATA (rw)      1 MB    Heap/static data
-```
+| Start        | End          | Region                          |
+| ------------ | ------------ | ------------------------------- |
+| `0x00000400` | `0x00100000` | Program text                    |
+| `0x00100000` | `0x00100004` | Input length in bytes           |
+| `0x00100004` | `0x00110004` | Input buffer (64 KiB)           |
+| `0x00110004` | `0x00110008` | Halt flag                       |
+| `0x00110008` | `0x0011000C` | Output length in bytes          |
+| `0x0011000C` | `0x001EF000` | Output buffer                   |
+| `0x001EF000` | `0x001F0000` | Stack guard (4 KiB)             |
+| `0x001F0000` | `0x00200000` | Downward-growing stack (64 KiB) |
+| `0x00200000` | `0x00300000` | Static data and heap (1 MiB)    |
+
+The recursive proof profile allows 4 KiB each of public input and output, plus
+their length words. See
+[address limits](docs/airs.md#limits-of-the-address-space) for the load and
+store bounds and the faults the runner checks.
 
 ### Documentation status
 
@@ -60,88 +65,95 @@ Address Range           Region          Size
   constant-size conformance, and soundness invariants.
 - [Project roadmap](docs/roadmap.md) is the dependency-ordered finish-line task
   list and classifies current versus planned documents.
-- [Felt AIR compiler](docs/felt-air-compiler.md),
-  [hash precompiles](docs/precompiles.md), and
-  [syscalls/output journal](docs/syscalls.md) describe active or planned
-  capabilities with explicit implementation status.
+- [Felt AIR compiler](docs/felt-air-compiler.md) and
+  [prover design decisions](docs/dsl-full-prover-path.md) explain what the
+  declarations generate and which algorithms stay in Rust.
+- [Hash precompiles](docs/precompiles.md) and the
+  [output journal](docs/syscalls.md) describe the guest-facing proof paths.
 
 ## Usage
 
 ### Writing a Guest Program
 
-Create a guest binary using the `guest_main!` macro:
+Use `guest_main!` in a binary in the `guest-bin` crate. The macro serializes the
+result and finishes the guest.
 
 ```rust
-// guest/my-program/src/main.rs
 #![no_std]
 #![no_main]
 
-guest_bin::guest_main!({
-    // Your computation here
-    let result = 42u32;
-    result
-});
+guest_bin::guest_main!(42u32);
 ```
 
-### Proving Execution
+### Proving and verifying one segment
+
+This example checks a run against an expected ELF and input. The verifier
+derives the program commitment from the ELF and checks the halt flag against
+final memory. Choose the proof configuration on the verifier side.
 
 ```rust
-use prover::{prove_rv32im, verify_rv32im};
-use runner::run_with_input;
-use stwo::core::pcs::PcsConfig;
+use prover::{PcsConfig, preprocess, prove_rv32im};
+use runner::{ProgramCommitment, public_input_words, run_with_input};
 
-// Load and run the guest ELF
-let elf_bytes = std::fs::read("path/to/guest.elf")?;
-let input = 42u32.to_le_bytes();
-let run_result = run_with_input(&elf_bytes, &input, 100_000_000)?;
-
-// Generate and verify proof
-let config = PcsConfig::default();
-let preprocessed = prover::preprocess(config);
-let proof = prove_rv32im(run_result, config, &preprocessed)?;
-verify_rv32im(proof, config, &preprocessed)?;
+pub fn prove_and_verify(
+    elf: &[u8],
+    input: &[u8],
+    config: PcsConfig,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let program = ProgramCommitment::from_elf(elf)?;
+    let preprocessing = preprocess(config);
+    let run = run_with_input(elf, input, 100_000_000)?;
+    let halt_flag = run.halt_flag.clone();
+    let proof = prove_rv32im(run, config, &preprocessing)?;
+    if proof.vm.public_data.io_entries.input_words != public_input_words(input) {
+        return Err("unexpected guest input".into());
+    }
+    let execution = continuation::verify_execution(
+        vec![proof],
+        halt_flag.as_ref(),
+        &program,
+        config,
+        &preprocessing,
+    )?;
+    if !execution.halt.is_success() {
+        return Err("guest did not finish its output routine".into());
+    }
+    Ok(())
+}
 ```
+
+`prover::verify_rv32im` checks the segment against its own public states. The
+SDK's compressed proof bytes carry a segment proof and an optional halt-flag
+opening. `guest_lib::io::halt() -> !` sets the flag and never returns. For a
+single recursive proof of many segments, see
+[recursive verification](docs/recursion.md#application-verification).
 
 ## Benchmarks
 
-The benchmark measures proving throughput in kHz or MHz (thousands or millions
-of RISC-V cycles per second).
+The Fibonacci benchmark reports guest cycles per second in the `items/sec`
+column. Each timed iteration runs and proves several guests with shared
+preprocessing.
 
 ### Parallelization Strategy
 
-Two approaches are used to maximize throughput:
-
-1. **`parallel` feature** — Intra-proof Rayon parallelism. Best for individual
-   proof latency.
-
-2. **Multiple non-parallel proofs** — Run multiple single-threaded provers in
-   parallel. Based on findings from
-   [rookie-numbers](https://github.com/clementwalter/rookie-numbers/), this can
-   achieve higher aggregate throughput for continuation segments. With the
-   `parallel` feature, the recursion tree driver runs up to two independent leaf
-   or parent proofs within one level, each with worker-owned preprocessing.
+The benchmark uses Rayon to prove independent runs in one process. The
+`prover/parallel` feature also enables parallel work inside each STWO proof. The
+separate `recursion/parallel` feature runs up to two independent leaf or parent
+proofs within a tree level and enables `prover/parallel`.
 
 ### Running Benchmarks
 
 ```bash
-# Clone with submodules
-git clone --recursive https://github.com/starkware-libs/stark-v.git
-cd stark-v
+# Independent runs
+cargo bench --profile release --package prover --bench fibonacci
 
-# Non-parallel prover with parallel processes (max throughput)
-cargo bench --release --package prover --bench fibonacci
-
-# Parallel prover (faster individual proofs)
-cargo bench --release --package prover --bench fibonacci --features parallel
+# Also parallelize each proof
+cargo bench --profile release --package prover --bench fibonacci --features parallel
 ```
 
 Results are intentionally not copied into this document: they become stale as
 the AIR and protocol change. Run the checked-in benchmark against the commit and
 profile being evaluated.
-
-## Features
-
-- `parallel` — Enable Rayon parallelism in the prover
 
 ## Contributing
 

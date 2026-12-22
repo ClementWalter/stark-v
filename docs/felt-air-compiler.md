@@ -53,23 +53,14 @@ Poseidon2 is the production reference for the felt-function path. Its
 permutation is written with static loops and helper functions in
 `crates/air/src/poseidon2.rs`, and `define_air_fns!` generates its materialized
 columns, constraints, witness calls, and embedded prover component. Its source
-has this shape:
+uses the following loop for the 14 partial rounds between two groups of four
+full rounds.
 
 ```text
-fn poseidon2(state: [felt; 16]) -> [felt; 16] {
-    state = external_matrix(state);
-    for round in 0..4 {                       // static bound: unrolled
-        state = add_round_constants(state, EXTERNAL[round]);
-        for i in 0..16 { state[i] = sbox(state[i]); }   // x^5
-        state = external_matrix(state);       // additive: stays inline
-    }
-    for round in 0..14 { state = partial_round(state, round); }
-    for round in 4..8 { state = full_round(state, round); }
-    state
-}
-
-fn sbox(x: felt) -> felt {
-    x ** 5
+for r in 0..14 {
+    let state = update(state, 0, (state[0] + constant(INTERNAL_ROUND_CONSTS[r])) ** 5);
+    let total = sum(j, 0..16, state[j]);
+    let state = map(j, 0..16, state[j] * constant(INTERNAL_MATRIX[j]) + total);
 }
 ```
 
@@ -189,10 +180,10 @@ second component-authoring path.
 
 ## Opcode AIR and runner path
 
-Each ordinary opcode family has one function whose body **is** simultaneously
-the executable semantics, witness fill, and AIR. The runner decodes an
-instruction, supplies the selected family flags, and calls the generated fill;
-it does not duplicate opcode arithmetic or memory semantics.
+Each ordinary opcode family has a function that generates execution, witness
+rows and constraints. The runner supplies decoded operands and family flags. For
+AUIPC, the adapter passes the bytes of the wrapping PC-relative sum, which the
+AIR checks against the instruction's committed program row.
 
 Opcode compiler capabilities, in dependency order:
 
@@ -200,10 +191,10 @@ Opcode compiler capabilities, in dependency order:
    `relation name(arity);` at the top and function bodies use `emit name(args)`
    / `consume name(args)`. The generated `evaluation()` produces the entries.
    Standalone functions draw an `AirFnRelations` bundle. Embedded components use
-   the relation bundle named by their host. See the `extern_relation` tests in
-   `crates/stwo-macros/tests/air_fns.rs` (a `source` function emits `pass(x)`, a
-   `sink` consumes it, and the relation cancels). LUI now wires the zkVM
-   relations directly from its production felt function:
+   the relation bundle named by their host. In
+   `crates/stwo-macros/tests/air_fns.rs`, the test
+   `test_external_relation_balances_across_functions` pairs a `source` that
+   emits `pass(x)` with a `sink` that consumes it. LUI uses the same syntax.
 
    ```text
    fn lui(clock, pc, rd_addr, imm_0, imm_1, imm_2) {
@@ -281,9 +272,9 @@ Opcode compiler capabilities, in dependency order:
 5. **Dispatch.** Opcode families with flag columns (`base_alu_reg`'s
    add/sub/xor/or/and) are one function with one-hot felt parameters. Arithmetic
    selectors and relation multiplicities gate each variant; there is no dynamic
-   branch in the AIR language. The decode step stays in the runner
-   (`air::instructions`) and calls the generated family function with the
-   selected flag tuple.
+   branch in the AIR language. The runner uses `air::instructions` to decode the
+   instruction. `crates/runner/src/execute.rs` selects an adapter in
+   `crates/runner/src/ops/`, which calls the generated family function.
 
 The capabilities (1) through (5) are in place. Tests in
 `crates/stwo-macros/tests/air_fns.rs` prove generated register and memory
@@ -315,10 +306,10 @@ AIR semantics.
   (masks). A frame that reads its caller's cells maps naturally to a mask
   offset; deciding when a value crosses rows vs stays in-row is a layout
   question the compiler eventually owns.
-- **Lookup placement**: relation calls inside loops/functions multiply entries;
-  the batching parameter (`batch:`) should become a per-entry degree decision
-  the compiler makes (quadratic denominators → singleton), not a table-level
-  annotation.
+- **Lookup placement** — Embedded components choose `logup_batch: 1` or
+  `logup_batch: 2` and can leave a tail of entries unpaired with
+  `logup_unbatched_tail`. Could the compiler choose batches from the degree of
+  each entry?
 - **Cost model**: columns are committed (Merkle + FRI cost per column); inline
   expressions cost composition-evaluation work. The right objective is prover
   time, with max_degree as the hard constraint.

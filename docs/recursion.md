@@ -119,11 +119,27 @@ roster access, hand-indexed fixed columns, handwritten `FrameworkEval`
 implementations, standalone `define_component_tables!` declarations and wrapper
 macros in component sources.
 
-The host continuation remains available for linear proof chains, but it is not
-the recursive application-verification API. Its public data does not bind
-segment roles, and its verifier does not accept an application-supplied
-complete-execution statement. Callers must not treat those helpers as a
-constant-size or fully statement-bound proof system.
+## Application verification
+
+Choose the entry point according to what the application already knows.
+
+- `root::verify_recursive_root` takes the expected `CompleteExecutionStatement`,
+  including the exact cycle count.
+- `root_execution::verify_recursive_execution` takes a
+  `runner::ProgramCommitment` built from the expected ELF, the public
+  `IoEntries`, an optional halt-flag opening and one recursive proof. It checks
+  the program, initial state and I/O digests. The proof supplies the cycle
+  count.
+- `continuation::verify_execution` checks an ordered vector of segment proofs
+  against a program commitment on the host. It checks adjacent states and
+  restricts public input to the first segment and output to the last. Proof
+  count and verification work grow with the number of segments.
+
+Both execution APIs return `VerifiedExecution`. Compare the public input with
+the expected bytes and check `execution.halt.is_success()` when the guest must
+have finished its output routine. Success requires a raised flag in final memory
+and a final instruction that loops without changing state. The result also
+carries the final COMMIT journal digest.
 
 ## Recursive statement
 
