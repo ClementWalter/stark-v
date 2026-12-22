@@ -1,1 +1,300 @@
-../../../reference/crates/verifier/src/bus.rs
+//! Bus balance and decomposition, then the table sumcheck.
+//!
+//! The tuples no table owns are the declaration's boundaries (`layout::machine::BOUNDARIES`).
+//!
+//! The protocol code is leanVM's `crates/verifier/src/bus.rs` at commit 9c35d83.
+//! Copyright (c) 2026 leanEthereum (its LICENSE-MIT).
+//! Copyright 2026 Succinct Labs, Benedikt Bunz, and William Wang (its LICENSE-APACHE).
+
+use crate::field::E;
+use crate::layout::machine::{BOUNDARIES, Boundary, Coordinate, Extent, SHARED};
+use crate::layout::{BUS_BITS, BusBlock, Form, KECCAK_MIN_STEPS_LOG, Layout, Table, boundary_log_rows, constant, gpow};
+use crate::multilinear::{
+    Placement, dot, eq_eval, eq_kernel, index_mle, multilinear_eval, padding_weight, poly_eval, stack_offsets,
+};
+use crate::transcript::{Transcript, sumcheck};
+use crate::{StackClaim, VerifierError, require};
+
+/// The trees the bus GKR batches, in its order: push, pull, then the count tree, weighing the count alone at `beta = 0`.
+pub const N_TREES: usize = 3;
+
+/// The table sumcheck reads at least zeta's first two coordinates, the last layer's `y`.
+const _: () = assert!(KECCAK_MIN_STEPS_LOG >= 2);
+
+/// The batched GKR over the [`N_TREES`] trees. It reads the push and pull trees' one root, then the count root; then
+/// each layer from the root down: the combiner, the sumcheck rounds (each its coefficients and its challenge), every
+/// tree's children, and `y`. Returns the count root, the point zeta and the trees' leaf values there.
+fn verify_gkr_grand_products(depth: usize, transcript: &mut Transcript) -> Result<(E, Vec<E>, Vec<E>), VerifierError> {
+    let (shared, count) = (transcript.next_scalar()?, transcript.next_scalar()?);
+    let mut values = vec![shared, shared, count];
+    let mut point: Vec<E> = Vec::new();
+
+    let mut layer = depth;
+    while layer > 0 {
+        // Two levels a step. An odd depth starts with one.
+        let step = if layer % 2 == 1 { 1 } else { 2 };
+        // The combiner batches the trees' claims.
+        let combiner = transcript.sample();
+        let claim = poly_eval(&values, combiner);
+        // The product is degree 2^step, so one more coefficient than that per round.
+        let equalities: Vec<Option<E>> = point.iter().copied().map(Some).collect();
+        let (x, claim) = sumcheck(transcript, claim, (1 << step) + 1, &equalities)?;
+
+        let children = (0..N_TREES)
+            .map(|_| transcript.next_scalars(1 << step))
+            .collect::<Result<Vec<_>, _>>()?;
+        if transcript.checked() {
+            let products: Vec<E> = children.iter().map(|child| child.iter().product()).collect();
+            require(claim == poly_eval(&products, combiner), VerifierError::GkrLayer(layer))?;
+        }
+
+        // `y`: the last layer's are zeta's first coordinates, which the table sumcheck also reads.
+        let y = transcript.samples(step);
+        values = children
+            .iter()
+            .map(|child| multilinear_eval(child, &y))
+            .collect::<Result<_, _>>()?;
+        point = [y, x].concat();
+        layer -= step;
+    }
+
+    Ok((count, point, values))
+}
+
+/// Where a side's blocks sit in the stacked leaf cube. Split by kind because framework coordinates are
+/// public, so the verifier evaluates their fingerprints outright, while a table's stay symbolic until its sumcheck.
+struct BusLayout {
+    depth: usize,              // log2 of the padded cube, so how many layers the side's GKR walks
+    framework: Vec<Placement>, // the blocks no table owns, stacked first: the boundaries' (none on the count side)
+    tables: Vec<Placement>,    // one per block a table owns, in the side's own block order
+}
+
+// A shared column a boundary names has that boundary's rows, so its claim is made at zeta's low coordinates. The
+// program's words sit in a boundary over the bytecode.
+const _: () = {
+    const fn check(extent: Extent, tuple: &[Coordinate]) {
+        let mut slot = 0;
+        while slot < tuple.len() {
+            match tuple[slot] {
+                Coordinate::Shared(column) => {
+                    assert!(SHARED[column].extent as usize == extent as usize && SHARED[column].slots == 1);
+                }
+                Coordinate::Program(_) => assert!(matches!(extent, Extent::Bytecode)),
+                _ => {}
+            }
+            slot += 1;
+        }
+    }
+    let mut boundary = 0;
+    while boundary < BOUNDARIES.len() {
+        check(BOUNDARIES[boundary].extent, BOUNDARIES[boundary].push);
+        check(BOUNDARIES[boundary].extent, BOUNDARIES[boundary].pull);
+        boundary += 1;
+    }
+};
+
+pub(crate) fn bus_block_sizes(framework_log_rows: &[usize], blocks: &[BusBlock]) -> Vec<usize> {
+    framework_log_rows
+        .iter()
+        .copied()
+        .chain(blocks.iter().map(|block| block.log_rows))
+        .collect()
+}
+
+fn bus_layout(framework_log_rows: &[usize], blocks: &[BusBlock]) -> BusLayout {
+    let sizes = bus_block_sizes(framework_log_rows, blocks);
+    let (offsets, depth) = stack_offsets(&sizes);
+    let mut framework: Vec<Placement> = sizes
+        .iter()
+        .zip(offsets)
+        .map(|(&variables, index)| Placement { variables, index })
+        .collect();
+    let tables = framework.split_off(framework_log_rows.len());
+    BusLayout {
+        depth,
+        framework,
+        tables,
+    }
+}
+
+pub struct ColumnClaim {
+    pub column: usize,
+    pub point: Vec<E>,
+    pub value: E,
+}
+
+impl ColumnClaim {
+    /// `None` for a column nothing commits, whose claim never reaches the stack.
+    pub fn on_stack(&self, layout: &Layout) -> Option<StackClaim<'static>> {
+        let point = layout.placements[self.column]?.stack_point(&self.point, layout.stack_log);
+        Some((Box::new(move |x| eq_eval(&point, x)), self.value))
+    }
+}
+
+/// One bus tree: its blocks, their layout, its framework fingerprints, its tuple weights and its beta.
+type Side<'a> = (&'a [BusBlock], &'a BusLayout, Vec<E>, &'a [E], E);
+
+pub struct BusResult {
+    pub claims: Vec<ColumnClaim>,
+    pub bytecode_point: Vec<E>, // the stacked bytecode's point: zeta's low coordinates, then the slot point
+    pub bytecode_value: E,      // the value the proof claims there, checked last
+    pub point: Vec<E>,          // the GKR point zeta, which the table sumcheck reuses
+    pub forms: Vec<Vec<Form>>,  // forms[table][tree]
+    pub totals: Vec<E>,         // what the tables owe each tree, derived
+}
+
+/// The bus, in the proof's order: the fingerprint `(weights, beta)`, the weight of tuple slot `x` being
+/// `eq(slot_point, x)`; the batched GKR; the framework blocks' committed columns at zeta; the bytecode's share.
+pub fn verify_bus_balance(layout: &Layout, transcript: &mut Transcript) -> Result<BusResult, VerifierError> {
+    let framework_log_rows = boundary_log_rows(layout.log_memory, layout.log_bytecode, &layout.table_log_heights);
+    let push_layout = bus_layout(&framework_log_rows, &layout.push);
+    let pull_layout = bus_layout(&framework_log_rows, &layout.pull);
+    let count_layout = bus_layout(&[], &layout.count);
+    // Each push block is the size of a committed column, so the tree is no deeper than the stack.
+    debug_assert!(push_layout.depth <= layout.stack_log);
+
+    let slot_point = transcript.samples(BUS_BITS);
+    let weights = eq_kernel(&slot_point);
+    let beta = transcript.sample();
+    let (count_root, point, tree_values) = verify_gkr_grand_products(push_layout.depth, transcript)?;
+    if transcript.checked() {
+        require(count_root != E::ZERO, VerifierError::BusCountZero)?;
+    }
+
+    // The shared columns the boundaries name, each at zeta's low coordinates, in the order the trees first name them:
+    // the push tuples', then the pull tuples'.
+    let tuples: [fn(&Boundary) -> &'static [Coordinate]; 2] = [|boundary| boundary.push, |boundary| boundary.pull];
+    let mut claims: Vec<ColumnClaim> = Vec::new();
+    for side in tuples {
+        for (boundary, &log_rows) in BOUNDARIES.iter().zip(&framework_log_rows) {
+            for coordinate in side(boundary) {
+                let Coordinate::Shared(column) = *coordinate else {
+                    continue;
+                };
+                if claims.iter().all(|claim| claim.column != column) {
+                    claims.push(ColumnClaim {
+                        column,
+                        point: point[..log_rows].to_vec(),
+                        value: transcript.next_scalar()?,
+                    });
+                }
+            }
+        }
+    }
+
+    // The program's share of a bytecode leaf, `sum_x weights[x] P(bytecode_low, x)` over the stacked bytecode's slots,
+    // is `P(bytecode_low, slot_point)`, the weights being `eq(slot_point, x)`: the claim an aggregate defers, checked
+    // last. A program holds zero in the slots its boundary tuple fills otherwise (`bytecode`).
+    let bytecode_value = transcript.next_scalar()?;
+    let bytecode_point = [&point[..layout.log_bytecode], &slot_point].concat();
+
+    // A boundary tuple's fingerprint less beta: its coordinates weighted by the slots' weights, slots past the ones
+    // named being zero. The execution ends at the bytecode's last instruction.
+    let last_pc = gpow((1 << layout.log_bytecode) - 1);
+    let fingerprint = |tuple: &[Coordinate], log_rows: usize| {
+        let mut total = E::ZERO;
+        for (&weight, coordinate) in weights.iter().zip(tuple) {
+            total += match *coordinate {
+                Coordinate::Constant(value) => weight * E::new(value, 0, 0),
+                Coordinate::Index => weight * index_mle(&point[..log_rows]),
+                Coordinate::LastPc => weight * last_pc,
+                Coordinate::Shared(column) => {
+                    let claimed = claims.iter().find(|claim| claim.column == column);
+                    weight * claimed.expect("every shared column named is claimed").value
+                }
+                Coordinate::Program(_) => E::ZERO,
+            };
+        }
+        let carries_program = tuple
+            .iter()
+            .any(|coordinate| matches!(coordinate, Coordinate::Program(_)));
+        if carries_program { total + bytecode_value } else { total }
+    };
+    let framework = |side: fn(&Boundary) -> &'static [Coordinate]| -> Vec<E> {
+        (BOUNDARIES.iter().zip(&framework_log_rows))
+            .map(|(boundary, &log_rows)| fingerprint(side(boundary), log_rows))
+            .collect()
+    };
+
+    let sides: [Side; N_TREES] = [
+        (&layout.push, &push_layout, framework(tuples[0]), &weights, beta),
+        (&layout.pull, &pull_layout, framework(tuples[1]), &weights, beta),
+        (&layout.count, &count_layout, vec![], &[E::ONE], E::ZERO), // The count channel owns no framework block and weighs its count alone, at beta = 0.
+    ];
+
+    let mut totals = Vec::new(); // what remains to be proven by the next table sumcheck
+    let mut forms = vec![vec![Form::default(); N_TREES]; layout.tables.len()];
+    for (side, (blocks, side_layout, framework_fingerprints, side_weights, side_beta)) in sides.into_iter().enumerate()
+    {
+        let framework_selectors: Vec<E> = side_layout.framework.iter().map(|p| p.eq_above(&point)).collect();
+        let table_selectors: Vec<E> = side_layout.tables.iter().map(|p| p.eq_above(&point)).collect();
+        let shifted: Vec<E> = framework_fingerprints.iter().map(|&f| side_beta + f).collect();
+        let known = dot(&framework_selectors, &shifted);
+        // A table's blocks stay symbolic: they accumulate into the form its sumcheck settles over its own columns.
+        // That form is summed over the padding rows too, whose leaves hold 1 instead: the difference is public.
+        let mut padding_rows = E::ZERO;
+        for (&selector, block) in table_selectors.iter().zip(blocks) {
+            let form = &mut forms[block.owner][side];
+            let mut block_form = constant(side_beta);
+            for (slot, coordinate) in block.coordinates.iter().enumerate() {
+                block_form.add_scaled(coordinate, side_weights[slot]); // the fingerprint, one tuple slot at a time
+            }
+            form.add_scaled(&block_form, selector);
+            let padding = &layout.tables[block.owner].padding;
+            let weight = padding_weight(&point[..block.log_rows], block.rows);
+            padding_rows += selector * weight * (block_form.evaluate(padding) + E::ONE);
+        }
+        // The leaves outside every block hold 1.
+        let ones_padding = framework_selectors.into_iter().chain(table_selectors).sum::<E>() + E::ONE;
+        totals.push(tree_values[side] + known + ones_padding + padding_rows); // what the forms owe: the GKR value, less framework and padding
+    }
+
+    Ok(BusResult {
+        claims,
+        bytecode_point,
+        bytecode_value,
+        point,
+        forms,
+        totals,
+    })
+}
+
+/// A table's point, and its columns' evaluations there.
+pub type TableEvaluations = (Vec<E>, Vec<E>);
+
+pub fn table_sumcheck(
+    tables: &[Table],
+    table_log_heights: &[usize],
+    bus_forms: &[Vec<Form>],
+    form_powers: &[E],
+    equality_point: &[E],
+    target: E,
+    transcript: &mut Transcript,
+) -> Result<Vec<TableEvaluations>, VerifierError> {
+    let n_rounds = table_log_heights.iter().copied().max().unwrap_or(0);
+    let (challenges, claim) = sumcheck(transcript, target, 4, &vec![None; n_rounds])?;
+    let point: Vec<E> = challenges.into_iter().rev().collect();
+    let mut weights = vec![E::ONE; tables.len()];
+    for (variable, &challenge) in point.iter().enumerate() {
+        let equality = E::ONE + equality_point[variable] + challenge;
+        for (index, &height) in table_log_heights.iter().enumerate() {
+            weights[index] *= if height > variable { equality } else { challenge };
+        }
+    }
+
+    let mut rows = Vec::with_capacity(tables.len());
+    for (table, &height) in tables.iter().zip(table_log_heights) {
+        let point = point[..height].to_vec();
+        let values = transcript.next_scalars(table.width())?;
+        rows.push((point, values));
+    }
+    if transcript.checked() {
+        let mut terminal = E::ZERO;
+        for (((_, evaluations), forms), &weight) in rows.iter().zip(bus_forms).zip(&weights) {
+            let form_values: Vec<E> = forms.iter().map(|form| form.evaluate(evaluations)).collect();
+            terminal += weight * dot(form_powers, &form_values);
+        }
+        require(terminal == claim, VerifierError::TableSumcheckTerminal)?;
+    }
+    Ok(rows)
+}

@@ -427,6 +427,47 @@ def keccak() -> Iterator[Mutation]:
         yield Mutation(f"keccak.placed.{part}", (Edit(MACHINE, old, "0"),), test)
 
 
+def masks() -> Iterator[Mutation]:
+    """Where a placed write's kept bytes stop, and what a slot holds past its value."""
+    for part, old, new, test in (
+        (
+            "part_b",
+            "word(bits(part_b, 0..8 * below))",
+            "if below > 0 { part_b } else { 0 }",
+            "keccak::a_value_changed_by_the_bytes_kept_below",
+        ),
+        (
+            "part_a",
+            "part_a + word(bits(part_a, 0..8 * (8 - past)))",
+            "part_a",
+            "keccak::a_value_changed_by_the_bytes_kept_past",
+        ),
+    ):
+        edit = Edit(MACHINE, old, new)
+        yield Mutation(f"keccak.placed.{part}_mask", (edit,), test)
+    old = "val * slot_limb(r#in, k, 1)"
+    for slot in range(2):
+        repeated = "val * slot_limb(r#in, k, 0)"
+        new = f"if k == {2 * slot + 1} {{ {repeated} }} else {{ {old} }}"
+        owner = case("keccak::a_slot_with_a_limb_past", f"slot_{slot}")
+        edit = KECCAK.edit(old, new)
+        yield Mutation(f"keccak.val.slot_{slot}.past", (edit,), owner)
+
+
+def products() -> Iterator[Mutation]:
+    """The reduction of `MUL_NATIVE`'s product, term by term."""
+    limbs = "[c[0] + c[3], c[1] + c[3] + c[4], c[2] + c[4]]"
+    for name, reduced in (
+        ("cube_in_limb_0", "[c[0], c[1] + c[3] + c[4], c[2] + c[4]]"),
+        ("cube_in_limb_1", "[c[0] + c[3], c[1] + c[4], c[2] + c[4]]"),
+        ("fourth_power_in_limb_1", "[c[0] + c[3], c[1] + c[3], c[2] + c[4]]"),
+        ("fourth_power_in_limb_2", "[c[0] + c[3], c[1] + c[3] + c[4], c[2]]"),
+    ):
+        owner = case("memory::a_product_without_a_reduction_term", name)
+        edit = Edit(MACHINE, limbs, reduced)
+        yield Mutation(f"memory.mul.product.{name}", (edit,), owner)
+
+
 def words() -> Iterator[Mutation]:
     """The ties between the virtual words and the permutation, dropped on both sides of the reduction."""
     for index in range(36 + 27):
@@ -466,7 +507,8 @@ def counts() -> Iterator[Mutation]:
     """The count product, column by column, then the verifier's check of it."""
     columns = {name: [cell[0] for cell in cells] for name, cells in CELLS.items()}
     columns["keccak"] = [f"cnt_{i}" for i in range(30)]
-    old = "table.count_columns().map("
+    # As rustfmt lays out the one place that builds the count channel.
+    listed = "table\n                .count_columns()"
     for table in TABLES:
         for column in [*columns[table.name], "cnt_bc"]:
             keep = f"|&c| table.opcode != {table.opcode} || table.columns[c] != {json.dumps(column)}"
@@ -480,7 +522,7 @@ def counts() -> Iterator[Mutation]:
                 owner = at("counts::a_false_keccak_write", "cell", cell - 17)
             yield Mutation(
                 f"count.{table.name}.{column}",
-                (Edit(LAYOUT, old, f"table.count_columns().filter({keep}).map("),),
+                (Edit(LAYOUT, listed, f"{listed}.filter({keep})"),),
                 owner,
             )
     yield Mutation(
@@ -619,6 +661,7 @@ def protocol() -> Iterator[Mutation]:
 
 
 FAMILIES = (state, fetches, cells, stores, constraints, keccak, words, counts)
+FAMILIES += (masks, products)
 FAMILIES += (boundaries, programs, protocol)
 
 

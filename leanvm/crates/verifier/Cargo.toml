@@ -5,5 +5,11 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[dependencies]
+binary-air-macros.workspace = true
+
 [lints]
 workspace = true
+
+[dev-dependencies]
+rstest.workspace = true

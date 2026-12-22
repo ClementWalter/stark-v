@@ -79,15 +79,36 @@ fn a_store_of_another_mode_is_rejected(#[case] mut machine: Machine, #[case] sto
     assert_eq!(machine.violations(), BTreeSet::from([Memory]));
 }
 
-/// The product of the operands' low limbs alone, a `MUL_NATIVE` without the reduction by `y^3 = y + 1`.
-#[test]
-fn a_product_without_its_high_terms_is_rejected() {
+/// The limbs `i` of `a` and `j` of `b` multiplied in `K`.
+fn limb_product(a: E, i: usize, b: E, j: usize) -> E {
+    let limb = |x: E, i: usize| E::new([x.c0, x.c1, x.c2][i], 0, 0);
+    limb(a, i) * limb(b, j)
+}
+
+/// The product lacks one term of its reduction by `y^3 = y + 1`: the coefficient of `y^3` or `y^4` in one limb.
+#[rstest]
+#[case::cube_in_limb_0(3, 0)]
+#[case::cube_in_limb_1(3, 1)]
+#[case::fourth_power_in_limb_1(4, 1)]
+#[case::fourth_power_in_limb_2(4, 2)]
+fn a_product_without_a_reduction_term_is_rejected(#[case] power: usize, #[case] limb: usize) {
     let mut machine = run(MUL);
     let (a, b) = (machine.memory[10], machine.memory[11]);
-    let low = |x: E| E::new(x.c0, 0, 0);
-    machine.memory[12] = low(a) * low(b);
+    let term = match power {
+        3 => limb_product(a, 1, b, 2) + limb_product(a, 2, b, 1),
+        _ => limb_product(a, 2, b, 2),
+    };
+    let place = [E::ONE, E::new(0, 1, 0), E::new(0, 0, 1)][limb];
+    machine.memory[12] += term * place;
     machine.count_reads();
     assert_eq!(machine.violations(), BTreeSet::from([Memory]));
+}
+
+/// The premise of the products above: no limb of an operand hides a term.
+#[rstest]
+fn no_limb_of_a_factor_is_zero(#[values(10, 11)] cell: usize) {
+    let word = run(MUL).memory[cell];
+    assert!([word.c0, word.c1, word.c2].iter().all(|&limb| limb != 0));
 }
 
 /// The pointer is an address outside the memory: no cell holds the store.

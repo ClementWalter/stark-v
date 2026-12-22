@@ -35,7 +35,7 @@ def build(source, dest):
     driver = (HERE / "Cargo.toml").read_text()
     manifest = tomllib.loads(driver)
     deps = tomllib.loads((source / "Cargo.toml").read_text())["workspace"]["dependencies"]
-    lines = ["[workspace]", 'resolver = "3"', "[workspace.dependencies]"]
+    lines = ["[workspace]", 'resolver = "3"', "[workspace.lints]", "[workspace.dependencies]"]
     for name in manifest["dependencies"]:
         path = source / deps[name]["path"]
         lines.append(f"{name} = {{ path = {json.dumps(str(path))} }}")

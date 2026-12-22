@@ -33,6 +33,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "air-syntax"
+version = "0.1.0"
+dependencies = [
+ "syn 2.0.119",
+]
+
+[[package]]
 name = "allocator"
 version = "0.1.0"
 source = "git+https://github.com/leanEthereum/leanVM?rev=9c35d8392099d4938c52b251a8bbc575d64e11db#9c35d8392099d4938c52b251a8bbc575d64e11db"
@@ -59,6 +66,16 @@ dependencies = [
  "libc",
  "tracing-forest",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "binary-air-macros"
+version = "0.1.0"
+dependencies = [
+ "air-syntax",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -318,6 +335,7 @@ dependencies = [
 name = "lean_vm_core"
 version = "0.2.0"
 dependencies = [
+ "binary-air-macros",
  "fiat_shamir_prover 0.1.0 (git+https://github.com/leanEthereum/leanVM?rev=9c35d8392099d4938c52b251a8bbc575d64e11db)",
  "isa 0.1.0 (git+https://github.com/leanEthereum/leanVM?rev=9c35d8392099d4938c52b251a8bbc575d64e11db)",
  "keccak_gkr 0.1.0 (git+https://github.com/leanEthereum/leanVM?rev=9c35d8392099d4938c52b251a8bbc575d64e11db)",
@@ -325,6 +343,7 @@ dependencies = [
  "pcs 0.1.0 (git+https://github.com/leanEthereum/leanVM?rev=9c35d8392099d4938c52b251a8bbc575d64e11db)",
  "primitives 0.1.0 (git+https://github.com/leanEthereum/leanVM?rev=9c35d8392099d4938c52b251a8bbc575d64e11db)",
  "rand",
+ "rstest",
  "tracing",
  "verifier 0.2.0",
  "zkdsl_compiler 0.1.0 (git+https://github.com/leanEthereum/leanVM?rev=9c35d8392099d4938c52b251a8bbc575d64e11db)",
@@ -897,6 +916,10 @@ version = "0.1.0"
 [[package]]
 name = "verifier"
 version = "0.2.0"
+dependencies = [
+ "binary-air-macros",
+ "rstest",
+]
 
 [[package]]
 name = "wasip2"

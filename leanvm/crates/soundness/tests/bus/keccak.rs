@@ -5,7 +5,9 @@ use rstest::rstest;
 use soundness::Violation;
 use soundness::Violation::{Memory, Word};
 use soundness::fixtures::{STATE, TWO, keccak_run, placed};
-use soundness::forgeries::{false_flag, false_input_word, false_output_word};
+use soundness::forgeries::{
+    false_flag, false_input_word, false_output_word, kept_bytes_over_the_end, kept_bytes_over_the_start,
+};
 use soundness::keccak::{Step, read_address, write_address};
 use std::collections::BTreeSet;
 use verifier::E;
@@ -266,6 +268,47 @@ fn a_placed_limb_without_its_kept_bytes_is_rejected(#[case] byte: u8, #[case] li
         with_limb(placed(byte), address, limb % 2, value),
         BTreeSet::from([Memory])
     );
+}
+
+/// The bytes a placed write keeps below the value stop where the value starts.
+#[rstest]
+#[case::byte_2(2)]
+#[case::byte_4(4)]
+#[case::byte_6(6)]
+#[case::byte_10(10)]
+#[case::byte_12(12)]
+#[case::byte_14(14)]
+fn a_value_changed_by_the_bytes_kept_below_is_rejected(#[case] byte: u8) {
+    assert_eq!(kept_bytes_over_the_start(byte).violations(), BTreeSet::from([Memory]));
+}
+
+/// The bytes a placed write keeps past the value start where the value ends.
+#[rstest]
+#[case::byte_0(0)]
+#[case::byte_2(2)]
+#[case::byte_6(6)]
+#[case::byte_8(8)]
+#[case::byte_10(10)]
+#[case::byte_14(14)]
+fn a_value_changed_by_the_bytes_kept_past_is_rejected(#[case] byte: u8) {
+    assert_eq!(kept_bytes_over_the_end(byte).violations(), BTreeSet::from([Memory]));
+}
+
+/// A slot's second cell holds the value's last four bytes and zeros: here one bit past them, or its low limb again.
+#[rstest]
+#[case::slot_0(14)]
+#[case::slot_1(16)]
+fn a_slot_with_a_bit_past_its_value_is_rejected(#[case] cell: usize) {
+    let value = Step::new(VAL).reads()[cell][0] | 1 << 32;
+    assert_eq!(with_limb(VAL, read_address(cell), 0, value), BTreeSet::from([Memory]));
+}
+
+#[rstest]
+#[case::slot_0(14)]
+#[case::slot_1(16)]
+fn a_slot_with_a_limb_past_its_value_is_rejected(#[case] cell: usize) {
+    let value = Step::new(VAL).reads()[cell][0];
+    assert_eq!(with_limb(VAL, read_address(cell), 1, value), BTreeSet::from([Memory]));
 }
 
 /// The bus takes each of these words as claimed: only its tie to the permutation rejects it.

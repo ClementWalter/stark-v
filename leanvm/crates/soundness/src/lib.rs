@@ -4,7 +4,6 @@
 //! A [`Machine`] is a stated program, a memory image and the rows a prover claims. It holds whatever it is given, so
 //! a test breaks one rule and reads which one [`Machine::violations`] reports.
 
-mod boundary;
 pub mod fixtures;
 pub mod forgeries;
 pub mod keccak;

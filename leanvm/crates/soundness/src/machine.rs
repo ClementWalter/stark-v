@@ -1,10 +1,10 @@
 //! A claimed execution, and the rules it breaks.
 
-use crate::boundary::{Boundary, Coordinate, Extent, boundaries};
 use crate::keccak::Step;
 use isa::{CompiledProgram, Op, Program};
 use std::collections::{BTreeSet, HashMap};
 use std::sync::LazyLock;
+use verifier::layout::machine::{BOUNDARIES, Boundary, Coordinate, Extent};
 use verifier::layout::{
     BUS_BITS, BYTECODE_FINAL_COUNTERS, Form, KECCAK_FLAG_COL, KECCAK_IN, KECCAK_INW, KECCAK_OUT, KECCAK_PART_A_COL,
     KECCAK_PART_B_COL, MEMORY_0, MEMORY_1, MEMORY_2, MEMORY_FINAL_COUNTERS, N_TABLES, NUM_GLOBAL_COLUMNS, OP_DEREF,
@@ -339,15 +339,16 @@ impl Machine {
         let columns = self.columns();
         let mut balance = HashMap::new();
         let mut flush = |tuple: Vec<E>, sign: i64| *balance.entry(key(&tuple)).or_insert(0) += sign;
-        for Boundary { extent, push, pull } in boundaries() {
+        for Boundary { extent, push, pull } in BOUNDARIES {
             let rows = match extent {
                 Extent::One => 1,
                 Extent::Memory => self.memory.len(),
                 Extent::Bytecode => self.ops.len(),
+                Extent::Keccak => panic!("no boundary runs over the KECCAK rows"),
             };
             for i in 0..rows {
-                flush(self.boundary_tuple(&columns, &push, i), 1);
-                flush(self.boundary_tuple(&columns, &pull, i), -1);
+                flush(self.boundary_tuple(&columns, push, i), 1);
+                flush(self.boundary_tuple(&columns, pull, i), -1);
             }
         }
         for (blocks, sign) in [(&layout.push, 1), (&layout.pull, -1)] {
