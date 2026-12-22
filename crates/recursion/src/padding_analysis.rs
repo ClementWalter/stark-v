@@ -368,6 +368,9 @@ pub(crate) struct PaddingEntry {
 pub(crate) struct PaddingAnalysis {
     /// Fixed variables in preprocessed column order.
     pub fixed: Vec<Var>,
+    /// The column or flag sum taken as the enabler is boolean or set by fixed
+    /// columns. Without that, a zero there does not mean a padding row.
+    pub enabler_is_pinned: bool,
     pub entries: Vec<PaddingEntry>,
 }
 
@@ -406,6 +409,13 @@ pub(crate) fn analyze_padding<E: FrameworkEval>(
         (!all_fixed.is_empty())
             .then(|| reduce(hypotheses.clone(), enabler, &all_fixed, MAX_SPLITS))?
     });
+    let enabler_is_pinned = fixed_enabler.is_some()
+        || enabler.as_ref().is_none_or(|enabler| {
+            let square = enabler.times(enabler).expect("an enabler is a short sum");
+            let boolean = square.plus(enabler, -BaseField::one());
+            let negated = Poly::default().plus(&boolean, -BaseField::one());
+            hypotheses.iter().any(|h| *h == boolean || *h == negated)
+        });
     let known = if enabler.is_none() || fixed_enabler.is_some() {
         all_fixed.clone()
     } else {
@@ -459,6 +469,7 @@ pub(crate) fn analyze_padding<E: FrameworkEval>(
     }
     PaddingAnalysis {
         fixed: fixed.into_iter().map(|(_, var)| var).collect(),
+        enabler_is_pinned,
         entries,
     }
 }
@@ -528,5 +539,46 @@ mod tests {
             reduce(vec![boolean(M)], Poly::var(M), &fixed, MAX_SPLITS),
             None
         );
+    }
+
+    fn scaled(var: Var, coefficient: u32) -> Poly {
+        Poly::default().plus(&Poly::var(var), BaseField::from(coefficient))
+    }
+
+    fn one() -> Poly {
+        Poly::constant(BaseField::one())
+    }
+
+    /// Hypotheses that leave `M` free on a row whose enabler `E` is zero.
+    #[rstest]
+    #[case::difference_of_booleans(vec![boolean(M), boolean(R), minus(Poly::var(M), &Poly::var(R))])]
+    #[case::booleans_summing_to_one(
+        vec![boolean(M), boolean(R), minus(Poly::var(M).plus(&Poly::var(R), BaseField::one()), &one())]
+    )]
+    #[case::boolean_sum_wrapping_the_field(
+        vec![boolean(M), boolean(R), scaled(M, 1 << 30).plus(&scaled(R, (1 << 30) - 1), BaseField::one())]
+    )]
+    #[case::product_with_a_free_factor(vec![product(&Poly::var(M), &Poly::var(R))])]
+    #[case::zero_in_one_branch_only(vec![boolean(R), product(&Poly::var(M), &Poly::var(R))])]
+    #[case::root_outside_the_small_range(
+        vec![product(&Poly::var(M), &minus(Poly::var(M), &Poly::constant(BaseField::from(7_u32))))]
+    )]
+    #[case::factor_that_can_vanish(
+        vec![Poly::var(M).plus(&product(&Poly::var(M), &Poly::var(R)), BaseField::one())]
+    )]
+    fn a_multiplicity_the_hypotheses_leave_free_is_not_proven(#[case] mut hypotheses: Vec<Poly>) {
+        hypotheses.push(Poly::var(E));
+        assert_eq!(
+            reduce(hypotheses, Poly::var(M), &BTreeSet::new(), MAX_SPLITS),
+            None
+        );
+    }
+
+    /// A product with a prover-picked boolean is not a fixed multiplicity.
+    #[test]
+    fn a_fixed_column_times_a_free_boolean_is_not_scheduled() {
+        let fixed = BTreeSet::from([R]);
+        let goal = product(&Poly::var(M), &Poly::var(R));
+        assert_eq!(reduce(vec![boolean(M)], goal, &fixed, MAX_SPLITS), None);
     }
 }

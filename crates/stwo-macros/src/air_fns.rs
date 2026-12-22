@@ -465,6 +465,13 @@ impl Parse for AirFnsInput {
         while !input.is_empty() {
             fns.push(parse_fn(input)?);
         }
+        // A standalone harness closes its own chain; an embedded table joins
+        // the shared memory argument.
+        if embedded.is_some() {
+            for function in &fns {
+                reject_handwritten_accesses(&function.body)?;
+            }
+        }
         Ok(AirFnsInput {
             max_degree,
             embedded,
@@ -482,6 +489,24 @@ impl Parse for AirFnsInput {
             fns,
         })
     }
+}
+
+/// Only the access lowering orders an access after the one it consumes, so a
+/// handwritten memory entry would skip that check.
+fn reject_handwritten_accesses(body: &[FnStmt]) -> syn::Result<()> {
+    for stmt in body {
+        match stmt {
+            FnStmt::For { body, .. } => reject_handwritten_accesses(body)?,
+            FnStmt::Relation { relation, .. } if relation == "memory_access" => {
+                return Err(syn::Error::new(
+                    relation.span(),
+                    "`memory_access` entries come from access statements such as `read_reg` or `write_mem`",
+                ));
+            }
+            _ => {}
+        }
+    }
+    Ok(())
 }
 
 fn parse_fn(input: ParseStream) -> syn::Result<AirFn> {
@@ -5660,5 +5685,42 @@ mod tests {
             read_reg e(clock, addr);
         });
         assert!(lowered.is_err());
+    }
+}
+#[cfg(test)]
+mod handwritten_access_tests {
+    use super::*;
+
+    fn parse_error(mode: TokenStream2, body: TokenStream2) -> Option<String> {
+        syn::parse2::<AirFnsInput>(quote! {
+            max_degree: 3,
+            #mode
+            relation memory_access(7);
+            fn row(clock, addr, value: [felt; 4]) { #body return addr; }
+        })
+        .err()
+        .map(|error| error.to_string())
+    }
+
+    fn is_rejected(mode: TokenStream2, body: TokenStream2) -> bool {
+        parse_error(mode, body).is_some_and(|error| error.contains("access statements"))
+    }
+
+    #[test]
+    fn an_embedded_table_cannot_consume_an_access() {
+        let body = quote! { consume memory_access(0, addr, clock, value); };
+        assert!(is_rejected(quote! { embedded: [], }, body));
+    }
+
+    #[test]
+    fn an_embedded_table_cannot_emit_an_access_from_a_loop() {
+        let body = quote! { for i in 0..2 { emit(clock) memory_access(0, addr, i, value); } };
+        assert!(is_rejected(quote! { embedded: [], }, body));
+    }
+
+    #[test]
+    fn a_standalone_harness_can_close_its_chain() {
+        let body = quote! { emit memory_access(0, addr, clock, value); };
+        assert_eq!(parse_error(quote! {}, body), None);
     }
 }

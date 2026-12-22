@@ -202,7 +202,11 @@ fn zero_claimed_sums() -> ClaimedSum {
     ClaimedSum::from_component_values([SecureField::zero(); VM_AIR_COMPONENT_COUNT])
 }
 
-fn build_components(claim: &Claim, relations: Relations, claimed_sums: &ClaimedSum) -> Components {
+pub(crate) fn build_components(
+    claim: &Claim,
+    relations: Relations,
+    claimed_sums: &ClaimedSum,
+) -> Components {
     let ids = PreProcessedTrace::column_ids();
     let mut allocator = TraceLocationAllocator::new_with_preprocessed_columns(&ids);
     Components::new(claim, &mut allocator, relations, claimed_sums)
