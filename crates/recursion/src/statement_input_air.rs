@@ -11,15 +11,12 @@ use core::fmt;
 
 use air::digest::M31Word;
 use num_traits::Zero;
-use simd::AlignedVec;
 use stwo::core::ColumnVec;
 use stwo::core::channel::Channel;
 use stwo::core::fields::FieldExpOps;
 use stwo::core::fields::m31::{BaseField, M31};
 use stwo::core::fields::qm31::QM31;
-use stwo::core::poly::circle::CanonicCoset;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
@@ -29,6 +26,7 @@ use super::control_air::{
     LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
     SEGMENT_VERIFIER_ID,
 };
+use super::fixed_columns::fixed_columns;
 use super::kernel::VerifierStep;
 use super::protocol::CanonicalWords;
 use super::statement::{SPAN_STATEMENT_CANONICAL_WORDS, SpanStatement};
@@ -39,16 +37,6 @@ use super::wire::ProofKind;
 
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-
-const ROW_MASK_COLUMN: usize = 0;
-const SEGMENT_MASK_COLUMN: usize = 1;
-const BINARY_MASK_COLUMN: usize = 2;
-const VERIFIER_ID_COLUMN: usize = 3;
-const STATEMENT_SCOPE_COLUMN: usize = 4;
-const WORD_INDEX_COLUMN: usize = 5;
-const STATEMENT_USE_COUNT_COLUMN: usize = 6;
-const VM_CLAIM_MASK_COLUMN: usize = 7;
-const PREPROCESSED_COLUMN_COUNT: usize = 8;
 
 pub const SEGMENT_STATEMENT_SCOPE: u32 = 0;
 pub const LEFT_STATEMENT_SCOPE: u32 = 1;
@@ -79,22 +67,11 @@ impl StatementInputRelations {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-struct PreprocessedRow {
-    segment_mask: u32,
-    binary_mask: u32,
-    verifier_id: u32,
-    statement_scope: u32,
-    word_index: u32,
-    statement_use_count: u32,
-    vm_claim_mask: u32,
-}
-
 /// Fixed statement-word routing for two segment lanes and two recursion lanes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct StatementInputPreprocessed {
     log_size: u32,
-    rows: Vec<PreprocessedRow>,
+    rows: Vec<StatementInputFixedRow>,
 }
 
 impl StatementInputPreprocessed {
@@ -174,29 +151,7 @@ impl StatementInputPreprocessed {
     pub fn gen_columns(
         &self,
     ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
-        let size = 1_usize << self.log_size;
-        let mut columns = (0..PREPROCESSED_COLUMN_COUNT)
-            .map(|_| {
-                let mut column = AlignedVec::with_capacity(size);
-                column.resize(size, 0);
-                column
-            })
-            .collect::<Vec<_>>();
-        for (index, row) in self.rows.iter().copied().enumerate() {
-            columns[ROW_MASK_COLUMN][index] = 1;
-            columns[SEGMENT_MASK_COLUMN][index] = row.segment_mask;
-            columns[BINARY_MASK_COLUMN][index] = row.binary_mask;
-            columns[VERIFIER_ID_COLUMN][index] = row.verifier_id;
-            columns[STATEMENT_SCOPE_COLUMN][index] = row.statement_scope;
-            columns[WORD_INDEX_COLUMN][index] = row.word_index;
-            columns[STATEMENT_USE_COUNT_COLUMN][index] = row.statement_use_count;
-            columns[VM_CLAIM_MASK_COLUMN][index] = row.vm_claim_mask;
-        }
-        let domain = CanonicCoset::new(self.log_size).circle_domain();
-        columns
-            .into_iter()
-            .map(|column| CircleEvaluation::new(domain, BaseColumn::from(column)))
-            .collect()
+        fixed_columns(self.rows.iter().copied(), self.log_size)
     }
 }
 
@@ -227,7 +182,7 @@ fn validate_statement_layout(
 }
 
 fn append_lane_rows(
-    rows: &mut Vec<PreprocessedRow>,
+    rows: &mut Vec<StatementInputFixedRow>,
     verifier_id: u32,
     statement_scope: u32,
     segment_mask: u32,
@@ -236,7 +191,8 @@ fn append_lane_rows(
     vm_claim_mask: u32,
 ) -> Result<(), StatementInputError> {
     for word_index in 0..SPAN_STATEMENT_CANONICAL_WORDS {
-        rows.push(PreprocessedRow {
+        rows.push(StatementInputFixedRow {
+            row_mask: 1,
             segment_mask,
             binary_mask,
             verifier_id,
@@ -566,6 +522,7 @@ mod tests {
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
     use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
 
     use super::*;

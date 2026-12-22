@@ -27,6 +27,7 @@ use proc_macro::TokenStream;
 mod air_fns;
 mod components;
 mod define_air;
+mod fixed_columns;
 mod helpers;
 mod logup;
 mod relations;

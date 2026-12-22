@@ -667,6 +667,93 @@ mod mixed_preprocessed_schedule {
     }
 }
 
+mod repeated_preprocessed_schedule {
+    stwo_constraint_framework::relation!(PassRelation, 1);
+
+    /// Relation instances used by the repeated-column component.
+    #[derive(Clone)]
+    pub struct Relations {
+        pub pass: PassRelation,
+    }
+
+    stwo_macros::define_air_fns! {
+        max_degree: 3,
+        embedded: [],
+        embedded_component: true,
+        embedded_relations: crate::repeated_preprocessed_schedule::Relations,
+        embedded_preprocessed: {
+            row_mask: "test_repeated_row_mask",
+            arg: ["test_repeated_arg_{}"; 2],
+            chunk: [{
+                mask: "test_repeated_chunk_{}_mask",
+                word: "test_repeated_chunk_{}_word",
+            }; 2],
+            last: "test_repeated_last",
+        },
+
+        relation pass(1);
+
+        fn repeated_schedule(
+            row_mask, arg_0, arg_1,
+            chunk_0_mask, chunk_0_word, chunk_1_mask, chunk_1_word, last,
+        ) {
+            emit(row_mask) pass(
+                arg_0 + arg_1 + chunk_0_mask * chunk_0_word + chunk_1_mask * chunk_1_word + last,
+            );
+            return last;
+        }
+    }
+}
+
+#[test]
+fn test_repeated_fixed_columns_expand_to_indexed_ids() {
+    let ids = repeated_preprocessed_schedule::preprocessed_column_ids()
+        .into_iter()
+        .map(|column| column.id)
+        .collect::<Vec<_>>();
+
+    assert_eq!(
+        ids,
+        [
+            "test_repeated_row_mask",
+            "test_repeated_arg_0",
+            "test_repeated_arg_1",
+            "test_repeated_chunk_0_mask",
+            "test_repeated_chunk_0_word",
+            "test_repeated_chunk_1_mask",
+            "test_repeated_chunk_1_word",
+            "test_repeated_last",
+        ]
+    );
+}
+
+#[test]
+fn test_fixed_row_flattens_in_declaration_order() {
+    use repeated_preprocessed_schedule::{RepeatedScheduleFixedChunk, RepeatedScheduleFixedRow};
+
+    let row = RepeatedScheduleFixedRow {
+        row_mask: 1,
+        arg: [2, 3],
+        chunk: [
+            RepeatedScheduleFixedChunk { mask: 4, word: 5 },
+            RepeatedScheduleFixedChunk { mask: 6, word: 7 },
+        ],
+        last: 8,
+    };
+
+    assert_eq!(<[u32; 8]>::from(row), [1, 2, 3, 4, 5, 6, 7, 8]);
+}
+
+#[test]
+fn test_fixed_row_positions_match_the_flattened_order() {
+    use repeated_preprocessed_schedule::RepeatedScheduleFixedRow;
+
+    assert_eq!(
+        <[u32; 8]>::from(RepeatedScheduleFixedRow::COLUMNS),
+        [0, 1, 2, 3, 4, 5, 6, 7]
+    );
+}
+
 #[test]
 fn test_embedded_component_uses_custom_relation_bundle() {
     use embedded_relation_bundle::component::air::Eval;

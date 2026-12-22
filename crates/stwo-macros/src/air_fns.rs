@@ -42,6 +42,12 @@
 //! carry or borrow and constrain the byte chain in the same frame.
 //! `divrem_u32` commits quotient, remainder, and exceptional-case witnesses;
 //! the felt body binds them through word identities and range relations.
+//!
+//! `embedded_preprocessed: { name: "id", ... }` reads parameters from trusted
+//! fixed columns and generates the typed `<Fn>FixedRow` that a schedule
+//! fills. `name: ["id_{}"; N]` declares `name_0..name_{N-1}` as one array
+//! field, and `name: [{ field: "id_{}_field", ... }; N]` declares the repeated
+//! groups `name_0_field, ...` as one array of structs.
 
 use std::collections::HashMap;
 
@@ -52,6 +58,7 @@ use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
 use syn::{Expr, Ident, LitStr, Path, Token, braced, bracketed, parenthesized, parse_macro_input};
 
+use crate::fixed_columns::FixedColumns;
 use crate::trace_tables::{
     LookupsDef, OpcodeDef, column_struct_name, const_eval, count_opcode_flags,
     generate_prover_columns, generate_table, table_name,
@@ -196,9 +203,9 @@ struct AirFnsInput {
     /// for compilation into another AIR.
     embedded_dynamic_component: bool,
     /// Trusted preprocessed columns used instead of committed trace columns by
-    /// a generated embedded component. Each name identifies a function
-    /// parameter and each string is its framework preprocessed-column ID.
-    embedded_preprocessed: Vec<(Ident, LitStr)>,
+    /// a generated embedded component. Each flattened name identifies a
+    /// function parameter and each string is its framework column ID.
+    embedded_preprocessed: FixedColumns,
     /// Per-proof field constants supplied to both the generated AIR and its
     /// interaction witness. These parameters are not committed columns.
     embedded_params: Vec<Ident>,
@@ -350,20 +357,11 @@ impl Parse for AirFnsInput {
             input.parse::<Token![:]>()?;
             let columns_content;
             braced!(columns_content in input);
-            let mut columns = Vec::new();
-            while !columns_content.is_empty() {
-                let name: Ident = columns_content.parse()?;
-                columns_content.parse::<Token![:]>()?;
-                let id: LitStr = columns_content.parse()?;
-                columns.push((name, id));
-                if columns_content.peek(Token![,]) {
-                    columns_content.parse::<Token![,]>()?;
-                }
-            }
+            let columns = columns_content.parse()?;
             input.parse::<Token![,]>()?;
             columns
         } else {
-            Vec::new()
+            FixedColumns::default()
         };
 
         let embedded_params = if input
@@ -3475,7 +3473,7 @@ fn generate_embedded_preprocessed(
     relations_path: &Path,
     logup_batch: usize,
     enabler_boolean: bool,
-    preprocessed: &[(Ident, LitStr)],
+    fixed_columns: &FixedColumns,
     params: &[Ident],
     logup_unbatched_tail: usize,
 ) -> TokenStream {
@@ -3518,6 +3516,8 @@ fn generate_embedded_preprocessed(
         .iter()
         .map(ToString::to_string)
         .collect();
+    let preprocessed = fixed_columns.flatten();
+    let fixed_row = fixed_columns.row_type(&function.name);
     let mut preprocessed_by_name = HashMap::new();
     for (position, (name, id)) in preprocessed.iter().enumerate() {
         if !field_names.contains(&name.to_string()) {
@@ -3733,6 +3733,8 @@ fn generate_embedded_preprocessed(
         }
 
         #evaluation
+
+        #fixed_row
 
         /// Preprocessed columns in the exact order consumed by the generated
         /// interaction witness.
