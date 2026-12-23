@@ -12,6 +12,8 @@
 //!   additive absorption, 1-word end marker as padding).
 //! - Drawing hashes `digest || n_draws || DRAW_TAG`, incrementing the
 //!   counter, so draws never feed back into the digest.
+//! - The proof-of-work check hashes `digest || 0 || POW_TAG`, so its zero bits
+//!   say nothing about the draws that follow the nonce.
 //! - `u32` inputs are split into 16-bit halves before absorption: a u32 can
 //!   exceed the field modulus, and the split keeps encoding injective.
 //! - Merkle node hashing overwrites the full 16-word state with the two
@@ -35,6 +37,8 @@ use crate::proof_shape::ProofHasher;
 
 /// Tag absorbed when drawing randomness (domain separation from mixing).
 pub const DRAW_TAG: u32 = 0x44524157; // "DRAW"
+/// Tag absorbed when checking a proof-of-work nonce.
+const POW_TAG: u32 = 0x00504F57; // "POW"
 /// Capacity tag for leaf hashing (domain separation from node hashing).
 pub const LEAF_TAG: u32 = 1;
 
@@ -114,16 +118,15 @@ impl Poseidon2M31Channel {
         self.n_draws = 0;
     }
 
-    fn draw_words(&mut self) -> [u32; RATE] {
-        let input: Vec<u32> = self
-            .digest
-            .0
-            .iter()
-            .copied()
-            .chain([self.n_draws, DRAW_TAG])
-            .collect();
-        self.n_draws += 1;
+    fn derive_words(&self, counter: u32, tag: u32) -> [u32; RATE] {
+        let input: Vec<u32> = self.digest.0.into_iter().chain([counter, tag]).collect();
         hash_words(&input, 0).0
+    }
+
+    fn draw_words(&mut self) -> [u32; RATE] {
+        let words = self.derive_words(self.n_draws, DRAW_TAG);
+        self.n_draws += 1;
+        words
     }
 
     fn draw_base_felts(&mut self) -> [BaseField; RATE] {
@@ -137,7 +140,7 @@ impl Channel for Poseidon2M31Channel {
     fn verify_pow_nonce(&self, n_bits: u32, nonce: u64) -> bool {
         let mut channel = self.clone();
         channel.mix_u64(nonce);
-        channel.draw_words()[0].trailing_zeros() >= n_bits
+        channel.derive_words(0, POW_TAG)[0].trailing_zeros() >= n_bits
     }
 
     fn mix_u32s(&mut self, data: &[u32]) {
@@ -303,6 +306,19 @@ mod tests {
         let mut b = Poseidon2M31Channel::default();
         b.mix_u32s(&[42]);
         assert_ne!(a.draw_secure_felt(), b.draw_secure_felt());
+    }
+
+    #[test]
+    fn test_first_draw_after_a_pow_nonce_is_not_the_pow_check_word() {
+        const BITS: u32 = 12;
+        let mut channel = Poseidon2M31Channel::default();
+        channel.mix_u32s(&[42]);
+        let nonce = (0..)
+            .find(|&nonce| channel.verify_pow_nonce(BITS, nonce))
+            .expect("some nonce has twelve trailing zero bits");
+        channel.mix_u64(nonce);
+        // A draw independent of the check has twelve zero bits with probability 2^-12.
+        assert!(channel.draw_u32s()[0].trailing_zeros() < BITS);
     }
 
     #[test]

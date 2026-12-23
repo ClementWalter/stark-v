@@ -920,12 +920,24 @@ impl fmt::Display for TranscriptError {
 impl std::error::Error for TranscriptError {}
 
 #[cfg(test)]
+impl<B> TranscriptKernel<B>
+where
+    B: TranscriptBackend + Clone,
+    B::Error: From<TranscriptError>,
+{
+    /// First nonce whose check from the current state gives `accepted`.
+    pub(crate) fn find_nonce(&self, bits: u32, accepted: bool) -> u64 {
+        (0..)
+            .find(|&nonce| self.clone().verify_and_absorb_pow(nonce, bits).is_ok() == accepted)
+            .expect("the nonce space contains both outcomes")
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use rstest::rstest;
     use stwo::core::channel::{Channel, MerkleChannel};
-    use stwo::core::proof_of_work::GrindOps;
     use stwo::core::queries::draw_queries;
-    use stwo::prover::backend::simd::SimdBackend;
 
     use prover::poseidon2_channel::{
         Poseidon2M31Channel, Poseidon2M31Hash, Poseidon2M31MerkleChannel,
@@ -999,11 +1011,11 @@ mod tests {
     fn valid_pow_transition_matches_the_existing_channel() {
         let mut reference = Poseidon2M31Channel::default();
         reference.mix_u32s(&[1, 2, 3]);
-        let nonce = <SimdBackend as GrindOps<Poseidon2M31Channel>>::grind(&reference, 8);
         let mut kernel = TranscriptKernel::<NativeTranscriptBackend>::default();
         kernel
             .absorb_u32s(&[1, 2, 3])
             .expect("the fixture words are accepted");
+        let nonce = kernel.find_nonce(8, true);
         let result = kernel
             .verify_and_absorb_pow(nonce, 8)
             .and_then(|()| kernel.draw_secure_field());
@@ -1013,16 +1025,11 @@ mod tests {
 
     #[rstest]
     fn invalid_pow_transition_is_rejected() {
-        let mut reference = Poseidon2M31Channel::default();
-        reference.mix_u32s(&[1, 2, 3]);
-        let mut nonce = 0;
-        while reference.verify_pow_nonce(8, nonce) {
-            nonce += 1;
-        }
         let mut kernel = TranscriptKernel::<NativeTranscriptBackend>::default();
         kernel
             .absorb_u32s(&[1, 2, 3])
             .expect("the fixture words are accepted");
+        let nonce = kernel.find_nonce(8, false);
         assert!(matches!(
             kernel.verify_and_absorb_pow(nonce, 8),
             Err(TranscriptError::InvalidProofOfWork {
@@ -1112,13 +1119,11 @@ mod tests {
 
     #[rstest]
     fn recorded_pow_check_is_anchored_to_its_draw_permutation() {
-        let mut reference = Poseidon2M31Channel::default();
-        reference.mix_u32s(&[1, 2, 3]);
-        let nonce = <SimdBackend as GrindOps<Poseidon2M31Channel>>::grind(&reference, 8);
         let mut kernel = TranscriptKernel::<RecordingTranscriptBackend>::default();
         kernel
             .absorb_u32s(&[1, 2, 3])
             .expect("the fixture words are accepted");
+        let nonce = kernel.find_nonce(8, true);
         kernel
             .verify_and_absorb_pow(nonce, 8)
             .expect("the generated nonce satisfies the fixture challenge");
@@ -1217,13 +1222,11 @@ mod tests {
 
     #[rstest]
     fn pow_check_must_reference_the_final_call_of_a_draw_frame() {
-        let mut reference = Poseidon2M31Channel::default();
-        reference.mix_u32s(&[1, 2, 3]);
-        let nonce = <SimdBackend as GrindOps<Poseidon2M31Channel>>::grind(&reference, 8);
         let mut kernel = TranscriptKernel::<RecordingTranscriptBackend>::default();
         kernel
             .absorb_u32s(&[1, 2, 3])
             .expect("the fixture words are accepted");
+        let nonce = kernel.find_nonce(8, true);
         kernel
             .verify_and_absorb_pow(nonce, 8)
             .expect("the generated nonce satisfies the fixture challenge");

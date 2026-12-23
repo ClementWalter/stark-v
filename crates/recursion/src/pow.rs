@@ -289,14 +289,9 @@ mod tests {
     use crate::wire::ProofKind;
     use air::digest::M31Word;
     use rstest::rstest;
-    use stwo::core::channel::Channel;
     use stwo::core::pcs::TreeVec;
     use stwo::core::poly::circle::CanonicCoset;
-    use stwo::core::proof_of_work::GrindOps;
-    use stwo::prover::backend::simd::SimdBackend;
     use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
-
-    use prover::poseidon2_channel::Poseidon2M31Channel;
 
     use super::*;
     use crate::kernel::{VerifierControlPlan, VerifierProgramSpec, VerifierSchema};
@@ -338,18 +333,15 @@ mod tests {
     }
 
     fn pow_trace() -> TranscriptTrace {
-        let mut reference = Poseidon2M31Channel::default();
-        reference.mix_u32s(&[1, 2, 3]);
         let mut kernel = TranscriptKernel::<RecordingTranscriptBackend>::default();
         kernel
             .absorb_u32s(&[1, 2, 3])
             .expect("fixture words are accepted");
         for bits in [8, 10] {
-            let nonce = <SimdBackend as GrindOps<Poseidon2M31Channel>>::grind(&reference, bits);
+            let nonce = kernel.find_nonce(bits, true);
             kernel
                 .verify_and_absorb_pow(nonce, bits)
                 .expect("ground nonce satisfies the fixture challenge");
-            reference.mix_u64(nonce);
         }
         kernel.into_backend().into_trace()
     }
