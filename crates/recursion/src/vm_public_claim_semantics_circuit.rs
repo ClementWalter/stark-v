@@ -902,8 +902,11 @@ pub(crate) mod tests {
     use stwo::core::fields::m31::P as M31_MODULUS;
 
     pub(crate) fn valid_words() -> (Vec<M31Word>, StatementWords) {
+        words_for_claim(public_data())
+    }
+
+    fn words_for_claim(claim: PublicData) -> (Vec<M31Word>, StatementWords) {
         let shape = shape();
-        let claim = public_data();
         let initial_io = IoDigest::from(
             Digest8::try_from(claim.initial_public_io_state)
                 .expect("fixture initial journal digest is canonical"),
@@ -996,6 +999,21 @@ pub(crate) mod tests {
             },
         )
         .expect("fixture word widths are fixed")
+    }
+
+    #[rstest]
+    #[case::at_limit(MAX_SEGMENT_CLOCK, true)]
+    #[case::past_limit(MAX_SEGMENT_CLOCK + 1, false)]
+    fn native_and_recursive_segment_clock_limits_agree(#[case] clock: u32, #[case] accepted: bool) {
+        // The span and job must agree with the claim to isolate the cycle limit.
+        let (claim, statement) = words_for_claim(PublicData {
+            clock,
+            ..public_data()
+        });
+        let native =
+            prover::verifier::check_clock_range(clock, &crate::profile::vm_component_log_sizes());
+        let recursive = circuit(&claim, &statement).nonzero_output_count() == 0;
+        assert_eq!((native.is_ok(), recursive), (accepted, accepted));
     }
 
     #[rstest]
