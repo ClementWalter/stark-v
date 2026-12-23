@@ -300,6 +300,15 @@ pub fn poseidon2_traced_digest(
 #[cfg(test)]
 mod permutation_tests {
     use super::*;
+    use crate::relations::relation_types::{poseidon2, poseidon2_io};
+
+    // The permutation adapter emits prefix or full-state tuples without local declarations.
+    #[rstest::rstest]
+    #[case::state(poseidon2::ARITY, T)]
+    #[case::input_output(poseidon2_io::ARITY, 2 * T)]
+    fn adapter_width_matches_registry(#[case] width: usize, #[case] expected: usize) {
+        assert_eq!(width, expected);
+    }
 
     #[test]
     fn test_fill_matches_permutation() {

@@ -203,7 +203,7 @@ struct AirFnsInput {
     /// Relation bundle used by a generated embedded component. The default is
     /// the zkVM prover bundle; recursion supplies a bundle containing the exact
     /// shared relation instances used by its universal registry.
-    embedded_relations: Path,
+    embedded_relations: Option<Path>,
     /// Number of adjacent LogUp fractions combined in one interaction column
     /// for generated embedded components.
     logup_batch: usize,
@@ -300,9 +300,9 @@ impl Parse for AirFnsInput {
             input.parse::<Token![:]>()?;
             let path = input.parse::<Path>()?;
             input.parse::<Token![,]>()?;
-            path
+            Some(path)
         } else {
-            syn::parse_quote!(crate::relations::Relations)
+            None
         };
 
         let logup_batch = if input
@@ -2880,6 +2880,9 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
     }
 
     if let Some(flags) = embedded {
+        let vm_registry = embedded_relations.is_none() && embedded_component;
+        let embedded_relations =
+            embedded_relations.unwrap_or_else(|| syn::parse_quote!(crate::relations::Relations));
         let constructors = match (&embedded_proof_kind, lowered.as_slice()) {
             (Some(proof_kind), [function]) => generate_uniform_constructors(
                 function,
@@ -2928,11 +2931,7 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
             component.extend(TokenStream::from(sources));
             return component;
         }
-        // In embedded mode the declared relations are NOT given their own
-        // generated types — `emit`/`consume` map onto the host
-        // `crate::relations::Relations` (an opcode emitting `program_access`,
-        // `memory_access`, range checks, …). The declarations only fix arity
-        // for the parser.
+        // The parser needs tuple widths before Rust resolves the VM registry.
         let mut component = generate_embedded(
             &mut lowered,
             &flags,
@@ -2944,6 +2943,16 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
                 vm_access: vm_access.as_ref(),
             },
         );
+        if vm_registry {
+            for (name, width) in &external_relations {
+                component.extend(TokenStream::from(quote! {
+                    const _: () = assert!(
+                        crate::relations::relation_types::#name::ARITY == #width,
+                        concat!("arity of `", stringify!(#name), "` differs from the VM registry"),
+                    );
+                }));
+            }
+        }
         component.extend(TokenStream::from(constructors));
         return component;
     }

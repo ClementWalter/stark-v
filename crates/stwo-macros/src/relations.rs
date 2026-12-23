@@ -147,6 +147,9 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
             );
 
             impl #name {
+                /// Width shared by the lookup table and its callers.
+                pub const ARITY: usize = #col_count;
+
                 pub fn dummy() -> Self {
                     Self(stwo_constraint_framework::logup::LookupElements::dummy())
                 }
