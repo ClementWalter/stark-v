@@ -100,11 +100,16 @@ fn key(tuple: &[E]) -> [(u64, u64, u64); 1 << BUS_BITS] {
 impl Machine {
     /// The program `ops` over a memory of arbitrary words, with no row yet.
     pub fn new(ops: &[Op]) -> Self {
+        Self::executing(ops, ops)
+    }
+
+    /// A machine that executes `ops` where the program states `stated`.
+    pub fn executing(ops: &[Op], stated: &[Op]) -> Self {
         let mut rng = crate::keccak_model::Rng(0x9e37_79b9_7f4a_7c15);
         let mut machine = Self {
             ops: ops.to_vec(),
-            stated_program: ops.to_vec(),
-            stated: program(ops).stacked_bytecode().to_vec(),
+            stated_program: stated.to_vec(),
+            stated: program(stated).stacked_bytecode().to_vec(),
             memory: (0..1 << LOG_MEMORY)
                 .map(|_| E::new(rng.next(), rng.next(), rng.next()))
                 .collect(),

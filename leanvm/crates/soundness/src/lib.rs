@@ -8,7 +8,7 @@ pub mod fixtures;
 pub mod forgeries;
 pub mod keccak;
 #[path = "../../verifier/tests/support/keccak_model.rs"]
-pub mod keccak_model;
+mod keccak_model;
 mod machine;
 
 pub use machine::{Machine, Violation, exit, g};

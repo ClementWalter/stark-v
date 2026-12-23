@@ -73,6 +73,8 @@ fn a_taken_condition_memory_does_not_hold_is_rejected(#[values(0, 1, 2)] limb: u
 #[case::fp_with_the_local_low_limb(run(deref(Fp)), |local: E, held: E| held + E::new(local.c0, 0, 0))]
 #[case::fp_with_the_local_middle_limb(run(deref(Fp)), |local: E, held: E| held + E::new(0, local.c1, 0))]
 #[case::fp_with_the_local_high_limb(run(deref(Fp)), |local: E, held: E| held + E::new(0, 0, local.c2))]
+#[case::pc_with_the_local_cell(run(deref(Pc)), |local: E, held: E| held + local)]
+#[case::fp_with_the_local_cell(run(deref(Fp)), |local: E, held: E| held + local)]
 fn a_store_of_another_mode_is_rejected(#[case] mut machine: Machine, #[case] store: fn(E, E) -> E) {
     machine.memory[22] = store(machine.memory[11], machine.memory[22]);
     machine.count_reads();

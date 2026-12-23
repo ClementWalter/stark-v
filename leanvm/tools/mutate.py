@@ -6,11 +6,11 @@
 """Remove one declared rule at a time and record which soundness test turns red.
 
 Every mutation edits a copy of the repository, never the repository itself: the
-copy holds real files where the workspace links to the reference, and has a
-target directory of its own. The outcomes:
+copy holds real files where the workspace links to the reference. The copy and its
+builds live under leanvm/target/mutation, one campaign at a time. The outcomes:
 
-caught        the rule's own test failed because the forgery was accepted
-other verdict the rule's own test failed, the forgery rejected for another reason
+caught        each of the rule's own tests failed because its forgery was accepted
+other verdict some did, or a forgery was rejected for another reason
 elsewhere     other tests failed, the rule's own did not
 survived      every test passed
 no build      the mutated code does not compile: nothing was tested
@@ -23,12 +23,13 @@ Usage::
 
     uv run leanvm/tools/mutate.py --check             # the edits apply, no build
     uv run leanvm/tools/mutate.py --only 'memory\\.xor'
-    uv run leanvm/tools/mutate.py --workdir /big/disk --report report.json
+    uv run leanvm/tools/mutate.py --report report.json
 """
 
 from __future__ import annotations
 
 import argparse
+import fcntl
 import hashlib
 import json
 import logging
@@ -46,7 +47,8 @@ from pathlib import Path
 
 LOGGER = logging.getLogger("mutate")
 REPOSITORY = Path(__file__).resolve().parents[2]
-SKIPPED = shutil.ignore_patterns("target", ".git", "external", "formal", "node_modules")
+WORKDIR = REPOSITORY / "leanvm/target/mutation"
+SKIPPED = shutil.ignore_patterns("target", ".git", ".trunk", "external", "formal")
 
 VERIFIER = "leanvm/crates/verifier/src"
 MACHINE = f"{VERIFIER}/machine.rs"
@@ -255,13 +257,25 @@ def fetches() -> Iterator[Mutation]:
         for i, neighbor in enumerate(table.neighbors):
             operands = list(table.fetch)
             operands[i] = table.only(table.fetch[neighbor], table.fetch[i])
+            fetched = table.edit(fetch, f"bytecode(pc, tag, {', '.join(operands)}")
             yield Mutation(
                 f"bytecode.{table.name}.operand_{i}",
-                (table.edit(fetch, f"bytecode(pc, tag, {', '.join(operands)}"),),
+                (fetched, *fixed_slot(table.fetch[i])),
                 case("bytecode::a_keccak_with", table.cases[i])
                 if table is KECCAK
                 else case("bytecode::a_row_with", f"{table.name}_{table.cases[i]}"),
             )
+
+
+def fixed_slot(operand: str) -> tuple[Edit, ...]:
+    """The slot of a flag as a literal: the program's check finds it by its column, which
+    a mutated tuple no longer holds."""
+    slots = {
+        "f_pc": ("slot_of(OP_DEREF, machine::deref::F_PC)", "7"),
+        "f_fp": ("slot_of(OP_DEREF, machine::deref::F_FP)", "8"),
+        "F": ("slot_of(OP_KECCAK, KECCAK_FLAG_COL)", "14"),
+    }
+    return (Edit(BYTECODE, *slots[operand]),) if operand in slots else ()
 
 
 def cells() -> Iterator[Mutation]:
@@ -301,13 +315,13 @@ def stores() -> Iterator[Mutation]:
             "pc_gate",
             "let keep = 1 + f_pc + f_fp;",
             "let keep = 1 + f_fp;",
-            "pc_with_the",
+            "pc_with_the_local_cell",
         ),
         (
             "fp_gate",
             "let keep = 1 + f_pc + f_fp;",
             "let keep = 1 + f_pc;",
-            "fp_with_the",
+            "fp_with_the_local_cell",
         ),
     ):
         yield Mutation(
@@ -317,11 +331,15 @@ def stores() -> Iterator[Mutation]:
 
 def constraints() -> Iterator[Mutation]:
     """`JUMP`'s two equations."""
-    for name, equation, test in (
-        ("inverse", "constrain b + v_cond * w;", "constraints::a_jump_taken_on_zero"),
-        ("taken", "constrain v_cond * (b + 1);", "constraints::a_jump_not_taken"),
+    # The declaration refuses a column nothing reads, so `w` stays in an equation that
+    # says nothing of a zero condition: it holds for any `b` at `w = 0`.
+    for name, equation, weaker, test in (
+        ("inverse", "constrain b + v_cond * w;", "constrain w * (b + 1);", "taken_on"),
+        ("taken", "constrain v_cond * (b + 1);", "", "not_taken_on"),
     ):
-        yield Mutation(f"constraint.{name}", (JUMP.edit(equation, ""),), test)
+        edit = JUMP.edit(equation, weaker)
+        owner = rf"constraints::a_jump_{test}"
+        yield Mutation(f"constraint.{name}", (edit,), owner)
 
 
 def keccak() -> Iterator[Mutation]:
@@ -567,6 +585,7 @@ def boundaries() -> Iterator[Mutation]:
 def programs() -> Iterator[Mutation]:
     """What makes a bytecode a program: the gates and flags the tables take as bits."""
     flags, slot = "keccak_flags_no_mode_has", "a_slot_no_instruction_fills"
+    unused = "None | Some([]) => slot(s) == 0"
     for part, old, new, owner in (
         ("modes", "&& modes == 1", "", case(flags, "state_and_two")),
         (
@@ -589,28 +608,33 @@ def programs() -> Iterator[Mutation]:
         ),
         (
             "deref",
-            "matches!((slot(7), slot(8)), (0, 0) | (1, 0) | (0, 1)) && ",
-            "",
+            "matches!((slot(DEREF_F_PC_SLOT), slot(DEREF_F_FP_SLOT)), (0, 0) | (1, 0) | (0, 1))",
+            "true",
             "a_deref_of_two_modes",
         ),
-        ("leading_slots", "(0..3).all(|s| slot(s) == 0)", "true", case(slot, "count")),
         (
-            "set_unused",
-            "Some(OP_SET) => zero_from(8)",
-            "Some(OP_SET) => true",
-            case(slot, "set_unused_slot"),
+            "leading_slots",
+            "_ if s < FIRST_PROGRAM_SLOT => slot(s) == 0",
+            "_ if s < FIRST_PROGRAM_SLOT => true",
+            case(slot, "(separator|address|count)"),
         ),
         (
-            "unused",
-            "Some(_) => zero_from(7)",
-            "Some(_) => true",
-            case(slot, "xor_unused_slot"),
+            "constant_slots",
+            unused,
+            "None => slot(s) == 0, Some([]) => true",
+            case(slot, "(xor|mul|set|jump)_unused_slot"),
         ),
         (
-            "keccak_unused",
-            " && zero_from(KECCAK_BYTECODE_FLAG_SLOT + 1)",
-            "",
-            case(slot, "keccak_unused_slot"),
+            "slots_past_the_tuple",
+            unused,
+            "None => true, Some([]) => slot(s) == 0",
+            case(slot, "(deref|keccak)_unused_slot"),
+        ),
+        (
+            "opcode_value",
+            "slot(s) == *coefficient",
+            "true",
+            case(slot, "(two_opcodes|opcode_past_the_tables)"),
         ),
         ("opcode", "None => false", "None => true", case(slot, "no_opcode")),
         ("length", "n.is_power_of_two()\n        && ", "", "a_length_that_is_no_power"),
@@ -745,8 +769,10 @@ def judge(mutation: Mutation, run: Run) -> str:
         return "no build"
     if run.error:
         return "no verdict"
-    owned = [name for name in run.failed if re.search(mutation.test, name)]
-    if set(owned) & set(run.accepted) or (owned and mutation.rule in ANY_VERDICT):
+    names = [*run.passed, *run.failed]
+    owners = {name for name in names if re.search(mutation.test, name)}
+    owned = owners & set(run.failed)
+    if owned and (mutation.rule in ANY_VERDICT or owners <= set(run.accepted)):
         return "caught"
     if owned:
         return "other verdict"
@@ -774,7 +800,9 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--list", action="store_true", help="name the rules")
     parser.add_argument("--report", type=Path, help="write the outcomes as JSON")
-    parser.add_argument("--workdir", type=Path, help="keep the copy and its build here")
+    parser.add_argument(
+        "--workdir", type=Path, default=WORKDIR, help="where the copy and its builds go"
+    )
     return parser.parse_args()
 
 
@@ -787,25 +815,38 @@ def main() -> int:
         for mutation in selected:
             LOGGER.info("%s", mutation.rule)
         return 0
-    with tempfile.TemporaryDirectory() as temporary:
-        root = (args.workdir or Path(temporary)).resolve() / "repository"
-        # A copy left by an interrupted campaign may hold a mutation.
-        shutil.rmtree(root, ignore_errors=True)
-        shutil.copytree(
-            REPOSITORY,
-            root,
-            ignore=SKIPPED,
-            ignore_dangling_symlinks=True,
+    if args.check:
+        # Apart from a campaign that may be running.
+        with tempfile.TemporaryDirectory() as temporary:
+            return int(prepare(selected, Path(temporary) / "repository") is None)
+    workdir = args.workdir.resolve()
+    workdir.mkdir(parents=True, exist_ok=True)
+    with (workdir / "lock").open("w") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            LOGGER.error("another campaign runs in %s", workdir)
+            return 1
+        root = workdir / "repository"
+        originals = prepare(selected, root)
+        return (
+            1 if originals is None else mutate(selected, root, originals, args.report)
         )
-        present = [path for path in paths(selected) if (root / path).is_file()]
-        originals = {path: (root / path).read_text() for path in present}
-        broken = {m.rule: why for m in selected if (why := check(m, root, originals))}
-        for rule, why in broken.items():
-            LOGGER.error("does not apply: %s: %s", rule, why)
-        LOGGER.info("%d of %d edits apply", len(selected) - len(broken), len(selected))
-        if args.check or broken:
-            return int(bool(broken))
-        return mutate(selected, root, originals, args.report)
+
+
+def prepare(selected: list[Mutation], root: Path) -> dict[str, str] | None:
+    """Copy the repository to `root`: the text of each file `selected` edits, or None if
+    an edit does not apply."""
+    # A copy left by an interrupted campaign may hold a mutation.
+    shutil.rmtree(root, ignore_errors=True)
+    shutil.copytree(REPOSITORY, root, ignore=SKIPPED)
+    present = [path for path in paths(selected) if (root / path).is_file()]
+    originals = {path: (root / path).read_text() for path in present}
+    broken = {m.rule: why for m in selected if (why := check(m, root, originals))}
+    for rule, why in broken.items():
+        LOGGER.error("does not apply: %s: %s", rule, why)
+    LOGGER.info("%d of %d edits apply", len(selected) - len(broken), len(selected))
+    return None if broken else originals
 
 
 def resumed(report: Path | None, sources: str) -> dict[str, dict]:
@@ -833,6 +874,8 @@ def mutate(
 ) -> int:
     sources = digest(root)
     done = resumed(report, sources)
+    asked = {fingerprint(mutation, sources) for mutation in selected}
+    others = [record for key, record in done.items() if key not in asked]
     results = []
     # The rules that need no proof first.
     for package in ("soundness", "lean_vm_core"):
@@ -872,7 +915,7 @@ def mutate(
             # Written after each run, so an interrupted campaign keeps its outcomes.
             if report:
                 partial = report.with_suffix(".partial")
-                partial.write_text(json.dumps(results, indent=1))
+                partial.write_text(json.dumps(others + results, indent=1))
                 partial.replace(report)
     missed = [r for r in results if r["outcome"] != "caught"]
     LOGGER.info("caught %d of %d", len(results) - len(missed), len(results))

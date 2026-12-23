@@ -81,8 +81,11 @@ impl Step {
         self.flags.word().expect("the flags of a program")
     }
 
+    /// The flags as the instruction's description reads them, which must find them valid too.
     fn model(&self) -> Flags {
-        Flags::of(self.word())
+        let word = self.word();
+        assert!(Flags::valid(word), "flag word {word:#x} names no mode");
+        Flags::of(word)
     }
 
     pub fn output(&self) -> [u64; 25] {
@@ -100,7 +103,7 @@ impl Step {
         let slots = slot_cells(self.model(), &self.input);
         std::array::from_fn(|cell| match cell {
             0..9 => {
-                let (low, high) = cell_lanes(self.flags.in_odd, cell);
+                let (low, high) = cell_lanes(self.model().odd, cell);
                 [low, high].map(|lane| message_limb(self.model(), &self.input, lane, self.fill))
             }
             9..13 => [self.input[2 * cell - 1], self.input[2 * cell]],

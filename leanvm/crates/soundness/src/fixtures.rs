@@ -72,6 +72,22 @@ pub fn program(op: Op) -> Machine {
     machine
 }
 
+/// `executed` where the program states `stated`, an instruction of the same operands. Where a `JUMP` is executed the
+/// exits are too, so the program states them as `XOR`s: no opcode but the stated ones then needs a table.
+pub fn run_as(executed: Op, stated: Op) -> Machine {
+    let stated_exit = match (executed, exit()) {
+        (Op::Jump { .. }, Op::Jump { oc, od, of }) => Op::Xor { a: oc, b: od, c: of },
+        (_, exit) => exit,
+    };
+    let ops = [executed, exit(), exit(), exit()];
+    let mut machine = Machine::executing(&ops, &[stated, stated_exit, stated_exit, stated_exit]);
+    satisfy(&mut machine, executed);
+    machine.visit(0, 0);
+    machine.visit(1, 0);
+    machine.count_reads();
+    machine
+}
+
 /// `op` executed honestly.
 pub fn run(op: Op) -> Machine {
     let mut machine = program(op);

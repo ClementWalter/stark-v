@@ -4,7 +4,7 @@ use isa::DerefMode::{Cell, Fp, Pc};
 use isa::Op;
 use rstest::rstest;
 use soundness::Violation::Bytecode;
-use soundness::fixtures::{JUMP, MUL, SET, STATE, TWO, XOR, deref, keccak_run, run};
+use soundness::fixtures::{JUMP, MUL, SET, STATE, TWO, XOR, deref, keccak_run, run, run_as};
 use soundness::g;
 use std::collections::BTreeSet;
 use verifier::E;
@@ -39,10 +39,7 @@ fn a_keccak_where_the_program_has_none_is_rejected() {
 #[case::set_for_deref(Op::Set { o: 10, k: E::new(1 << 2, 1 << 11, 0) }, deref(Cell))]
 #[case::deref_for_set(deref(Cell), Op::Set { o: 10, k: E::new(1 << 2, 1 << 11, 0) })]
 fn a_row_of_another_opcode_is_rejected(#[case] executed: Op, #[case] stated: Op) {
-    let mut machine = run(executed);
-    machine.state_instruction(0, stated);
-    machine.count_reads();
-    assert_eq!(machine.violations(), BTreeSet::from([Bytecode]));
+    assert_eq!(run_as(executed, stated).violations(), BTreeSet::from([Bytecode]));
 }
 
 /// The program's slot repeats another of its slots, where the row's operand differs from it.

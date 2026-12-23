@@ -8,12 +8,18 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import re
+
+
+TEST_MODULE = re.compile(
+    r'^#\[cfg\(test\)\]\s+(?:#\[path = "([^"]+)"\]\s+)?mod (\w+);', re.MULTILINE
+)
 
 
 def source_lines(path):
     """Normalize indentation and skip blank lines, line comments and trailing test modules."""
     lines = Counter()
-    for raw in path.read_text().splitlines():
+    for raw in TEST_MODULE.sub("", path.read_text()).splitlines():
         if raw.startswith("mod tests {"):
             break
         line = raw.partition("//")[0].strip()
@@ -25,11 +31,22 @@ def source_lines(path):
 def sources(root):
     if not root.is_dir():
         raise FileNotFoundError(root)
-    return {
+    files = {
         p.relative_to(root): p
         for p in root.rglob("*.rs")
         if "tests" not in p.relative_to(root).parts and p.name != "tests.rs"
     }
+
+    excluded = set()
+    for path, source in files.items():
+        parent = path.parent if path.name in {"lib.rs", "main.rs", "mod.rs"} else path.with_suffix("")
+        for override, name in TEST_MODULE.findall(source.read_text()):
+            if override:
+                excluded.add(path.parent / override)
+            else:
+                excluded.add(parent / f"{name}.rs")
+                excluded.add(parent / name / "mod.rs")
+    return {path: source for path, source in files.items() if path not in excluded}
 
 
 def count(workspace):

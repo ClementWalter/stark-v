@@ -60,9 +60,13 @@ fn prove(root: &Path, case: &str, size: usize) -> Node {
                 }));
             }
         }
-        "recursion" => {
-            children.push(load(&root.join("xmss")));
-            children.push(load(&root.join("second")));
+        "recursion" | "mixed" | "mixed-da" => {
+            let inputs = match case {
+                "recursion" => ["xmss", "second"],
+                "mixed" => ["xmss", "sphincs"],
+                _ => ["mixed", "da"],
+            };
+            children.extend(inputs.map(|name| load(&root.join(name))));
         }
         _ => panic!("unknown case"),
     }
@@ -73,6 +77,7 @@ fn prove(root: &Path, case: &str, size: usize) -> Node {
         .extend(sphincs.iter().map(|(key, msg, _)| (*key, *msg)));
     for (claims, _) in &children {
         expected.lean_xmss.extend_from_slice(&claims.lean_xmss);
+        expected.lean_sphincs.extend_from_slice(&claims.lean_sphincs);
     }
     expected.lean_xmss.sort_unstable();
     expected.lean_sphincs.sort_unstable();
@@ -83,7 +88,10 @@ fn prove(root: &Path, case: &str, size: usize) -> Node {
         aggregate(&children, xmss, sphincs, matrix.as_ref(), OutputClaims::All, rate).expect("prove Ethereum guest");
     let elapsed = start.elapsed().as_nanos();
     println!("{elapsed} {} {}", bench_harness::peak_rss_bytes(), stats.cycles);
-    expected.da_commitment = matrix.as_ref().map(lean_da::BlobMatrix::commitment);
+    expected.da_commitment = matrix
+        .as_ref()
+        .map(lean_da::BlobMatrix::commitment)
+        .or_else(|| children.iter().find_map(|(child, _)| child.da_commitment));
     assert_eq!(claims, expected);
     (claims, proof)
 }

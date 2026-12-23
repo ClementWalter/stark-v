@@ -1,5 +1,9 @@
 //! One small program through both graphs: ours, and the untouched reference. The program hashes two blocks and loops
 //! over field arithmetic, so every instruction table holds executed rows.
+//!
+//! Guest adapted from leanVM at 9c35d83, `crates/prover/lean_vm_core/tests/verifiers/fixture.rs`.
+//! Copyright (c) 2026 leanEthereum (LICENSE-MIT).
+//! Copyright 2026 Succinct Labs, Benedikt Bunz, and William Wang (LICENSE-APACHE).
 
 use rstest::rstest;
 use std::sync::LazyLock;

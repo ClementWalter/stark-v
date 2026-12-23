@@ -16,7 +16,10 @@ import tomllib
 
 HERE = Path(__file__).resolve().parent
 REV = "9c35d8392099d4938c52b251a8bbc575d64e11db"
-CASES = ("xmss", "sphincs", "da", "recursion")
+BASELINE = HERE.parent / "target/reference"
+REFERENCE_DRIVER = BASELINE / "target/release/leanvm-conformance"
+README_CASES = ("xmss", "sphincs", "da", "recursion")
+CASES = (*README_CASES, "mixed", "mixed-da")
 METRICS = ("prove_ns", "peak_rss_bytes", "proof_bytes")
 
 
@@ -103,8 +106,13 @@ def compare(args):
         if case not in sizes or int(count) < 1 or (case == "da" and int(count) > 32):
             raise ValueError(f"invalid leaf size: {spec}")
         sizes[case] = int(count)
-    sizes.update(second=sizes["xmss"], recursion=sizes["xmss"])
-    cases = set(args.case or CASES)
+    sizes.update(second=sizes["xmss"], recursion=sizes["xmss"], mixed=2)
+    sizes["mixed-da"] = 2
+    cases = set(args.case or (README_CASES if args.readme else CASES))
+    if "mixed-da" in cases:
+        cases.update(("mixed", "da"))
+    if "mixed" in cases:
+        cases.update(("xmss", "sphincs"))
     if "recursion" in cases:
         cases.update(("xmss", "second"))
     args.output.mkdir(parents=True, exist_ok=False)
@@ -115,6 +123,9 @@ def compare(args):
                    log_inv_rate=2 if case in ("xmss", "second") else 1)
         if case == "recursion":
             row.update(children=2, leaf_log_inv_rate=2, xmss_per_leaf=size)
+        elif case in ("mixed", "mixed-da"):
+            row.update(children=2, xmss=sizes["xmss"], sphincs=sizes["sphincs"],
+                       blobs=sizes["da"] if case == "mixed-da" else 0)
         samples = {label: [] for label in binaries}
         for index in range(args.repeat):
             order = reversed(binaries) if index % 2 else iter(binaries)
@@ -178,11 +189,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(required=True)
     baseline = commands.add_parser("build-reference")
-    baseline.add_argument("source", type=Path)
-    baseline.add_argument("dest", type=Path)
+    baseline.add_argument("source", type=Path, nargs="?", default=HERE.parent / "reference")
+    baseline.add_argument("dest", type=Path, nargs="?", default=BASELINE)
     baseline.set_defaults(run=lambda a: build(a.source.resolve(), a.dest.resolve()))
     run = commands.add_parser("run")
-    run.add_argument("reference", type=Path)
+    run.add_argument("reference", type=Path, nargs="?", default=REFERENCE_DRIVER)
     run.add_argument("output", type=Path)
     run.add_argument("--candidate", type=Path)
     run.add_argument("--threads", default="4", choices=["1", "2", "3", "4"])
@@ -193,7 +204,7 @@ def main():
                      help="override a leaf size, including both XMSS leaves of recursion")
     run.set_defaults(run=compare)
     guest = commands.add_parser("guest", help="compile the guest alone and compare bytecode and constants")
-    guest.add_argument("reference", type=Path)
+    guest.add_argument("reference", type=Path, nargs="?", default=REFERENCE_DRIVER)
     guest.add_argument("output", type=Path)
     guest.add_argument("--candidate", type=Path)
     guest.set_defaults(run=guests)
