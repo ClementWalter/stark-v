@@ -92,6 +92,7 @@ words:
   - lateout
   - leanisa
   - leanvm
+  - limbwise
   - littleriscv
   - loadb
   - loadbu
@@ -194,6 +195,7 @@ words:
   - stwo
   - Succinct
   - sumcheck
+  - summands
   - syscall
   - syscalls
   - subexpression
