@@ -21,14 +21,16 @@ use stwo::prover::pcs::CommitmentSchemeProver;
 use stwo::prover::poly::circle::PolyOps;
 use stwo::prover::poly::twiddles::TwiddleTree;
 use stwo::prover::{ProvingError, prove, prove_ex};
-use stwo_constraint_framework::TraceLocationAllocator;
+use stwo_constraint_framework::{INTERACTION_TRACE_IDX, TraceLocationAllocator};
 
 use air::trace::Poseidon2Table;
 use air::trace::prover_columns::Poseidon2Columns;
 
 use crate::errors::VerificationError;
 use crate::precompile::{JointInteractionProof, bind_joint_interaction};
-use crate::proof_shape::{ProofShapeError, check_trace_log_size, is_canonical, verify_stark};
+use crate::proof_shape::{
+    ProofHasher, ProofShapeError, check_trace_log_size, is_canonical, verify_stark,
+};
 use crate::relations::Relations;
 
 type B = SimdBackend;
@@ -330,7 +332,7 @@ pub fn verify_poseidon2_precompile<MC>(
     joint_interaction: JointInteractionProof,
 ) -> Result<(), VerificationError>
 where
-    MC: MerkleChannel,
+    MC: MerkleChannel<H: ProofHasher>,
 {
     let (precompile_seed, verifier) = replay_poseidon2_precompile::<MC>(proof, config)?;
     let seeds = [vm_seed, precompile_seed];
@@ -387,7 +389,7 @@ where
     ))
 }
 
-impl<MC: MerkleChannel> Poseidon2PrecompileVerifier<MC> {
+impl<MC: MerkleChannel<H: ProofHasher>> Poseidon2PrecompileVerifier<MC> {
     /// Returns the public sum that the VM deficit must cancel.
     pub(crate) fn claimed_sum(&self) -> SecureField {
         self.proof.interaction_claim.claimed_sum
@@ -435,18 +437,18 @@ impl<MC: MerkleChannel> Poseidon2PrecompileVerifier<MC> {
             },
             self.proof.interaction_claim.claimed_sum,
         );
-        if component.trace_log_degree_bounds()[2] != self.proof.interaction_claim.log_sizes {
-            return Err(VerificationError::InvalidStructure(
-                "Poseidon2 interaction shape does not match its DSL AIR".to_string(),
-            ));
+        let sizes = component.trace_log_degree_bounds();
+        let interaction_log_sizes = &sizes[INTERACTION_TRACE_IDX];
+        if self.proof.interaction_claim.log_sizes != *interaction_log_sizes {
+            return Err(ProofShapeError::ColumnSizes {
+                tree: INTERACTION_TRACE_IDX,
+            }
+            .into());
         }
 
         self.proof.interaction_claim.mix_into(&mut self.channel);
-        self.commitment_scheme.commit(
-            *interaction_root,
-            &self.proof.interaction_claim.log_sizes,
-            &mut self.channel,
-        );
+        self.commitment_scheme
+            .commit(*interaction_root, interaction_log_sizes, &mut self.channel);
         verify_stark(
             &[&component],
             &mut self.channel,
@@ -459,11 +461,14 @@ impl<MC: MerkleChannel> Poseidon2PrecompileVerifier<MC> {
 #[cfg(test)]
 mod tests {
     use num_traits::Zero;
-    use stwo::core::fields::m31::BaseField;
+    use rstest::rstest;
+    use stwo::core::fields::m31::{BaseField, P};
     use stwo::core::vcs_lifted::blake2_merkle::{Blake2sMerkleChannel, Blake2sMerkleHasher};
 
     use super::*;
-    use crate::poseidon2_channel::{Poseidon2M31Channel, Poseidon2M31MerkleChannel};
+    use crate::poseidon2_channel::{
+        Poseidon2M31Channel, Poseidon2M31MerkleChannel, Poseidon2M31MerkleHasher,
+    };
     use crate::precompile::prove_joint_interaction;
 
     type TestProof = Poseidon2PrecompileProof<Blake2sMerkleHasher>;
@@ -514,8 +519,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn standalone_poseidon2_proof_verifies_with_the_recursion_channel() {
+    type RecursionProof = Poseidon2PrecompileProof<Poseidon2M31MerkleHasher>;
+
+    fn recursion_channel_fixture() -> (RecursionProof, SecureField, JointInteractionProof) {
         let config = PcsConfig::default();
         let log_size = 4;
         let mut table = Poseidon2Table::new();
@@ -539,15 +545,44 @@ mod tests {
         let (proof, _) = seeded
             .prove(seeds, joint_interaction, relations)
             .expect("the joint transcript contains the recursion-channel seed");
+        (proof, vm_seed, joint_interaction)
+    }
+
+    #[test]
+    fn standalone_poseidon2_proof_verifies_with_the_recursion_channel() {
+        let (proof, vm_seed, joint_interaction) = recursion_channel_fixture();
         assert!(
             verify_poseidon2_precompile::<Poseidon2M31MerkleChannel>(
                 proof,
-                config,
+                PcsConfig::default(),
                 vm_seed,
                 joint_interaction,
             )
             .is_ok()
         );
+    }
+
+    /// Adding the field order to a word names the same field element.
+    #[rstest]
+    #[case::commitment(|proof: &mut RecursionProof| proof.stark_proof.0.commitments[1].0[0] += P)]
+    #[case::tree_witness(|proof: &mut RecursionProof| proof.stark_proof.0.decommitments[1].hash_witness[0].0[0] += P)]
+    #[case::fri_commitment(|proof: &mut RecursionProof| proof.stark_proof.0.fri_proof.first_layer.commitment.0[0] += P)]
+    #[case::fri_witness(|proof: &mut RecursionProof| proof.stark_proof.0.fri_proof.inner_layers[0].decommitment.hash_witness[0].0[0] += P)]
+    fn a_hash_with_a_non_canonical_word_is_refused(#[case] change: fn(&mut RecursionProof)) {
+        let (mut proof, vm_seed, joint_interaction) = recursion_channel_fixture();
+        change(&mut proof);
+        let verdict = verify_poseidon2_precompile::<Poseidon2M31MerkleChannel>(
+            proof,
+            PcsConfig::default(),
+            vm_seed,
+            joint_interaction,
+        );
+        assert!(matches!(
+            verdict,
+            Err(VerificationError::Shape(ProofShapeError::NonCanonical {
+                field: "hashes"
+            }))
+        ));
     }
 
     #[test]

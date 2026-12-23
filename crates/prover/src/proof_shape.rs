@@ -19,6 +19,7 @@ use stwo::core::pcs::{CommitmentSchemeVerifier, TreeVec};
 use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 use stwo::core::poly::line::LinePoly;
 use stwo::core::proof::StarkProof;
+use stwo::core::vcs_lifted::blake2_merkle::Blake2sMerkleHasher;
 use stwo::core::vcs_lifted::merkle_hasher::MerkleHasherLifted;
 use stwo::core::verifier::{
     COMPOSITION_LOG_SPLIT, PREPROCESSED_TRACE_IDX, VerificationError as StwoError, verify,
@@ -68,6 +69,19 @@ pub enum ProofShapeError {
     ConflictingValues { tree: usize },
 }
 
+/// Hasher whose hashes a verifier reads from a proof.
+pub trait ProofHasher: MerkleHasherLifted {
+    /// Whether `hash` has the one representation that the hasher produces.
+    fn is_canonical_hash(hash: &Self::Hash) -> bool;
+}
+
+impl ProofHasher for Blake2sMerkleHasher {
+    fn is_canonical_hash(_: &Self::Hash) -> bool {
+        // Every byte string is a Blake2s hash.
+        true
+    }
+}
+
 /// Refuses a claimed trace size for which no evaluation domain exists.
 pub fn check_trace_log_size(log_size: u32, fri: FriConfig) -> Result<(), ProofShapeError> {
     let largest = MAX_CIRCLE_DOMAIN_LOG_SIZE - fri.log_blowup_factor;
@@ -79,7 +93,7 @@ pub fn check_trace_log_size(log_size: u32, fri: FriConfig) -> Result<(), ProofSh
 }
 
 /// Verifies a STARK proof whose traces are committed in `scheme`.
-pub fn verify_stark<MC: MerkleChannel>(
+pub fn verify_stark<MC: MerkleChannel<H: ProofHasher>>(
     components: &[&dyn Component],
     channel: &mut MC::C,
     scheme: &mut CommitmentSchemeVerifier<MC>,
@@ -138,7 +152,7 @@ pub(crate) fn check_fixed_columns(
 }
 
 /// Compares everything the proof opens with what the verifier asks for.
-fn check_openings<MC: MerkleChannel>(
+fn check_openings<MC: MerkleChannel<H: ProofHasher>>(
     components: &[&dyn Component],
     channel: &MC::C,
     scheme: &CommitmentSchemeVerifier<MC>,
@@ -155,8 +169,20 @@ fn check_openings<MC: MerkleChannel>(
     check_count("decommitments", trees, proof.decommitments.len())?;
     for (tree, committed) in scheme.trees.iter().enumerate() {
         check_tree_columns(tree, committed.column_log_sizes.len(), proof)?;
+        // STWO reads no witness for a tree without layers.
+        let witness = proof.decommitments[tree].hash_witness.len();
+        if committed.height == 0 && witness != 0 {
+            return Err(ProofShapeError::TreeCount {
+                field: "decommitment hashes",
+                tree,
+                expected: 0,
+                actual: witness,
+            }
+            .into());
+        }
     }
     check_tree_columns(trees - 1, COMPOSITION_COLUMNS, proof)?;
+    check_canonical_hashes(proof)?;
 
     let components = Components {
         components: components.to_vec(),
@@ -296,6 +322,29 @@ fn check_fri_shape<H: MerkleHasherLifted>(
         return Err(ProofShapeError::LastLayerLength);
     }
     Ok(())
+}
+
+/// Checks every root and every witness hash. A caller whose channel accepts
+/// only canonical roots runs this before it absorbs the first one.
+pub fn check_canonical_hashes<H: ProofHasher>(
+    proof: &StarkProof<H>,
+) -> Result<(), ProofShapeError> {
+    let fri = &proof.fri_proof;
+    let layers = core::iter::once(&fri.first_layer).chain(&fri.inner_layers);
+    let trees = proof.commitments.iter().chain(
+        proof
+            .decommitments
+            .iter()
+            .flat_map(|opening| &opening.hash_witness),
+    );
+    let mut hashes = trees.chain(layers.flat_map(|layer| {
+        core::iter::once(&layer.commitment).chain(&layer.decommitment.hash_witness)
+    }));
+    if hashes.all(H::is_canonical_hash) {
+        Ok(())
+    } else {
+        Err(ProofShapeError::NonCanonical { field: "hashes" })
+    }
 }
 
 /// Deserialization accepts any `u32` as a field word.

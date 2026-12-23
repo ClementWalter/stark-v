@@ -31,6 +31,8 @@ use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::backend::{Col, Column, ColumnOps, CpuBackend};
 use stwo::prover::vcs_lifted::ops::MerkleOpsLifted;
 
+use crate::proof_shape::ProofHasher;
+
 /// Tag absorbed when drawing randomness (domain separation from mixing).
 pub const DRAW_TAG: u32 = 0x44524157; // "DRAW"
 /// Capacity tag for leaf hashing (domain separation from node hashing).
@@ -198,6 +200,12 @@ impl Default for Poseidon2M31MerkleHasher {
         let mut state = [0u32; T];
         state[T - 1] = LEAF_TAG;
         Self { state, filled: 0 }
+    }
+}
+
+impl ProofHasher for Poseidon2M31MerkleHasher {
+    fn is_canonical_hash(hash: &Self::Hash) -> bool {
+        hash.0.iter().all(|&word| word < P)
     }
 }
 

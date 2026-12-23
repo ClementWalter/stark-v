@@ -17,6 +17,7 @@ use stwo::prover::backend::simd::SimdBackend;
 use thiserror::Error;
 
 use prover::program_binding::{ProgramBindingError, VerifiedExecution, check_execution};
+use prover::proof_shape::ProofHasher;
 use prover::{
     Preprocessing, ProvingError, PublicData, SegmentProof, prove_rv32im_with_channel,
     verify_rv32im_with_channel,
@@ -168,7 +169,7 @@ pub fn verify_segments(
 }
 
 /// Verifies each proof and every adjacent public boundary on the host.
-pub fn verify_segments_with_channel<MC: MerkleChannel>(
+pub fn verify_segments_with_channel<MC: MerkleChannel<H: ProofHasher>>(
     proofs: Vec<SegmentProof<MC::H>>,
     config: PcsConfig,
     preprocessing: &Preprocessing<MC::H>,

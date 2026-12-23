@@ -17,7 +17,9 @@ use crate::components::Components;
 use crate::errors::VerificationError;
 use crate::poseidon2_precompile::replay_poseidon2_precompile;
 use crate::precompile::{bind_joint_interaction, verify_joint_interaction_in_channel};
-use crate::proof_shape::{ProofShapeError, check_fixed_columns, is_canonical, verify_stark};
+use crate::proof_shape::{
+    ProofHasher, ProofShapeError, check_fixed_columns, is_canonical, verify_stark,
+};
 use crate::public_checks::check_public_data;
 use crate::relations::Relations;
 
@@ -141,7 +143,7 @@ fn check_claim_shape<H: MerkleHasherLifted>(
 }
 
 /// Verify an RV32IM proof with any Merkle channel.
-pub fn verify_rv32im_with_channel<MC: MerkleChannel>(
+pub fn verify_rv32im_with_channel<MC: MerkleChannel<H: ProofHasher>>(
     proof: SegmentProof<MC::H>,
     config: PcsConfig,
     preprocessing: &Preprocessing<MC::H>,

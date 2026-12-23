@@ -1,6 +1,6 @@
 //! The verifier compares every length and size in a proof with its AIR.
 
-use prover::components::{COMPONENT_COUNT, Claim};
+use prover::components::{COMPONENT_COUNT, Claim, ClaimedSum};
 use prover::e2e::{ensure_guest_built, guest_bin_dir};
 use prover::proof_shape::ProofShapeError::{
     self, ColumnCount, ColumnSizes, Config, Count, LastLayerLength, NonCanonical, TraceSize,
@@ -39,6 +39,20 @@ fn halve_a_fixed_table(proof: &mut HonestProof) {
     proof.vm.claim = Claim::from_component_log_sizes(sizes);
 }
 
+fn break_a_component_sum(proof: &mut HonestProof) {
+    let claim = &mut proof.vm.interaction_claim.claimed_sum;
+    let mut sums = claim.component_values();
+    sums[0] = non_canonical();
+    *claim = ClaimedSum::from_component_values(sums);
+}
+
+/// The Poseidon2 table reads no fixed column.
+fn add_a_witness_to_an_empty_tree(proof: &mut HonestProof) {
+    let proof = &mut proof.poseidon2.stark_proof.0;
+    let root = proof.commitments[0];
+    proof.decommitments[0].hash_witness.push(root);
+}
+
 /// The polynomial states 2^5 coefficients and holds one.
 fn overstate_the_last_layer(proof: &mut HonestProof) {
     let polynomial = &mut proof.vm.stark_proof.0.fri_proof.last_layer_poly;
@@ -58,6 +72,9 @@ fn an_honest_proof_has_the_expected_shape() {
 #[case::another_interaction_size(|proof: &mut HonestProof| proof.vm.interaction_claim.log_sizes[0] += 1, ColumnSizes { tree: 2 })]
 #[case::another_fixed_table_size(halve_a_fixed_table, ColumnSizes { tree: 0 })]
 #[case::non_canonical_sum(|proof: &mut HonestProof| proof.vm.interaction_claim.shared_relation_sum = non_canonical(), NonCanonical { field: "claimed sums" })]
+#[case::non_canonical_component_sum(break_a_component_sum, NonCanonical { field: "claimed sums" })]
+#[case::no_poseidon2_interaction_sizes(|proof: &mut HonestProof| proof.poseidon2.interaction_claim.log_sizes.clear(), ColumnSizes { tree: 2 })]
+#[case::one_poseidon2_interaction_size_missing(|proof: &mut HonestProof| { proof.poseidon2.interaction_claim.log_sizes.pop(); }, ColumnSizes { tree: 2 })]
 #[case::empty_poseidon2_trace(|proof: &mut HonestProof| proof.poseidon2.claim.log_size = 0, TraceSize { log_size: 0 })]
 #[case::huge_poseidon2_trace(|proof: &mut HonestProof| proof.poseidon2.claim.log_size = u32::MAX, TraceSize { log_size: u32::MAX })]
 #[case::non_canonical_poseidon2_sum(|proof: &mut HonestProof| proof.poseidon2.interaction_claim.claimed_sum = non_canonical(), NonCanonical { field: "claimed sums" })]
@@ -81,6 +98,7 @@ fn a_claim_of_another_shape_is_refused(
 #[case::one_composition_sample_missing(|proof: &mut HonestProof| { proof.vm.stark_proof.0.sampled_values[3].pop(); }, TreeCount { field: "sampled columns", tree: 3, expected: 8, actual: 7 })]
 #[case::one_composition_query_missing(|proof: &mut HonestProof| { proof.vm.stark_proof.0.queried_values[3].pop(); }, TreeCount { field: "queried columns", tree: 3, expected: 8, actual: 7 })]
 #[case::a_query_column_in_an_empty_tree(|proof: &mut HonestProof| proof.poseidon2.stark_proof.0.queried_values[0].push(vec![]), TreeCount { field: "queried columns", tree: 0, expected: 0, actual: 1 })]
+#[case::a_witness_for_an_empty_tree(add_a_witness_to_an_empty_tree, TreeCount { field: "decommitment hashes", tree: 0, expected: 0, actual: 1 })]
 #[case::one_point_missing(|proof: &mut HonestProof| { proof.vm.stark_proof.0.sampled_values[1][0].pop(); }, ColumnCount { field: "samples", tree: 1, column: 0, expected: 1, actual: 0 })]
 #[case::two_coefficients(|proof: &mut HonestProof| proof.vm.stark_proof.0.fri_proof.last_layer_poly = LinePoly::new(vec![SecureField::default(); 2]), Count { field: "last-layer coefficients", expected: 1, actual: 2 })]
 #[case::overstated_last_layer(overstate_the_last_layer, LastLayerLength)]

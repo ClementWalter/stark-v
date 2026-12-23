@@ -130,7 +130,9 @@ returns a `ProofShapeError` before STWO reads the proof:
   that meet at one position of the fixed tree carry the same value.
 - The FRI layers and the last polynomial have the lengths of the folding
   schedule.
-- Every field word is below the field order.
+- A tree without columns has no decommitment witness.
+- Every field word is below the field order. This includes the words of a
+  Poseidon2 hash.
 
 ## Limits of the address space
 
