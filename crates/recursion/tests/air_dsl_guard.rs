@@ -427,13 +427,18 @@ fn recursion_relations_are_declared_only_in_the_registry() {
 
 /// Facts that every hash, transcript and proof layout must agree on, each with
 /// the only file that may define it.
-const SHARED_CONSTANTS: [(&str, &str); 15] = [
+const SHARED_CONSTANTS: [(&str, &str); 20] = [
     ("COMMITMENT_TREE_COUNT", "recursion/src/kernel.rs"),
     ("COMMIT_HASH_DOMAIN", "air/src/instructions.rs"),
     ("DIGEST_WORDS", "air/src/poseidon2.rs"),
     ("DRAW_TAG", "prover/src/poseidon2_channel.rs"),
+    ("FRI_FOLD_STEP", "prover/src/security.rs"),
+    ("FRI_LOG_BLOWUP_FACTOR", "prover/src/security.rs"),
+    ("FRI_LOG_LAST_LAYER_DEGREE_BOUND", "prover/src/security.rs"),
+    ("FRI_QUERY_COUNT", "prover/src/security.rs"),
     ("LEAF_TAG", "prover/src/poseidon2_channel.rs"),
     ("M31_BITS", "recursion/src/protocol.rs"),
+    ("PCS_POW_BITS", "prover/src/security.rs"),
     (
         "PUBLIC_INPUT_HASH_DOMAIN",
         "recursion/src/vm_public_claim.rs",
@@ -471,6 +476,48 @@ fn shared_constants_are_defined_once() {
         definitions,
         SHARED_CONSTANTS.map(|(name, path)| (name.to_owned(), path.to_owned()))
     );
+}
+
+#[test]
+fn fri_parameters_are_chosen_in_one_place() {
+    // `protocol.rs` rebuilds the configuration that a manifest carries.
+    let mut builders = Vec::new();
+    for (path, source) in crate_sources() {
+        let mut found = FriConfigBuilders::default();
+        found.visit_file_mut(&mut syn::parse_file(&source).expect("valid Rust source"));
+        builders.extend(std::iter::repeat_n(path, found.0));
+    }
+    builders.sort();
+    assert_eq!(
+        builders,
+        ["prover/src/security.rs", "recursion/src/protocol.rs"]
+    );
+}
+
+/// Number of `FriConfig::new` calls and `FriConfig` literals.
+#[derive(Default)]
+struct FriConfigBuilders(usize);
+
+impl VisitMut for FriConfigBuilders {
+    fn visit_expr_call_mut(&mut self, call: &mut syn::ExprCall) {
+        if let syn::Expr::Path(function) = &*call.func {
+            let mut names = function.path.segments.iter().rev().map(|part| &part.ident);
+            if names.next().is_some_and(|name| name == "new")
+                && names.next().is_some_and(|name| name == "FriConfig")
+            {
+                self.0 += 1;
+            }
+        }
+        visit_mut::visit_expr_call_mut(self, call);
+    }
+
+    fn visit_expr_struct_mut(&mut self, literal: &mut syn::ExprStruct) {
+        let name = literal.path.segments.last();
+        if name.is_some_and(|part| part.ident == "FriConfig") {
+            self.0 += 1;
+        }
+        visit_mut::visit_expr_struct_mut(self, literal);
+    }
 }
 
 #[test]

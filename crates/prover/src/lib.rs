@@ -33,6 +33,7 @@ pub mod public_boundary;
 pub mod public_checks;
 pub mod public_data;
 pub mod relations;
+pub mod security;
 pub mod verifier;
 
 pub use errors::VerificationError;

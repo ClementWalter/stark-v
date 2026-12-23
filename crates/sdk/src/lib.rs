@@ -40,6 +40,7 @@ pub use prover;
 pub use runner;
 
 // Re-export key types for convenience
+pub use prover::security::secure_pcs_config;
 pub use prover::{FriConfig, PcsConfig, Proof};
 pub use runner::{RunError, RunResult};
 
@@ -52,48 +53,6 @@ pub use vm::StarkV;
 
 /// Maximum cycles for program execution (default).
 pub const DEFAULT_MAX_CYCLES: u64 = 100_000_000;
-
-/// Returns the PCS configuration targeting 96 bits of proven security under the
-/// Unique Decoding Regime (UDR) from the BCHKS25 FRI soundness analysis.
-///
-/// # Security computation (soundcalc)
-///
-/// Security is `min(query_phase, batching, commit_rounds)`:
-///
-/// **Query phase** (UDR, rate ρ=1/2 over QM31):
-///   - Proximity parameter θ = (1−ρ)/2 = 0.25, giving ~0.415 bits per query.
-///   - `query_bits = pow_bits + n_queries × log2(1/(1−θ)) = 16 + 193 × 0.415 ≈ 96`.
-///
-/// **Batching** (power batching, ~1051 columns):
-///   - `batch_bits = floor(−log2((batch_size−1) × (θ·n+1) / |QM31|))`.
-///   - For trace ≤ 2^20: 94 bits. For trace 2^22: 92 bits.
-///   - Batching is not strengthened by PoW (randomness drawn before grind).
-///   - This is the hard ceiling for large traces without protocol changes.
-///
-/// **Commit rounds** (fold_step=4, fold by 16 per round): ≥80 bits — not the
-/// bottleneck. Using fold_step=4 reduces FRI from ~22 rounds to ~6 rounds, saving
-/// ~1.5 MB of Merkle auth paths in the proof (with 193 queries). Commit-phase
-/// security drops from ~103 bits (fold by 2) to ~80 bits, still above the query
-/// phase and batching bottlenecks.
-///
-/// References:
-///   - BCHKS25 (Improved FRI bounds): <https://eprint.iacr.org/2025/2055>
-///   - Fenzi & Sanso (small-field soundness): <https://eprint.iacr.org/2025/2197>
-///   - Ethereum soundcalc: <https://github.com/ethereum/soundcalc>
-pub fn secure_pcs_config() -> PcsConfig {
-    PcsConfig {
-        // 16 bits of proof-of-work grinding (~65ms on M3).
-        pow_bits: 16,
-        // FriConfig::new(log_last_layer_degree_bound, log_blowup_factor, n_queries, fold_step)
-        //   - log_blowup_factor=1: rate ρ=1/2 (2x evaluation domain).
-        //   - n_queries=193: 193 × 0.415 ≈ 80 bits from queries, + 16 pow = 96 bits.
-        //   - fold_step=4: each FRI round folds by 2^4=16, reducing ~22 rounds
-        //     to ~6. Saves ~1.5 MB of Merkle auth paths at the cost of opening 16
-        //     siblings per round instead of 2.
-        fri_config: FriConfig::new(0, 1, 193, 4),
-        min_lifting_log_size: 0,
-    }
-}
 
 #[cfg(test)]
 mod tests {
@@ -114,8 +73,9 @@ mod tests {
     fn test_secure_pcs_config_security_bits() {
         let config = secure_pcs_config();
         // Stwo's built-in formula: pow_bits + log_blowup * n_queries = 16 + 1 * 193 = 209.
-        // This uses the conjectured 1 bit/query; proven UDR security is 96 bits
-        // (each query gives ~0.415 bits at rate 1/2 over QM31).
+        // This uses the conjectured 1 bit/query; the proven UDR
+        // figure of the query phase alone is 96 bits (~0.415 bits per query at
+        // rate 1/2 over QM31).
         assert_eq!(config.security_bits(), 16 + 193);
     }
 }

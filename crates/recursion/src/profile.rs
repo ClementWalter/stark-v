@@ -15,7 +15,12 @@ use air::digest::{
 use prover::components::{COMPONENT_COUNT, COMPONENT_NAMES};
 use prover::poseidon2_channel::poseidon2_hash_m31_words;
 use prover::relations::{PreProcessedTrace, Relations};
+use prover::security::{
+    FRI_FOLD_STEP, FRI_LOG_BLOWUP_FACTOR, FRI_LOG_LAST_LAYER_DEGREE_BOUND, FRI_QUERY_COUNT,
+    secure_pcs_config,
+};
 use prover::verifier::check_clock_range;
+use prover::{FriConfig, PcsConfig};
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 pub use crate::kernel::COMMITMENT_TREE_COUNT;
@@ -44,26 +49,18 @@ const HASH_SUITE_HASH_DOMAIN: u16 = 0x4853;
 pub const PROTOCOL_VERSION: u16 = 1;
 /// Interaction proof-of-work emitted by the generated VM AIR roster.
 pub const INTERACTION_POW_BITS: u32 = prover::relations::INTERACTION_POW_BITS;
-/// PCS proof-of-work selected for both proof systems.
-pub const PCS_POW_BITS: u16 = 16;
-/// FRI rate is one half for both proof systems.
-pub const FRI_LOG_BLOWUP_FACTOR: u16 = 1;
-/// Number of independently authenticated FRI queries.
-pub const FRI_QUERY_COUNT: usize = 193;
-/// Every full FRI layer folds sixteen evaluations at once.
-pub const FRI_FOLD_STEP: u16 = 4;
 /// The fixed VM degree bound produces five FRI layers.
 pub const VM_FRI_LAYER_COUNT: usize = 5;
 /// The universal arithmetic capacity produces six FRI layers.
 pub const RECURSION_FRI_LAYER_COUNT: usize = 6;
 /// Largest fold subset carried by one fixed FRI query slot.
-pub const MAX_FRI_FOLD_WIDTH: usize = 16;
+pub const MAX_FRI_FOLD_WIDTH: usize = 1 << FRI_FOLD_STEP;
 /// Exact largest authentication path in the fixed VM proof.
 pub const VM_MAX_MERKLE_DEPTH: usize = 21;
 /// Exact largest authentication path in the universal recursion proof.
 pub const RECURSION_MAX_MERKLE_DEPTH: usize = 23;
-/// Constant final polynomial under a zero last-layer log-degree bound.
-pub const LAST_LAYER_COEFFICIENT_COUNT: usize = 1;
+/// Coefficients of the final polynomial.
+pub const LAST_LAYER_COEFFICIENT_COUNT: usize = 1 << FRI_LOG_LAST_LAYER_DEGREE_BOUND;
 
 /// Maximum public input coverage includes the length word and 4 KiB of data.
 pub const MAX_PUBLIC_INPUT_WORDS: u32 = 1025;
@@ -577,14 +574,28 @@ pub fn recursion_preprocessed_column_ids() -> Vec<PreProcessedColumnId> {
 }
 
 fn pcs_parameters() -> Result<PcsParameters, ProfileError> {
+    let PcsConfig {
+        pow_bits,
+        fri_config:
+            FriConfig {
+                log_blowup_factor,
+                log_last_layer_degree_bound,
+                n_queries,
+                fold_step,
+            },
+        min_lifting_log_size,
+    } = secure_pcs_config();
     Ok(PcsParameters {
         interaction_pow_bits: profile_word(INTERACTION_POW_BITS)?,
-        pow_bits: M31Word::from(PCS_POW_BITS),
-        fri_log_blowup_factor: M31Word::from(FRI_LOG_BLOWUP_FACTOR),
-        fri_n_queries: M31Word::from(FRI_QUERY_COUNT as u16),
-        fri_log_last_layer_degree_bound: M31Word::ZERO,
-        fri_fold_step: M31Word::from(FRI_FOLD_STEP),
-        lifting_log_size: OptionalM31Word::None,
+        pow_bits: profile_word(pow_bits)?,
+        fri_log_blowup_factor: profile_word(log_blowup_factor)?,
+        fri_n_queries: count_word("FRI queries", n_queries)?,
+        fri_log_last_layer_degree_bound: profile_word(log_last_layer_degree_bound)?,
+        fri_fold_step: profile_word(fold_step)?,
+        lifting_log_size: match min_lifting_log_size {
+            0 => OptionalM31Word::None,
+            size => OptionalM31Word::Some(profile_word(size)?),
+        },
     })
 }
 
@@ -617,7 +628,7 @@ fn derive_proof_shape<const N_TABLES: usize, const N_FRI_LAYERS: usize>(
                 return Ok(M31Word::ZERO);
             };
             max_log_size
-                .checked_add(u32::from(FRI_LOG_BLOWUP_FACTOR))
+                .checked_add(FRI_LOG_BLOWUP_FACTOR)
                 .ok_or_else(|| ProfileError::at("commitment tree height", "overflow"))
                 .and_then(profile_word)
         })
@@ -664,9 +675,9 @@ fn derive_fri_geometry<const N_FRI_LAYERS: usize>(
     lifting_log_size: u32,
 ) -> Result<([M31Word; N_FRI_LAYERS], [M31Word; N_FRI_LAYERS]), ProfileError> {
     let column_log_degree = lifting_log_size
-        .checked_sub(u32::from(FRI_LOG_BLOWUP_FACTOR))
+        .checked_sub(FRI_LOG_BLOWUP_FACTOR)
         .ok_or_else(|| ProfileError::at("FRI geometry", "blowup exceeds lifting domain"))?;
-    let layer_count = column_log_degree.div_ceil(u32::from(FRI_FOLD_STEP)) as usize;
+    let layer_count = column_log_degree.div_ceil(FRI_FOLD_STEP) as usize;
     if layer_count != N_FRI_LAYERS {
         return Err(ProfileError::mismatch(
             "FRI layer count",
@@ -679,7 +690,7 @@ fn derive_fri_geometry<const N_FRI_LAYERS: usize>(
     let mut remaining_folds = column_log_degree;
     let mut layer_domain_log_size = lifting_log_size;
     for layer in 0..N_FRI_LAYERS {
-        let layer_fold_step = remaining_folds.min(u32::from(FRI_FOLD_STEP));
+        let layer_fold_step = remaining_folds.min(FRI_FOLD_STEP);
         let width = 1_u32
             .checked_shl(layer_fold_step)
             .ok_or_else(|| ProfileError::at("FRI fold width", "overflow"))?;
@@ -891,6 +902,7 @@ fn profile_word(value: u32) -> Result<M31Word, ProfileError> {
 
 #[cfg(test)]
 mod tests {
+    use crate::protocol::ValidatedPcsParameters;
     use air::poseidon2::{T, poseidon2_traced_state};
     use air::trace::Poseidon2Table;
     use prover::poseidon2_channel::{Poseidon2M31MerkleChannel, Poseidon2M31MerkleHasher};
@@ -1033,6 +1045,16 @@ mod tests {
             digest_of(digest(VM_PREPROCESSED_ROOT_WORDS)),
             digest_of(Digest8::ZERO)
         );
+    }
+
+    #[rstest]
+    #[case::vm(|profile: &FrozenProtocolProfile| profile.manifest().vm_pcs())]
+    #[case::recursion(|profile: &FrozenProtocolProfile| profile.manifest().recursion_pcs())]
+    fn the_profile_uses_the_secure_pcs_config(
+        #[case] pcs: fn(&FrozenProtocolProfile) -> ValidatedPcsParameters,
+    ) {
+        let profile = frozen_protocol_profile().expect("the frozen profile is internally valid");
+        assert_eq!(pcs(&profile).config(), secure_pcs_config());
     }
 
     #[test]
