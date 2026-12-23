@@ -326,10 +326,10 @@ The declaration is checked against the pinned reference rather than trusted.
 - `tests/encoding.rs` compares the bytecode `isa` encodes, and the cells a
   KECCAK reads and writes, with the declared tuples.
 - `tests/owners.rs` is the guard against a second definition. It checks that the
-  two crates hold only the reference's files plus the ones named on this page,
-  that `machine.rs` is one forwarding macro, and that each backend is invoked
-  once. `leanvm/tools/check_ownership.py` shows it failing on a planted
-  duplicate.
+  two crates hold only the reference's files plus the ones its `OWNERS` list
+  names with a reason each, that `machine.rs` is one forwarding macro, and that
+  each backend is invoked once. `leanvm/tools/check_ownership.py` shows it
+  failing on a planted duplicate.
 
 The reference's own layout tests run on the declared tables too, including its
 independent model of a KECCAK row on every valid flag word (`layout.rs`,
