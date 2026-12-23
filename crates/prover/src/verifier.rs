@@ -1,19 +1,25 @@
 //! Verifier for RV32IM proofs.
 
+use std::collections::BTreeMap;
+
+use air::poseidon2::component::air::Eval as Poseidon2Eval;
 use air::trace::MAX_SEGMENT_CLOCK;
 use num_traits::Zero;
 use stwo::core::channel::{Channel, MerkleChannel};
 use stwo::core::fields::m31::P as M31_MODULUS;
+use stwo::core::fields::qm31::QM31;
 use stwo::core::pcs::{CommitmentSchemeVerifier, PcsConfig, TreeVec};
 use stwo::core::vcs_lifted::blake2_merkle::{Blake2sMerkleChannel, Blake2sMerkleHasher};
 use stwo::core::vcs_lifted::merkle_hasher::MerkleHasherLifted;
-use stwo_constraint_framework::{INTERACTION_TRACE_IDX, TraceLocationAllocator};
+use stwo_constraint_framework::{
+    FrameworkComponent, FrameworkEval, INTERACTION_TRACE_IDX, InfoEvaluator, TraceLocationAllocator,
+};
 
 use crate::InteractionClaim;
 use crate::Preprocessing;
 use crate::Proof;
 use crate::SegmentProof;
-use crate::components::Components;
+use crate::components::{COMPONENT_COUNT, Claim, ClaimedSum, ComponentVisitor, Components};
 use crate::errors::VerificationError;
 use crate::poseidon2_precompile::replay_poseidon2_precompile;
 use crate::precompile::{bind_joint_interaction, verify_joint_interaction_in_channel};
@@ -104,6 +110,66 @@ pub fn check_clock_range(clock: u32, component_log_sizes: &[u32]) -> Result<(), 
     }
 }
 
+/// LogUp terms per relation, counted from the entries each AIR evaluates.
+#[derive(Default)]
+struct TermCounts(BTreeMap<String, u64>);
+
+impl TermCounts {
+    fn add_table(&mut self, table: &impl FrameworkEval) {
+        let rows = 1_u64.checked_shl(table.log_size()).unwrap_or(u64::MAX);
+        let info = table.evaluate(InfoEvaluator::empty());
+        for (relation, entries) in info.logup_counts.iter() {
+            let terms = self.0.entry(relation.clone()).or_default();
+            *terms = terms.saturating_add(rows.saturating_mul(*entries as u64));
+        }
+    }
+}
+
+impl ComponentVisitor for TermCounts {
+    fn visit<E: FrameworkEval>(&mut self, component: &FrameworkComponent<E>, _: QM31) {
+        self.add_table(&**component);
+    }
+}
+
+/// Rejects sizes at which one relation can hold as many terms as the field
+/// order, because that many equal terms cancel without a counterpart.
+///
+/// Both signs count together: some multiplicities, such as the one of the
+/// memory table, take either sign. An entry with a free multiplicity counts
+/// once per row. It only supplies a tuple that a fixed table or a tree root
+/// authenticates, so it cannot replace a missing counterpart.
+pub fn check_term_counts(
+    component_log_sizes: [u32; COMPONENT_COUNT],
+    poseidon2_log_size: u32,
+    public_terms: u64,
+) -> Result<(), VerificationError> {
+    // Entries depend neither on the drawn relations nor on the claimed sums.
+    let claimed_sum = ClaimedSum::from_component_values([QM31::zero(); COMPONENT_COUNT]);
+    let components = Components::new(
+        &Claim::from_component_log_sizes(component_log_sizes),
+        &mut TraceLocationAllocator::default(),
+        Relations::dummy(),
+        &claimed_sum,
+    );
+    let mut counts = TermCounts::default();
+    components.visit_components(&claimed_sum, &mut counts);
+    counts.add_table(&Poseidon2Eval {
+        log_size: poseidon2_log_size,
+        relations: Relations::dummy(),
+    });
+    let Some((relation, terms)) = counts.0.into_iter().max_by_key(|(_, terms)| *terms) else {
+        return Ok(());
+    };
+    // Charging every public term to the fullest relation needs no list of
+    // which public value enters which relation.
+    let terms = terms.saturating_add(public_terms);
+    if terms < u64::from(M31_MODULUS) {
+        Ok(())
+    } else {
+        Err(VerificationError::TooManyTerms { relation, terms })
+    }
+}
+
 /// Compares the sizes and sums that a proof claims with what the AIR allows, and
 /// returns the interaction column sizes of the AIR.
 ///
@@ -159,8 +225,14 @@ pub fn verify_rv32im_with_channel<MC: MerkleChannel<H: ProofHasher>>(
     let (mut vm_channel, mut vm_commitment_scheme) =
         replay_vm_main::<MC>(&vm, config, preprocessing)?;
     let vm_seed = vm_channel.draw_secure_felt();
+    let poseidon2_log_size = poseidon2.claim.log_size;
     let (poseidon2_seed, mut poseidon2_verifier) =
         replay_poseidon2_precompile::<MC>(poseidon2, config)?;
+    check_term_counts(
+        vm.claim.component_log_sizes(),
+        poseidon2_log_size,
+        vm.public_data.term_count(),
+    )?;
     let seeds = [vm_seed, poseidon2_seed];
     verify_joint_interaction_in_channel(&mut vm_channel, seeds, joint_interaction, true)?;
     let relations = Relations::draw(&mut vm_channel);
@@ -211,6 +283,84 @@ mod tests {
     use rstest::rstest;
 
     use super::*;
+    use crate::components::COMPONENT_NAMES;
+
+    /// The smallest layout, with the named tables enlarged.
+    fn layout(tables: &[(&str, u32)]) -> [u32; COMPONENT_COUNT] {
+        assert!(
+            tables
+                .iter()
+                .all(|(name, _)| COMPONENT_NAMES.contains(name))
+        );
+        COMPONENT_NAMES.map(|name| {
+            tables
+                .iter()
+                .find(|(table, _)| *table == name)
+                .map_or(4, |(_, log_size)| *log_size)
+        })
+    }
+
+    /// 1.1 billion rows that hold 1.5 p terms on `range_check_8_8`.
+    const RANGE_CHECK_OVERFLOW: &[(&str, u32)] =
+        &[("memory", 29), ("clock_update", 29), ("div", 26)];
+
+    #[test]
+    fn a_relation_with_as_many_terms_as_the_field_order_is_refused() {
+        assert!(matches!(
+            check_term_counts(layout(RANGE_CHECK_OVERFLOW), 4, 0),
+            Err(VerificationError::TooManyTerms { relation, .. }) if relation == "range_check_8_8"
+        ));
+    }
+
+    /// The row bound alone does not cover the case above.
+    #[test]
+    fn the_row_bound_accepts_a_layout_whose_terms_overflow() {
+        assert!(check_clock_range(1, &layout(RANGE_CHECK_OVERFLOW)).is_ok());
+    }
+
+    #[rstest]
+    #[case::four_leaves_per_program_row(&[("program", 29)])]
+    #[case::four_leaves_per_memory_row(&[("memory", 29)])]
+    #[case::two_children_per_merkle_row(&[("merkle", 29)])]
+    fn a_tree_table_at_the_domain_limit_is_refused(#[case] tables: &[(&str, u32)]) {
+        assert!(matches!(
+            check_term_counts(layout(tables), 4, 0),
+            Err(VerificationError::TooManyTerms { relation, .. }) if relation == "merkle"
+        ));
+    }
+
+    #[rstest]
+    #[case::capacity_planner([20; COMPONENT_COUNT], 20)]
+    #[case::largest_gap_table(layout(&[("clock_update", 29)]), 4)]
+    #[case::large_tree_tables(layout(&[("program", 20), ("memory", 26), ("merkle", 28)]), 28)]
+    #[case::large_unsplit_run(
+        layout(&[
+            ("base_alu_imm", 26),
+            ("load_store", 25),
+            ("program", 20),
+            ("memory", 24),
+            ("merkle", 27),
+            ("clock_update", 26),
+            ("bitwise", 18),
+            ("range_check_20", 20),
+        ]),
+        27
+    )]
+    #[case::longest_run_of_divisions(layout(&[("div", 26), ("clock_update", 26)]), 20)]
+    fn term_counts_accept(
+        #[case] component_log_sizes: [u32; COMPONENT_COUNT],
+        #[case] poseidon2_log_size: u32,
+    ) {
+        assert!(check_term_counts(component_log_sizes, poseidon2_log_size, 0).is_ok());
+    }
+
+    #[rstest]
+    #[case::poseidon2_table(31, 0)]
+    #[case::poseidon2_size_overflows(64, 0)]
+    #[case::public_terms(4, u64::from(M31_MODULUS))]
+    fn terms_outside_the_vm_tables_count(#[case] poseidon2_log_size: u32, #[case] public: u64) {
+        assert!(check_term_counts(layout(&[]), poseidon2_log_size, public).is_err());
+    }
 
     #[rstest]
     #[case::longest_segment(MAX_SEGMENT_CLOCK, &[20, 20])]

@@ -196,8 +196,21 @@ impl PublicData {
         }
     }
 
+    /// Number of LogUp terms the public data adds, over all relations.
+    pub fn term_count(&self) -> u64 {
+        // The number of terms does not depend on the relation challenges.
+        self.signed_denominators(&Relations::dummy()).len() as u64
+    }
+
     /// LogUp sum contribution from public data.
     pub fn logup_sum(&self, relations: &Relations) -> QM31 {
+        QM31::batch_inverse(&self.signed_denominators(relations))
+            .iter()
+            .sum()
+    }
+
+    /// One denominator per public term, negated for a consumed tuple.
+    fn signed_denominators(&self, relations: &Relations) -> Vec<QM31> {
         let mut denominators = Vec::new();
         let Ok(()) = visit_public_terms(self, |sign, _, tuple| {
             let denominator: QM31 = match tuple {
@@ -212,7 +225,7 @@ impl PublicData {
             });
             Ok(())
         });
-        QM31::batch_inverse(&denominators).iter().sum()
+        denominators
     }
 }
 
@@ -380,6 +393,12 @@ mod tests {
     #[case::nonzero_padding(5, &[5, 1, 0x1ff])]
     fn non_canonical_input_is_rejected(#[case] input_len: u32, #[case] input_words: &[u32]) {
         assert!(!input_claim(input_len, input_words).input_is_canonical());
+    }
+
+    #[test]
+    fn every_public_register_and_state_end_is_one_term() {
+        // Two ends of the state, two of the journal, two per register.
+        assert_eq!(empty_public_data().term_count(), 4 + 2 * 32);
     }
 
     #[test]

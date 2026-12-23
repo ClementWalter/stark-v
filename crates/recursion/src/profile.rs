@@ -19,7 +19,7 @@ use prover::security::{
     FRI_FOLD_STEP, FRI_LOG_BLOWUP_FACTOR, FRI_LOG_LAST_LAYER_DEGREE_BOUND, FRI_QUERY_COUNT,
     secure_pcs_config,
 };
-use prover::verifier::check_clock_range;
+use prover::verifier::{check_clock_range, check_term_counts};
 use prover::{FriConfig, PcsConfig};
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
@@ -417,6 +417,12 @@ fn build_frozen_protocol_profile(
             .map_err(|error| ProfileError::at("VM claimed-sum count", error))?,
     )
     .map_err(|error| ProfileError::at("VM public LogUp", error))?;
+    check_term_counts(
+        vm_component_log_sizes(),
+        POSEIDON2_COMPONENT_LOG_SIZE,
+        u64::from(public_logup.public_term_count()),
+    )
+    .map_err(|error| ProfileError::at("VM LogUp term count", error))?;
     let vm_spec = VerifierProgramSpec::new(
         VerifierSchema::Vm,
         count_u32("VM relation challenges", Relations::DESCRIPTORS.len())?,

@@ -25,6 +25,8 @@ pub enum VerificationError {
     PublicData(#[from] crate::public_checks::PublicDataError),
     #[error("Trace rows can wrap the instruction clock around the field.")]
     TraceTooLarge,
+    #[error("Relation {relation} can hold {terms} LogUp terms, enough to cancel in the field.")]
+    TooManyTerms { relation: String, terms: u64 },
     #[error("Interaction proof of work failed.")]
     InteractionProofOfWork,
     #[error(transparent)]
