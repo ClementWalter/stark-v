@@ -20,11 +20,12 @@ use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use super::control_air::{POSEIDON2_VERIFIER_ID, SEGMENT_VERIFIER_ID};
 use super::fixed_columns::fixed_columns;
+use super::protocol::SECURE_WORD_COUNT;
 use super::recursion_air_composition_circuit::RecursionAirCompositionCircuit;
 use super::relation_challenge_air::AIR_EVALUATION_CHALLENGE_SCOPE;
 use super::transcript_payload_air::VerifierInputKind;
 use super::verifier_randomness_air::VerifierRandomnessKind;
-use super::vm_air_composition_circuit::{SECURE_VALUE_WORD_COUNT, VmAirCompositionCircuit};
+use super::vm_air_composition_circuit::VmAirCompositionCircuit;
 use super::wire::ProofKind;
 use crate::circuit::{limbs, use_counts_for_outputs};
 use crate::recorder::{ConstraintCircuit, Op};
@@ -32,7 +33,6 @@ use crate::verifier_circuit::InputSource;
 
 const MIN_LOG_SIZE: u32 = 4;
 const RELATION_CHALLENGE_WORD_COUNT_U32: u32 = 8;
-const SECURE_VALUE_WORD_COUNT_U32: u32 = 4;
 
 /// Universal modes in which one fixed arithmetic-circuit anchor is active.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -480,7 +480,7 @@ fn validate_recursion_source(
         }
         RecursionAirCompositionInputSource::SampledValueWord { word_index, .. }
         | RecursionAirCompositionInputSource::ClaimedSumWord { word_index, .. } => {
-            if word_index >= SECURE_VALUE_WORD_COUNT_U32 {
+            if word_index >= SECURE_WORD_COUNT as u32 {
                 return Err(
                     VmAirCompositionInputError::RecursionSecureWordIndexOutOfRange { word_index },
                 );
@@ -635,7 +635,7 @@ fn validate_secure_coordinate(
             item_count,
         });
     }
-    if word_index >= SECURE_VALUE_WORD_COUNT_U32 {
+    if word_index >= SECURE_WORD_COUNT as u32 {
         return Err(VmAirCompositionInputError::SecureWordIndexOutOfRange { kind, word_index });
     }
     Ok(())
@@ -645,7 +645,7 @@ fn validate_randomness_word(
     kind: VerifierRandomnessKind,
     word_index: u32,
 ) -> Result<(), VmAirCompositionInputError> {
-    if word_index >= SECURE_VALUE_WORD_COUNT_U32 {
+    if word_index >= SECURE_WORD_COUNT as u32 {
         return Err(VmAirCompositionInputError::RandomnessWordOutOfRange { kind, word_index });
     }
     Ok(())
@@ -657,11 +657,11 @@ fn expected_input_count(
     let profile = reference.profile();
     let sampled = usize::try_from(profile.sampled_value_count())
         .ok()
-        .and_then(|count| count.checked_mul(SECURE_VALUE_WORD_COUNT))
+        .and_then(|count| count.checked_mul(SECURE_WORD_COUNT))
         .ok_or(VmAirCompositionInputError::RowCountOverflow)?;
     let claimed = usize::try_from(profile.claimed_sum_count())
         .ok()
-        .and_then(|count| count.checked_mul(SECURE_VALUE_WORD_COUNT))
+        .and_then(|count| count.checked_mul(SECURE_WORD_COUNT))
         .ok_or(VmAirCompositionInputError::RowCountOverflow)?;
     let challenges = usize::try_from(profile.relation_challenge_count())
         .ok()
@@ -670,7 +670,7 @@ fn expected_input_count(
     sampled
         .checked_add(claimed)
         .and_then(|count| count.checked_add(challenges))
-        .and_then(|count| count.checked_add(2 * SECURE_VALUE_WORD_COUNT))
+        .and_then(|count| count.checked_add(2 * SECURE_WORD_COUNT))
         .and_then(|count| count.checked_add(1))
         .ok_or(VmAirCompositionInputError::RowCountOverflow)
 }
@@ -1293,8 +1293,8 @@ mod tests {
                 sampled_values: &samples,
                 claimed_sums: &claimed_sums,
                 relation_challenges: &challenges,
-                composition_randomness: [M31Word::ZERO; SECURE_VALUE_WORD_COUNT],
-                oods_point: [M31Word::ZERO; SECURE_VALUE_WORD_COUNT],
+                composition_randomness: [M31Word::ZERO; SECURE_WORD_COUNT],
+                oods_point: [M31Word::ZERO; SECURE_WORD_COUNT],
             },
         )
         .expect("zero fixture has fixed composition structure");

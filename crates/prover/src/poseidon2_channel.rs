@@ -19,7 +19,7 @@
 //!   for domain separation from node hashing.
 
 use air::digest::{Digest8, M31Word};
-use runner::poseidon2::{T, poseidon2_permutation};
+use runner::poseidon2::{RATE, T, poseidon2_permutation};
 use serde::{Deserialize, Serialize};
 use stwo::core::channel::{Channel, MerkleChannel};
 use stwo::core::fields::m31::{BaseField, P};
@@ -31,12 +31,10 @@ use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::backend::{Col, Column, ColumnOps, CpuBackend};
 use stwo::prover::vcs_lifted::ops::MerkleOpsLifted;
 
-/// Sponge rate in M31 words; the remaining 8 words are capacity.
-const RATE: usize = 8;
 /// Tag absorbed when drawing randomness (domain separation from mixing).
-const DRAW_TAG: u32 = 0x44524157; // "DRAW"
+pub const DRAW_TAG: u32 = 0x44524157; // "DRAW"
 /// Capacity tag for leaf hashing (domain separation from node hashing).
-const LEAF_TAG: u32 = 1;
+pub const LEAF_TAG: u32 = 1;
 
 /// An 8-word M31 digest.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]

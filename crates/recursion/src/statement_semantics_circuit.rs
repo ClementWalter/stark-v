@@ -14,14 +14,12 @@ use stwo::core::fields::m31::BaseField;
 use crate::recorder::Rec;
 use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 
-use super::protocol::{CanonicalTag, CanonicalWords};
+use super::protocol::{CanonicalTag, CanonicalWords, U16_BASE};
 use super::statement::{SPAN_STATEMENT_CANONICAL_WORDS, SpanStatement, canonical_layout as layout};
 use super::statement_input_air::{
     LEFT_STATEMENT_SCOPE, PARENT_STATEMENT_SCOPE, RIGHT_STATEMENT_SCOPE, SEGMENT_STATEMENT_SCOPE,
 };
 use super::wire::ProofKind;
-
-const U16_BASE: u32 = 1 << 16;
 
 pub type StatementWords = [M31Word; SPAN_STATEMENT_CANONICAL_WORDS];
 

@@ -11,8 +11,9 @@ use core::fmt;
 use std::collections::BTreeMap;
 
 use air::digest::{Digest8, M31Word};
-use air::poseidon2::{T, poseidon2_traced_state};
+use air::poseidon2::{DIGEST_WORDS, RATE, T, poseidon2_traced_state};
 use air::trace::Poseidon2Table;
+use prover::poseidon2_channel::LEAF_TAG;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::{BaseField, P};
 use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
@@ -33,17 +34,15 @@ use fri_merkle_node_dsl::FriMerkleNodeFixedRow;
 
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::merkle_root_air::{MerkleRootError, fri_tree_id};
-use super::protocol::{FixedProofShape, PcsParameterError, ProofShapeError, fri_query_path_depth};
+use super::protocol::{
+    FixedProofShape, PcsParameterError, ProofShapeError, SECURE_WORD_COUNT, fri_query_path_depth,
+};
 use super::query_position_air::{QueryPositionError, QueryPositionKind, QueryPositionPreprocessed};
 use super::wire::ProofKind;
 use super::wire::{FriLayerWire, Qm31Wire};
 use crate::MerklePathTable;
 use crate::merkle_path::{PathStep, push_path_step};
 
-const RATE: usize = T / 2;
-const DIGEST_WORDS: usize = RATE;
-const SECURE_WORDS: usize = 4;
-const LEAF_TAG: u32 = 1;
 const MIN_LOG_SIZE: u32 = 4;
 
 /// One local-subtree node and the opening coordinates of its children.
@@ -305,11 +304,12 @@ fn append_lane_rows(
     for (layer, geometry) in geometry.layers.iter().copied().enumerate() {
         let layer_u32 = canonical_usize("FRI layer", layer)?;
         let tree_id = fri_tree_id(verifier_id, layer).map_err(FriMerkleError::TreeNamespace)?;
-        let semantic_words = geometry.leaf_size.checked_mul(SECURE_WORDS as u32).ok_or(
-            FriMerkleError::ArithmeticOverflow {
+        let semantic_words = geometry
+            .leaf_size
+            .checked_mul(SECURE_WORD_COUNT as u32)
+            .ok_or(FriMerkleError::ArithmeticOverflow {
                 field: "FRI leaf semantic word count",
-            },
-        )?;
+            })?;
         let hash_steps = semantic_words
             .checked_add(1)
             .ok_or(FriMerkleError::ArithmeticOverflow {
@@ -379,7 +379,7 @@ fn append_lane_rows(
                             let offset = packed_index
                                 .checked_mul(geometry.leaf_size)
                                 .and_then(|start| {
-                                    start.checked_add(stream_index / SECURE_WORDS as u32)
+                                    start.checked_add(stream_index / SECURE_WORD_COUNT as u32)
                                 })
                                 .ok_or(FriMerkleError::ArithmeticOverflow {
                                     field: "FRI value offset",
@@ -387,7 +387,7 @@ fn append_lane_rows(
                             FriMerkleLeafFixedChunk {
                                 source_mask: 1,
                                 offset,
-                                word: stream_index % SECURE_WORDS as u32,
+                                word: stream_index % SECURE_WORD_COUNT as u32,
                                 constant: 0,
                             }
                         } else if stream_index == semantic_words {

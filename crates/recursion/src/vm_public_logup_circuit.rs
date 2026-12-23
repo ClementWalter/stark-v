@@ -9,6 +9,7 @@
 use core::fmt;
 
 use crate::air_relation_parameters::RELATION_CHALLENGE_WORD_COUNT as CHALLENGE_WORD_COUNT;
+use crate::protocol::U16_BASE;
 use air::digest::M31Word;
 use num_traits::{One, Zero};
 use prover::public_boundary::{
@@ -28,7 +29,6 @@ use super::vm_public_claim::{
     canonical_vm_public_claim_word_kinds,
 };
 
-const U16_BASE: u32 = 1 << 16;
 const BYTE_COUNT: usize = 2;
 
 /// Transcript words for the four VM relations used by public boundary terms.

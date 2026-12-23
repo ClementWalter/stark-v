@@ -13,10 +13,19 @@ use air::digest::{
     RecursionPreprocessingDigest, VmAirProgramDigest, VmPreprocessingDigest,
 };
 use prover::poseidon2_channel::poseidon2_hash_m31_words;
+use stwo::core::fields::m31::MODULUS_BITS;
+use stwo::core::fields::qm31::SECURE_EXTENSION_DEGREE;
 use stwo::core::fri::FriConfig;
 use stwo::core::pcs::PcsConfig;
 use stwo::core::poly::circle::{MAX_CIRCLE_DOMAIN_LOG_SIZE, MIN_CIRCLE_DOMAIN_LOG_SIZE};
 use stwo::core::vcs_lifted::verifier::LOG_PACKED_LEAF_SIZE;
+
+/// Bits of one canonical M31 word.
+pub const M31_BITS: usize = MODULUS_BITS as usize;
+/// Weight of the upper half when a machine word is two u16 limbs.
+pub const U16_BASE: u32 = 1 << 16;
+/// M31 words of one secure field value.
+pub const SECURE_WORD_COUNT: usize = SECURE_EXTENSION_DEGREE;
 
 const PROTOCOL_MANIFEST_HASH_DOMAIN: u16 = 0x5632;
 const MAX_POW_BITS: u32 = 31;
@@ -26,23 +35,29 @@ const MAX_FRI_LAST_LAYER_LOG_DEGREE: u32 = 10;
 const MAX_FRI_FOLD_STEP: u32 = 4;
 const MAX_FRI_QUERIES: u32 = 256;
 
+/// Log number of adjacent secure evaluations in one FRI Merkle leaf.
+///
+/// STWO packs leaves exactly when the layer folds more than one bit.
+pub const fn fri_packed_leaf_log_size(fold_step: u32) -> u32 {
+    if fold_step > 1 {
+        LOG_PACKED_LEAF_SIZE
+    } else {
+        0
+    }
+}
+
 /// Returns the siblings needed above one complete FRI fold subset.
 ///
-/// STWO packs four adjacent secure evaluations into each Merkle leaf when a
-/// layer folds more than one bit. The proof wire carries the complete fold
-/// subset, so those leaves and their common subtree are recomputed locally;
-/// only the siblings above that subtree belong in the authentication path.
+/// The proof wire carries the complete fold subset, so its packed leaves and
+/// their common subtree are recomputed locally; only the siblings above that
+/// subtree belong in the authentication path.
 pub fn fri_query_path_depth(tree_height: u32, fold_width: u32) -> Option<u32> {
     if fold_width < 2 || !fold_width.is_power_of_two() {
         return None;
     }
     let fold_step = fold_width.ilog2();
-    let packed_leaf_log_size = if fold_step > 1 {
-        LOG_PACKED_LEAF_SIZE
-    } else {
-        0
-    };
-    let authenticated_subtree_height = fold_step.checked_sub(packed_leaf_log_size)?;
+    let authenticated_subtree_height =
+        fold_step.checked_sub(fri_packed_leaf_log_size(fold_step))?;
     tree_height.checked_sub(authenticated_subtree_height)
 }
 
@@ -331,13 +346,9 @@ impl<const N_TABLES: usize, const N_TREES: usize, const N_FRI_LAYERS: usize>
                 });
             }
 
-            let packed_leaf_log_size =
-                if layer_fold_step > 1 && layer_domain_log_size >= LOG_PACKED_LEAF_SIZE {
-                    LOG_PACKED_LEAF_SIZE
-                } else {
-                    0
-                };
-            let expected_tree_height = layer_domain_log_size - packed_leaf_log_size;
+            // A layer folds no more bits than its domain has, so a packed leaf fits.
+            let expected_tree_height =
+                layer_domain_log_size - fri_packed_leaf_log_size(layer_fold_step);
             let actual_tree_height = self.fri_layer_tree_heights[layer].as_u32();
             if actual_tree_height != expected_tree_height {
                 return Err(ProofShapeError::FriTreeHeightMismatch {

@@ -18,6 +18,7 @@ use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::circuit::use_counts_for_outputs;
+use crate::protocol::SECURE_WORD_COUNT;
 use crate::recorder::Op;
 
 use super::control_air::SEGMENT_VERIFIER_ID;
@@ -32,7 +33,6 @@ use crate::verifier_circuit::InputSource;
 
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-const QM31_LIMBS: u32 = 4;
 const CHALLENGE_WORDS: u32 = crate::air_relation_parameters::RELATION_CHALLENGE_WORD_COUNT as u32;
 
 /// One circuit input node and the typed source it must be bound to.
@@ -196,13 +196,13 @@ fn validate_source(
             if item_index >= claimed_sum_count {
                 return Err(VmPublicLogupInputError::ClaimedSumIndexOutOfRange { item_index });
             }
-            if limb_index >= QM31_LIMBS {
+            if limb_index >= SECURE_WORD_COUNT as u32 {
                 return Err(VmPublicLogupInputError::ClaimedSumLimbOutOfRange { limb_index });
             }
             Ok(())
         }
         VmPublicLogupInputSource::SharedRelationSumWord { limb_index } => {
-            if limb_index >= QM31_LIMBS {
+            if limb_index >= SECURE_WORD_COUNT as u32 {
                 return Err(VmPublicLogupInputError::ClaimedSumLimbOutOfRange { limb_index });
             }
             Ok(())
@@ -243,14 +243,14 @@ fn expected_input_count(
         .ok_or(VmPublicLogupInputError::RowCountOverflow)?;
     let claimed_sum_inputs = usize::try_from(claimed_sum_count)
         .ok()
-        .and_then(|count| count.checked_mul(QM31_LIMBS as usize))
+        .and_then(|count| count.checked_mul(SECURE_WORD_COUNT))
         .ok_or(VmPublicLogupInputError::RowCountOverflow)?;
     claim_kinds
         .len()
         .checked_add(byte_inputs)
         .and_then(|count| count.checked_add(PUBLIC_CHALLENGES.len() * CHALLENGE_WORDS as usize))
         .and_then(|count| count.checked_add(claimed_sum_inputs))
-        .and_then(|count| count.checked_add(QM31_LIMBS as usize))
+        .and_then(|count| count.checked_add(SECURE_WORD_COUNT))
         .and_then(|count| count.checked_add(1))
         .ok_or(VmPublicLogupInputError::RowCountOverflow)
 }

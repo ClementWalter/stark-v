@@ -7,6 +7,7 @@
 //! and exposes exact frame-word and verified-output relations for the state
 //! and payload components.
 
+use air::poseidon2::RATE;
 use core::fmt;
 
 use stwo::core::ColumnVec;
@@ -27,7 +28,6 @@ use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError};
 use super::transcript_program::VerifierTranscriptExecution;
 use super::wire::ProofKind;
 
-const RATE: usize = 8;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 

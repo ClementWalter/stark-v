@@ -13,6 +13,7 @@ use std::path::{Path, PathBuf};
 use recursion::roster::{UNIVERSAL_COMPONENT_MODULES, UNIVERSAL_COMPONENT_NAMES};
 use syn::parse::{Parse, ParseStream};
 use syn::punctuated::Punctuated;
+use syn::visit_mut::{self, VisitMut};
 use syn::{Item, ItemMacro, Path as SynPath, Token, braced};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -422,6 +423,121 @@ fn recursion_relations_are_declared_only_in_the_registry() {
         .map(|(name, _)| name)
         .collect::<Vec<_>>();
     assert!(violations.is_empty(), "stray relations: {violations:?}");
+}
+
+/// Facts that every hash, transcript and proof layout must agree on, each with
+/// the only file that may define it.
+const SHARED_CONSTANTS: [(&str, &str); 11] = [
+    ("COMMITMENT_TREE_COUNT", "recursion/src/kernel.rs"),
+    ("DIGEST_WORDS", "air/src/poseidon2.rs"),
+    ("DRAW_TAG", "prover/src/poseidon2_channel.rs"),
+    ("LEAF_TAG", "prover/src/poseidon2_channel.rs"),
+    ("M31_BITS", "recursion/src/protocol.rs"),
+    (
+        "PUBLIC_INPUT_HASH_DOMAIN",
+        "recursion/src/vm_public_claim.rs",
+    ),
+    (
+        "PUBLIC_OUTPUT_HASH_DOMAIN",
+        "recursion/src/vm_public_claim.rs",
+    ),
+    ("RATE", "air/src/poseidon2.rs"),
+    ("SECURE_WORD_COUNT", "recursion/src/protocol.rs"),
+    ("U16_BASE", "recursion/src/protocol.rs"),
+    (
+        "VM_PUBLIC_CLAIM_HASH_DOMAIN",
+        "recursion/src/vm_public_claim.rs",
+    ),
+];
+
+#[test]
+fn shared_constants_are_defined_once() {
+    let mut definitions = Vec::new();
+    for (path, source) in crate_sources() {
+        let mut found = ConstantNames::default();
+        found.visit_file_mut(&mut syn::parse_file(&source).expect("valid Rust source"));
+        for name in found.0 {
+            if SHARED_CONSTANTS.iter().any(|(shared, _)| *shared == name) {
+                definitions.push((name, path.clone()));
+            }
+        }
+    }
+    definitions.sort();
+    assert_eq!(
+        definitions,
+        SHARED_CONSTANTS.map(|(name, path)| (name.to_owned(), path.to_owned()))
+    );
+}
+
+#[test]
+fn hash_domain_values_are_written_once() {
+    // A copy under another name still repeats the value.
+    let domains = [0x4452_4157_u64, 0x5643, 0x5649, 0x564f];
+    let mut written = Vec::new();
+    for (path, source) in crate_sources() {
+        let mut found = IntegerLiterals::default();
+        found.visit_file_mut(&mut syn::parse_file(&source).expect("valid Rust source"));
+        for value in found.0 {
+            if domains.contains(&value) {
+                written.push((value, path.clone()));
+            }
+        }
+    }
+    written.sort();
+    assert_eq!(
+        written,
+        [
+            (0x5643, "recursion/src/vm_public_claim.rs".to_owned()),
+            (0x5649, "recursion/src/vm_public_claim.rs".to_owned()),
+            (0x564f, "recursion/src/vm_public_claim.rs".to_owned()),
+            (0x4452_4157, "prover/src/poseidon2_channel.rs".to_owned()),
+        ]
+    );
+}
+
+#[derive(Default)]
+struct ConstantNames(Vec<String>);
+
+impl VisitMut for ConstantNames {
+    fn visit_item_const_mut(&mut self, item: &mut syn::ItemConst) {
+        self.0.push(item.ident.to_string());
+        visit_mut::visit_item_const_mut(self, item);
+    }
+}
+
+#[derive(Default)]
+struct IntegerLiterals(Vec<u64>);
+
+impl VisitMut for IntegerLiterals {
+    fn visit_lit_int_mut(&mut self, literal: &mut syn::LitInt) {
+        self.0.extend(literal.base10_parse::<u64>());
+    }
+}
+
+/// Every Rust source below `crates/*/src`, by its path below `crates`.
+fn crate_sources() -> Vec<(String, String)> {
+    let crates = workspace_root().join("crates");
+    let mut pending = fs::read_dir(&crates)
+        .expect("read crates directory")
+        .map(|entry| entry.expect("read crate entry").path().join("src"))
+        .filter(|path| path.is_dir())
+        .collect::<Vec<_>>();
+    let mut sources = Vec::new();
+    while let Some(directory) = pending.pop() {
+        for entry in fs::read_dir(directory).expect("read source directory") {
+            let path = entry.expect("read source entry").path();
+            if path.is_dir() {
+                pending.push(path);
+            } else if path.extension().is_some_and(|extension| extension == "rs") {
+                let name = path.strip_prefix(&crates).expect("source below crates");
+                sources.push((
+                    name.to_string_lossy().into_owned(),
+                    fs::read_to_string(&path).expect("read crate source"),
+                ));
+            }
+        }
+    }
+    sources
 }
 
 #[test]

@@ -17,7 +17,7 @@ use stwo::core::fields::qm31::SecureField;
 use crate::recorder::Rec;
 use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 
-use super::protocol::CanonicalTag;
+use super::protocol::{CanonicalTag, U16_BASE};
 use super::statement::{
     MACHINE_STATE_CANONICAL_WORDS, SPAN_STATEMENT_CANONICAL_WORDS,
     canonical_layout as statement_layout,
@@ -27,7 +27,6 @@ use super::vm_public_claim::{
     VmPublicClaimShape, canonical_layout as claim_layout, canonical_vm_public_claim_word_kinds,
 };
 
-const U16_BASE: u32 = 1 << 16;
 const U16_MAX: u32 = 0xffff;
 
 /// Source relation of one fixed VM-claim semantic circuit input.

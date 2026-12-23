@@ -9,7 +9,7 @@
 use core::fmt;
 
 use air::digest::M31Word;
-use air::poseidon2::{T, poseidon2_traced_state};
+use air::poseidon2::{RATE, T, poseidon2_traced_state};
 use air::trace::Poseidon2Table;
 use prover::public_data::PublicData;
 use stwo::core::ColumnVec;
@@ -25,14 +25,12 @@ use super::transcript_payload_air::VerifierInputKind;
 #[cfg(test)]
 use super::vm_public_claim::vm_public_claim_digest;
 use super::vm_public_claim::{
-    VmPublicClaimError, VmPublicClaimShape, canonical_vm_public_claim_words,
-    vm_public_claim_digest_from_words,
+    VM_PUBLIC_CLAIM_HASH_DOMAIN, VmPublicClaimError, VmPublicClaimShape,
+    canonical_vm_public_claim_words, vm_public_claim_digest_from_words,
 };
 use super::vm_public_claim_input_air::VM_CLAIM_HASH_SCOPE;
 use super::wire::ProofKind;
 
-const RATE: usize = T / 2;
-const VM_PUBLIC_CLAIM_HASH_DOMAIN: u32 = 0x5643;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 
@@ -143,7 +141,7 @@ stwo_macros::define_air_fns! {
     embedded_proof_kind: crate::wire::ProofKind,
     embedded_params: {
         segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
-        hash_domain: VM_PUBLIC_CLAIM_HASH_DOMAIN,
+        hash_domain: u32::from(VM_PUBLIC_CLAIM_HASH_DOMAIN),
         hash_scope: VM_CLAIM_HASH_SCOPE,
         verifier_id: SEGMENT_VERIFIER_ID,
         verifier_input_kind: VerifierInputKind::VmPublicClaimDigest.as_u32(),
@@ -385,7 +383,7 @@ pub fn push_vm_public_claim_word_hash(
     stream.push(1);
     stream.resize(preprocessed.step_count() * RATE, 0);
     let mut state = [0_u32; T];
-    state[T - 1] = VM_PUBLIC_CLAIM_HASH_DOMAIN;
+    state[T - 1] = u32::from(VM_PUBLIC_CLAIM_HASH_DOMAIN);
     for (row_index, row) in preprocessed.rows.iter().enumerate() {
         let chunk: [u32; RATE] = stream[row_index * RATE..(row_index + 1) * RATE]
             .try_into()

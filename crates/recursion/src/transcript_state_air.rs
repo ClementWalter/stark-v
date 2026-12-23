@@ -9,6 +9,7 @@
 use core::fmt;
 
 use air::digest::M31Word;
+use air::poseidon2::RATE;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::prover::backend::simd::SimdBackend;
@@ -27,7 +28,6 @@ use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError};
 use super::transcript_program::{TranscriptEffect, VerifierTranscriptExecution};
 use super::wire::ProofKind;
 
-const RATE: usize = 8;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 

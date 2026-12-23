@@ -10,7 +10,7 @@ use air::digest::M31Word;
 use num_traits::{One, Zero};
 use stwo::core::fields::FieldExpOps;
 use stwo::core::fields::m31::BaseField;
-use stwo::core::fields::qm31::{SECURE_EXTENSION_DEGREE, SecureField};
+use stwo::core::fields::qm31::SecureField;
 
 use crate::air_program::AirProgramError;
 use crate::air_relation_parameters::{
@@ -18,7 +18,7 @@ use crate::air_relation_parameters::{
     bind_relation_parameters,
 };
 use crate::oods_circuit::{OodsCircuitError, oods_point_from_seed};
-use crate::protocol::CanonicalTag;
+use crate::protocol::{CanonicalTag, SECURE_WORD_COUNT};
 use crate::recorder::Rec;
 use crate::recursion_air_program::RecursionAirProgram;
 use crate::roster::{UNIVERSAL_COMPONENT_COUNT, UniversalComponentLogSizes};
@@ -27,8 +27,6 @@ use crate::statement_input_air::PARENT_STATEMENT_SCOPE;
 use crate::universal_relations::{UNIVERSAL_RELATION_COUNT, UniversalRelations};
 use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 use crate::wire::ProofKind;
-
-const SECURE_VALUE_WORD_COUNT: usize = SECURE_EXTENSION_DEGREE;
 
 /// Verifier relation that owns one recursion-composition input word.
 pub use crate::vm_air_composition_input_air::RecursionAirCompositionInputSource;
@@ -47,8 +45,8 @@ pub struct RecursionAirCompositionWitness<'a> {
     pub sampled_values: &'a [SecureField],
     pub claimed_sums: &'a [SecureField],
     pub relation_challenges: &'a [[M31Word; RELATION_CHALLENGE_WORD_COUNT]],
-    pub composition_randomness: [M31Word; SECURE_VALUE_WORD_COUNT],
-    pub oods_point: [M31Word; SECURE_VALUE_WORD_COUNT],
+    pub composition_randomness: [M31Word; SECURE_WORD_COUNT],
+    pub oods_point: [M31Word; SECURE_WORD_COUNT],
 }
 
 type TrackedBuilder = crate::verifier_circuit::TrackedBuilder<RecursionAirCompositionInputSource>;
@@ -72,8 +70,8 @@ pub fn build_recursion_air_composition_reference(
             sampled_values: &sampled_values,
             claimed_sums: &claimed_sums,
             relation_challenges: &relation_challenges,
-            composition_randomness: [M31Word::ZERO; SECURE_VALUE_WORD_COUNT],
-            oods_point: [M31Word::ZERO; SECURE_VALUE_WORD_COUNT],
+            composition_randomness: [M31Word::ZERO; SECURE_WORD_COUNT],
+            oods_point: [M31Word::ZERO; SECURE_WORD_COUNT],
         },
     )
 }

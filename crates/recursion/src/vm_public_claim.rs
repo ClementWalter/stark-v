@@ -13,9 +13,9 @@ use air::digest::{IoDigest, M31Word, VmPublicClaimDigest};
 use prover::poseidon2_channel::poseidon2_hash_m31_words;
 use prover::public_data::{IoEntries, PublicData};
 
-const VM_PUBLIC_CLAIM_HASH_DOMAIN: u16 = 0x5643;
-const PUBLIC_INPUT_HASH_DOMAIN: u16 = 0x5649;
-const PUBLIC_OUTPUT_HASH_DOMAIN: u16 = 0x564f;
+pub(crate) const VM_PUBLIC_CLAIM_HASH_DOMAIN: u16 = 0x5643;
+pub(crate) const PUBLIC_INPUT_HASH_DOMAIN: u16 = 0x5649;
+pub(crate) const PUBLIC_OUTPUT_HASH_DOMAIN: u16 = 0x564f;
 
 const FIXED_CLAIM_WORDS: usize = 283;
 const INPUT_SLOT_WORDS: usize = 3;

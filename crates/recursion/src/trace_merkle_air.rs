@@ -10,8 +10,9 @@
 use core::fmt;
 
 use air::digest::{Digest8, M31Word};
-use air::poseidon2::{T, poseidon2_traced_state};
+use air::poseidon2::{RATE, T, poseidon2_traced_state};
 use air::trace::Poseidon2Table;
+use prover::poseidon2_channel::LEAF_TAG;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::{BaseField, P};
 use stwo::prover::backend::simd::SimdBackend;
@@ -33,8 +34,6 @@ use super::wire::ProofKind;
 use crate::MerklePathTable;
 use crate::merkle_path::{PathStep, push_path_step};
 
-const RATE: usize = T / 2;
-const LEAF_TAG: u32 = 1;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 

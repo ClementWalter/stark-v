@@ -9,9 +9,8 @@
 
 use core::fmt;
 
+use super::protocol::M31_BITS;
 use super::transcript::PowCheck;
-
-const M31_BITS: usize = 31;
 
 /// Domain tag for the two proof-of-work rounds in one verifier transcript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

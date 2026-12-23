@@ -9,6 +9,8 @@
 use core::fmt;
 
 use air::digest::M31Word;
+use air::poseidon2::{DIGEST_WORDS, RATE};
+use prover::poseidon2_channel::DRAW_TAG;
 
 use super::kernel::{VerifierControlPlan, VerifierStep};
 use super::protocol::CanonicalWords;
@@ -18,10 +20,7 @@ use super::transcript_program::{
     TranscriptEffect, TranscriptOperationTrace, TranscriptProgramError, operation_header,
 };
 
-const RATE: usize = 8;
-const DIGEST_WORDS: usize = 8;
 const DRAW_COUNTER: u16 = 0;
-const DRAW_TAG: u32 = 0x4452_4157;
 const POW_NONCE_WORDS: usize = 4;
 
 /// Origin of one padded sponge input word.

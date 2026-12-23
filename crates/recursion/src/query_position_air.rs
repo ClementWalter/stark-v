@@ -25,11 +25,10 @@ use super::fixed_columns::fixed_columns;
 use query_bits_dsl::QueryBitsFixedRow;
 use query_mapping_dsl::QueryMappingFixedRow;
 
-use super::protocol::{FixedProofShape, ProofShapeError, ValidatedPcsParameters};
+use super::protocol::{FixedProofShape, M31_BITS, ProofShapeError, ValidatedPcsParameters};
 use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::wire::ProofKind;
 
-const M31_BITS: usize = 31;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 

@@ -10,14 +10,12 @@
 use core::fmt;
 
 use air::digest::{Digest8, M31Word};
-use air::poseidon2::{T, poseidon2_permutation};
+use air::poseidon2::{RATE, T, poseidon2_permutation};
+use prover::poseidon2_channel::DRAW_TAG;
 use stwo::core::fields::m31::P as M31_MODULUS;
 use stwo::core::fields::qm31::SecureField;
 
 use super::protocol::CanonicalWords;
-
-const RATE: usize = 8;
-const DRAW_TAG: u32 = 0x4452_4157;
 
 /// Monotonic coordinates at a boundary between transcript operations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

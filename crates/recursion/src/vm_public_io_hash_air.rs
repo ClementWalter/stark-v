@@ -8,7 +8,7 @@
 use core::fmt;
 
 use air::digest::M31Word;
-use air::poseidon2::{T, poseidon2_traced_state};
+use air::poseidon2::{RATE, T, poseidon2_traced_state};
 use air::trace::Poseidon2Table;
 use prover::public_data::PublicData;
 use stwo::core::ColumnVec;
@@ -20,9 +20,10 @@ use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use super::fixed_columns::fixed_columns;
 use super::vm_public_claim::{
-    VmPublicClaimError, VmPublicClaimShape, canonical_public_input_words_from_claim,
-    canonical_public_output_words_from_claim, canonical_vm_public_claim_words,
-    public_input_digest_from_claim, public_output_digest_from_claim,
+    PUBLIC_INPUT_HASH_DOMAIN, PUBLIC_OUTPUT_HASH_DOMAIN, VmPublicClaimError, VmPublicClaimShape,
+    canonical_public_input_words_from_claim, canonical_public_output_words_from_claim,
+    canonical_vm_public_claim_words, public_input_digest_from_claim,
+    public_output_digest_from_claim,
 };
 #[cfg(test)]
 use super::vm_public_claim::{
@@ -32,9 +33,6 @@ use super::vm_public_claim::{
 use super::vm_public_claim_input_air::{VM_PUBLIC_INPUT_KIND, VM_PUBLIC_OUTPUT_KIND};
 use super::wire::ProofKind;
 
-const RATE: usize = T / 2;
-const PUBLIC_INPUT_HASH_DOMAIN: u32 = 0x5649;
-const PUBLIC_OUTPUT_HASH_DOMAIN: u32 = 0x564f;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 
@@ -52,13 +50,13 @@ impl VmPublicIoHashPreprocessed {
         append_lane(
             &mut rows,
             VM_PUBLIC_INPUT_KIND,
-            PUBLIC_INPUT_HASH_DOMAIN,
+            u32::from(PUBLIC_INPUT_HASH_DOMAIN),
             9 + shape.max_input_words() as usize * 3,
         )?;
         append_lane(
             &mut rows,
             VM_PUBLIC_OUTPUT_KIND,
-            PUBLIC_OUTPUT_HASH_DOMAIN,
+            u32::from(PUBLIC_OUTPUT_HASH_DOMAIN),
             11 + shape.max_output_words() as usize * 5,
         )?;
         let padded_rows = rows
@@ -433,9 +431,9 @@ pub fn push_vm_public_io_word_hashes(
             .take_while(|row| row.io_kind == io_kind)
             .count();
         let domain = if io_kind == VM_PUBLIC_INPUT_KIND {
-            PUBLIC_INPUT_HASH_DOMAIN
+            u32::from(PUBLIC_INPUT_HASH_DOMAIN)
         } else {
-            PUBLIC_OUTPUT_HASH_DOMAIN
+            u32::from(PUBLIC_OUTPUT_HASH_DOMAIN)
         };
         let mut stream = words.iter().map(|word| word.as_u32()).collect::<Vec<_>>();
         stream.push(1);

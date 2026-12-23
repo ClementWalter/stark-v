@@ -16,13 +16,13 @@ use prover::components::{COMPONENT_COUNT, COMPONENT_NAMES};
 use prover::poseidon2_channel::poseidon2_hash_m31_words;
 use prover::relations::{PreProcessedTrace, Relations};
 use prover::verifier::check_clock_range;
-use stwo::core::vcs_lifted::verifier::LOG_PACKED_LEAF_SIZE;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
+pub use crate::kernel::COMMITMENT_TREE_COUNT;
 use crate::kernel::{BoundVerifierPlans, VerifierControlPlan, VerifierProgramSpec, VerifierSchema};
 use crate::protocol::{
     FixedProofShape, OptionalM31Word, PcsParameters, ProtocolManifest, ProtocolVersion,
-    ValidatedProtocolManifest,
+    ValidatedProtocolManifest, fri_packed_leaf_log_size,
 };
 use crate::recursion_air_program::{RecursionAirProgram, universal_preprocessed_column_ids};
 use crate::roster::{PerComponent, UNIVERSAL_COMPONENT_COUNT, UniversalComponentLogSizes};
@@ -52,8 +52,6 @@ pub const FRI_LOG_BLOWUP_FACTOR: u16 = 1;
 pub const FRI_QUERY_COUNT: usize = 193;
 /// Every full FRI layer folds sixteen evaluations at once.
 pub const FRI_FOLD_STEP: u16 = 4;
-/// Both fixed proof systems have four commitment rounds.
-pub const COMMITMENT_TREE_COUNT: usize = 4;
 /// The fixed VM degree bound produces five FRI layers.
 pub const VM_FRI_LAYER_COUNT: usize = 5;
 /// The universal arithmetic capacity produces six FRI layers.
@@ -685,11 +683,7 @@ fn derive_fri_geometry<const N_FRI_LAYERS: usize>(
         let width = 1_u32
             .checked_shl(layer_fold_step)
             .ok_or_else(|| ProfileError::at("FRI fold width", "overflow"))?;
-        let packed_leaf_log_size = if layer_fold_step > 1 {
-            LOG_PACKED_LEAF_SIZE.min(layer_domain_log_size)
-        } else {
-            0
-        };
+        let packed_leaf_log_size = fri_packed_leaf_log_size(layer_fold_step);
         widths[layer] = profile_word(width)?;
         heights[layer] = profile_word(layer_domain_log_size - packed_leaf_log_size)?;
         layer_domain_log_size -= layer_fold_step;

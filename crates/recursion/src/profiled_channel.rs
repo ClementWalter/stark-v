@@ -9,6 +9,7 @@
 use core::fmt;
 
 use air::digest::{Digest8, M31Word, ProtocolId, VmPublicClaimDigest};
+use air::poseidon2::RATE;
 use prover::poseidon2_channel::{Poseidon2M31Hash, Poseidon2M31MerkleHasher};
 use stwo::core::channel::{Channel, MerkleChannel};
 use stwo::core::fields::qm31::{SECURE_EXTENSION_DEGREE, SecureField};
@@ -21,15 +22,13 @@ use crate::statement::SpanStatement;
 use crate::transcript::{NativeTranscriptBackend, TranscriptError, TranscriptKernel};
 use crate::transcript_program::{TranscriptEffect, operation_header};
 
-const DRAW_WORD_COUNT: usize = 8;
-
 /// Poseidon2-M31 Fiat-Shamir state driven by one trusted verifier plan.
 #[derive(Clone, Debug, Default)]
 pub struct ProfiledPoseidon2M31Channel {
     kernel: TranscriptKernel<NativeTranscriptBackend>,
     plan: Option<VerifierControlPlan>,
     next_sequence: usize,
-    draws: Vec<(VerifierStep, [M31Word; DRAW_WORD_COUNT])>,
+    draws: Vec<(VerifierStep, [M31Word; RATE])>,
 }
 
 impl ProfiledPoseidon2M31Channel {
@@ -136,7 +135,7 @@ impl ProfiledPoseidon2M31Channel {
     }
 
     /// Returns every STWO randomness block in trusted verifier-step order.
-    pub fn draws(&self) -> &[(VerifierStep, [M31Word; DRAW_WORD_COUNT])] {
+    pub fn draws(&self) -> &[(VerifierStep, [M31Word; RATE])] {
         &self.draws
     }
 
@@ -209,7 +208,7 @@ impl ProfiledPoseidon2M31Channel {
         Ok(())
     }
 
-    fn consume_draw(&mut self) -> Result<[M31Word; DRAW_WORD_COUNT], ProfiledChannelError> {
+    fn consume_draw(&mut self) -> Result<[M31Word; RATE], ProfiledChannelError> {
         let (sequence, step) = self.next_transcript_step()?;
         if step.transcript_effect() != Some(TranscriptEffect::Draw) {
             return Err(self.unexpected("randomness draw", step));
@@ -287,7 +286,7 @@ impl ProfiledPoseidon2M31Channel {
 }
 
 impl Channel for ProfiledPoseidon2M31Channel {
-    const BYTES_PER_HASH: usize = DRAW_WORD_COUNT * 4;
+    const BYTES_PER_HASH: usize = RATE * 4;
 
     fn verify_pow_nonce(&self, n_bits: u32, nonce: u64) -> bool {
         let mut candidate = self.clone();
@@ -366,7 +365,7 @@ impl Channel for ProfiledPoseidon2M31Channel {
             return Vec::new();
         }
         assert!(
-            n_felts <= DRAW_WORD_COUNT / SECURE_EXTENSION_DEGREE,
+            n_felts <= RATE / SECURE_EXTENSION_DEGREE,
             "one verifier draw returns at most two secure fields"
         );
         let words = self

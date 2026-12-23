@@ -11,19 +11,17 @@ use core::fmt;
 use air::digest::M31Word;
 use num_traits::Zero;
 use prover::relations::Relations;
-use stwo::core::fields::qm31::{SECURE_EXTENSION_DEGREE, SecureField};
+use stwo::core::fields::qm31::SecureField;
 
 use super::air_relation_parameters::{
     AirRelationParameterError, RELATION_CHALLENGE_WORD_COUNT, RelationChallengeCircuit,
     bind_relation_parameters,
 };
 use super::oods_circuit::{OodsCircuitError, oods_point_from_seed};
+use super::protocol::SECURE_WORD_COUNT;
 use super::vm_air_program::{Poseidon2AirProgram, VM_AIR_COMPONENT_COUNT, VmAirProgram};
 use crate::air_program::AirProgramError;
 use crate::verifier_circuit::{InputBinding, VerifierCircuit};
-
-/// Base-field words in one secure-field verifier value.
-pub const SECURE_VALUE_WORD_COUNT: usize = SECURE_EXTENSION_DEGREE;
 
 /// Exact verifier relation that owns one composition-circuit input.
 pub use crate::vm_air_composition_input_air::VmAirCompositionInputSource;
@@ -104,8 +102,8 @@ pub struct VmAirCompositionWitness<'a> {
     pub sampled_values: &'a [SecureField],
     pub claimed_sums: &'a [SecureField],
     pub relation_challenges: &'a [[M31Word; RELATION_CHALLENGE_WORD_COUNT]],
-    pub composition_randomness: [M31Word; SECURE_VALUE_WORD_COUNT],
-    pub oods_point: [M31Word; SECURE_VALUE_WORD_COUNT],
+    pub composition_randomness: [M31Word; SECURE_WORD_COUNT],
+    pub oods_point: [M31Word; SECURE_WORD_COUNT],
 }
 
 type TrackedBuilder = crate::verifier_circuit::TrackedBuilder<VmAirCompositionInputSource>;
@@ -144,8 +142,8 @@ fn build_vm_air_composition_reference_with_program(
             sampled_values: &sampled_values,
             claimed_sums: &claimed_sums,
             relation_challenges: &relation_challenges,
-            composition_randomness: [M31Word::ZERO; SECURE_VALUE_WORD_COUNT],
-            oods_point: [M31Word::ZERO; SECURE_VALUE_WORD_COUNT],
+            composition_randomness: [M31Word::ZERO; SECURE_WORD_COUNT],
+            oods_point: [M31Word::ZERO; SECURE_WORD_COUNT],
         },
     )
 }
@@ -303,8 +301,8 @@ pub fn build_poseidon2_air_composition_reference(
             sampled_values: &sampled_values,
             claimed_sums: &[SecureField::zero()],
             relation_challenges: &relation_challenges,
-            composition_randomness: [M31Word::ZERO; SECURE_VALUE_WORD_COUNT],
-            oods_point: [M31Word::ZERO; SECURE_VALUE_WORD_COUNT],
+            composition_randomness: [M31Word::ZERO; SECURE_WORD_COUNT],
+            oods_point: [M31Word::ZERO; SECURE_WORD_COUNT],
         },
     )
 }
@@ -491,8 +489,8 @@ mod tests {
         samples: Vec<SecureField>,
         claimed_sums: Vec<SecureField>,
         challenges: Vec<[M31Word; RELATION_CHALLENGE_WORD_COUNT]>,
-        composition_randomness: [M31Word; SECURE_VALUE_WORD_COUNT],
-        oods_point: [M31Word; SECURE_VALUE_WORD_COUNT],
+        composition_randomness: [M31Word; SECURE_WORD_COUNT],
+        oods_point: [M31Word; SECURE_WORD_COUNT],
     }
 
     fn active_fixture() -> ActiveFixture {
@@ -723,11 +721,11 @@ mod tests {
         assert_eq!(
             counts,
             [
-                circuit.profile().sampled_value_count() as usize * SECURE_VALUE_WORD_COUNT,
-                VM_AIR_COMPONENT_COUNT * SECURE_VALUE_WORD_COUNT,
+                circuit.profile().sampled_value_count() as usize * SECURE_WORD_COUNT,
+                VM_AIR_COMPONENT_COUNT * SECURE_WORD_COUNT,
                 Relations::DESCRIPTORS.len() * RELATION_CHALLENGE_WORD_COUNT,
-                SECURE_VALUE_WORD_COUNT,
-                SECURE_VALUE_WORD_COUNT,
+                SECURE_WORD_COUNT,
+                SECURE_WORD_COUNT,
                 1,
             ]
         );
@@ -747,8 +745,8 @@ mod tests {
                 sampled_values: &samples,
                 claimed_sums: &claimed_sums,
                 relation_challenges: &challenges,
-                composition_randomness: [M31Word::ZERO; SECURE_VALUE_WORD_COUNT],
-                oods_point: [M31Word::ZERO; SECURE_VALUE_WORD_COUNT],
+                composition_randomness: [M31Word::ZERO; SECURE_WORD_COUNT],
+                oods_point: [M31Word::ZERO; SECURE_WORD_COUNT],
             },
         );
         assert!(matches!(

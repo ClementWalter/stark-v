@@ -11,17 +11,15 @@ use core::fmt;
 
 use air::digest::M31Word;
 use num_traits::{One, Zero};
-use stwo::core::circle::{CirclePointIndex, M31_CIRCLE_LOG_ORDER};
+use stwo::core::circle::CirclePointIndex;
 use stwo::core::fields::FieldExpOps;
 use stwo::core::fields::m31::{BaseField, M31};
 use stwo::core::fields::qm31::{SECURE_EXTENSION_DEGREE, SecureField};
 use stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
 
-use super::protocol::{FixedProofShape, ProofShapeError, ValidatedPcsParameters};
+use super::protocol::{FixedProofShape, M31_BITS, ProofShapeError, ValidatedPcsParameters};
 use crate::recorder::Rec;
 use crate::verifier_circuit::{InputBinding, VerifierCircuit};
-
-const M31_BITS: usize = M31_CIRCLE_LOG_ORDER as usize;
 
 /// One verifier-owned input of the fixed FRI arithmetic circuit.
 pub use crate::fri_verifier_input_air::FriVerifierInputSource;

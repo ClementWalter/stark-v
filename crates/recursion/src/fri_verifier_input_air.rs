@@ -16,15 +16,13 @@ use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 use super::control_air::{POSEIDON2_VERIFIER_ID, SEGMENT_VERIFIER_ID};
 use super::fixed_columns::fixed_columns;
 use super::fri_verifier_circuit::{FriVerifierCircuit, FriVerifierProfile};
+use super::protocol::{M31_BITS, SECURE_WORD_COUNT};
 use super::query_position_air::QueryPositionKind;
 use super::transcript_payload_air::VerifierInputKind;
 use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::wire::ProofKind;
 use crate::input_lanes::{self, InputRow, LaneSource, validate_index};
 use crate::verifier_circuit::InputSource;
-
-const SECURE_WORD_COUNT: usize = 4;
-const M31_BITS: usize = 31;
 
 /// Scalar fields exported by the trusted FRI route adapter.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

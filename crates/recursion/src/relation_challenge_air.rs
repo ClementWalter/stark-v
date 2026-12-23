@@ -9,6 +9,7 @@
 use core::fmt;
 
 use air::digest::M31Word;
+use air::poseidon2::RATE;
 use prover::public_boundary::PUBLIC_CHALLENGES;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
@@ -32,7 +33,6 @@ pub const VM_PUBLIC_LOGUP_CHALLENGE_SCOPE: u32 = 0;
 /// Relation-challenge words reserved for inner AIR evaluation.
 pub const AIR_EVALUATION_CHALLENGE_SCOPE: u32 = 1;
 
-const RATE: usize = 8;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 

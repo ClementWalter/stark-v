@@ -11,6 +11,7 @@
 use core::fmt;
 
 use air::digest::{Digest8, M31Word, ProtocolId};
+use air::poseidon2::DIGEST_WORDS;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::{BaseField, P as M31_MODULUS};
 use stwo::prover::backend::simd::SimdBackend;
@@ -24,7 +25,7 @@ use super::control_air::{
 };
 use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
-use super::protocol::CanonicalWords;
+use super::protocol::{CanonicalWords, SECURE_WORD_COUNT};
 use super::statement::canonical_layout;
 use super::transcript::{RecordingTranscriptBackend, TranscriptTrace};
 use super::transcript_binding_air::{TranscriptCallPreprocessed, UniversalTranscriptWitness};
@@ -34,8 +35,6 @@ use super::wire::ProofKind;
 
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
-const DIGEST_WORDS: usize = 8;
-const QM31_WORDS: u32 = 4;
 const PREPROCESSED_TREE: u32 = 0;
 /// Statement word that starts the recursion root.
 pub const RECURSION_ROOT_START: u32 = canonical_layout::JOB_RECURSION_ROOT_START as u32;
@@ -545,18 +544,30 @@ fn payload_source(
             }
         }
         VerifierStep::VerifyAndAbsorbInteractionPow { .. } => {
-            require_payload_width("interaction PoW nonce", payload_index, QM31_WORDS)?;
+            require_payload_width(
+                "interaction PoW nonce",
+                payload_index,
+                SECURE_WORD_COUNT as u32,
+            )?;
             dynamic(VerifierInputKind::InteractionPowNonce, 0, payload_index)
         }
         VerifierStep::AbsorbJointInteractionSeeds => {
             indexed_qm31_source(VerifierInputKind::JointInteractionSeed, payload_index, 2)?
         }
         VerifierStep::AbsorbJointInteractionNonce { .. } => {
-            require_payload_width("joint interaction nonce", payload_index, QM31_WORDS)?;
+            require_payload_width(
+                "joint interaction nonce",
+                payload_index,
+                SECURE_WORD_COUNT as u32,
+            )?;
             dynamic(VerifierInputKind::InteractionPowNonce, 0, payload_index)
         }
         VerifierStep::AbsorbSharedRelationSum => {
-            require_payload_width("shared relation sum", payload_index, QM31_WORDS)?;
+            require_payload_width(
+                "shared relation sum",
+                payload_index,
+                SECURE_WORD_COUNT as u32,
+            )?;
             dynamic(VerifierInputKind::SharedRelationSum, 0, payload_index)
         }
         VerifierStep::AbsorbClaimedSums { count } => {
@@ -575,7 +586,7 @@ fn payload_source(
             count,
         )?,
         VerifierStep::VerifyAndAbsorbPcsPow { .. } => {
-            require_payload_width("PCS PoW nonce", payload_index, QM31_WORDS)?;
+            require_payload_width("PCS PoW nonce", payload_index, SECURE_WORD_COUNT as u32)?;
             dynamic(VerifierInputKind::PcsPowNonce, 0, payload_index)
         }
         VerifierStep::AbsorbPublicClaim => match plan.schema() {
@@ -636,13 +647,13 @@ fn indexed_qm31_source(
     item_count: u32,
 ) -> Result<PayloadSource, TranscriptPayloadError> {
     let payload_count = item_count
-        .checked_mul(QM31_WORDS)
+        .checked_mul(SECURE_WORD_COUNT as u32)
         .ok_or(TranscriptPayloadError::PayloadIndexOverflow)?;
     require_payload_width("QM31 array", payload_index, payload_count)?;
     Ok(PayloadSource {
         kind,
-        item_index: payload_index / QM31_WORDS,
-        limb_index: payload_index % QM31_WORDS,
+        item_index: payload_index / SECURE_WORD_COUNT as u32,
+        limb_index: payload_index % SECURE_WORD_COUNT as u32,
         constant: None,
         repeats_input: false,
     })

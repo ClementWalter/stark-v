@@ -22,13 +22,13 @@ use super::control_air::{
 };
 use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
+use super::protocol::SECURE_WORD_COUNT;
 use super::transcript::RecordingTranscriptBackend;
 use super::transcript_binding_air::UniversalTranscriptWitness;
 use super::transcript_program::VerifierTranscriptExecution;
 use super::wire::ProofKind;
 
 const DRAW_WORDS: usize = 8;
-const SECURE_FIELD_WORDS: u32 = 4;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 
@@ -221,7 +221,7 @@ fn draw_descriptor(step: VerifierStep) -> Result<Option<DrawDescriptor>, Verifie
         kind,
         item_base,
         query_items: false,
-        word_count: SECURE_FIELD_WORDS,
+        word_count: SECURE_WORD_COUNT as u32,
     };
     let descriptor = match step {
         VerifierStep::DrawInteractionSeed => secure(VerifierRandomnessKind::InteractionSeed, 0),

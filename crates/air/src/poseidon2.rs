@@ -8,7 +8,10 @@
 use stwo::core::fields::m31::M31;
 
 pub const T: usize = 16;
-pub const DIGEST_WORDS: usize = T / 2;
+/// Sponge rate in words; the other half of the state is capacity.
+pub const RATE: usize = T / 2;
+/// A digest is the rate half of the last state.
+pub const DIGEST_WORDS: usize = RATE;
 pub const FULL_ROUNDS: usize = 8;
 pub const PARTIAL_ROUNDS: usize = 14;
 

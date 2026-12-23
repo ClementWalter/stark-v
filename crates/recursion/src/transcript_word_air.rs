@@ -6,6 +6,7 @@
 //! are delegated to semantic proof and public-input sources by an indexed
 //! relation.
 
+use air::poseidon2::DIGEST_WORDS;
 use core::fmt;
 
 use stwo::core::ColumnVec;
@@ -26,7 +27,6 @@ use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError, Transcri
 use super::transcript_program::VerifierTranscriptExecution;
 use super::wire::ProofKind;
 
-const DIGEST_WORDS: usize = 8;
 const MIN_LOG_SIZE: u32 = 4;
 const MAX_LOG_SIZE: u32 = 30;
 

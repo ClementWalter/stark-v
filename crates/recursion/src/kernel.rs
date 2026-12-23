@@ -10,6 +10,7 @@
 use core::fmt;
 
 use air::digest::{Digest8, M31Word};
+use air::poseidon2::RATE;
 use prover::poseidon2_channel::poseidon2_hash_m31_words;
 
 use super::protocol::{
@@ -21,8 +22,10 @@ const VM_PLAN_HASH_DOMAIN: u16 = 0x564d;
 const RECURSION_PLAN_HASH_DOMAIN: u16 = 0x5243;
 const POSEIDON2_PLAN_HASH_DOMAIN: u16 = 0x5032;
 const PLAN_ENCODING_TAG: u16 = 0x5001;
-const QUERY_WORDS_PER_DRAW: usize = 8;
-const COMMITMENT_TREE_COUNT: usize = 4;
+/// One draw returns the sponge rate.
+const QUERY_WORDS_PER_DRAW: usize = RATE;
+/// Trace commitment trees in every inner proof, one per [`CommitmentRound`].
+pub const COMMITMENT_TREE_COUNT: usize = 4;
 const MAX_PROGRAM_PHASE_COUNT: u32 = 1_000_000;
 
 /// Which fixed AIR schema one verifier invocation executes.
