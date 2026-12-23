@@ -72,18 +72,14 @@ The implemented foundation includes:
   composition, openings, DEEP quotient, FRI, and final polynomial checks close
   inside one binary-parent witness;
 - a level-ordered tree driver that derives the complete execution job, proves
-  executed and canonical empty leaves, reduces adjacent children in bounded
-  same-level waves with worker-owned preprocessing, and discards descendants
-  after each level;
+  executed and canonical empty leaves, reduces adjacent children one pair at a
+  time over one shared preprocessing, and discards descendants after each level;
 - shared QM31 multiplication, inversion, linear-operation, and Merkle-path trace
   tables;
 - component, malformed-witness, relation-closure, and leaf-binding tests.
 
-The supported parallel profile proves at most two independent tree jobs in an
-outer Rayon wave and retains STWO proof-kernel parallelism in the same pool. On
-the PRE-001 profile, proving a binary root with outer parallelism alone took
-20.10% longer and used 0.55 GB more peak RSS than proving it with the shared
-pool.
+The tree driver proves one job at a time and gives it the whole Rayon pool, so
+the memory peak of a tree is that of its largest single proof.
 
 Segment, empty, and binary witnesses produce recursion proofs that bind the
 expected protocol, statement, component claims, interaction claims, and STWO

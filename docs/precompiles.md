@@ -15,8 +15,7 @@ and proves it in its own instance, binding the two proofs through their shared
 LogUp relation. The VM constituent emits `(input, output)` permutation tuples;
 the hash constituent consumes them and attests they are real permutations. The
 current prover stages the two ordered commitments around one joint transcript
-handshake. The measured scheduler uses capped outer Rayon waves for independent
-tree proofs and retains STWO parallelism for the single proof left at the root.
+handshake. The tree driver runs one proof at a time with STWO parallelism.
 Scheduling remains an optimization, not a soundness requirement. Further hash
 functions can follow the same relation-bound segment-artifact pattern.
 
@@ -117,11 +116,10 @@ The PRE-001 runs on 2026-08-06 compared these end-to-end test times.
 | Binary            | 940.10 s             | 949.04 s        | +0.95%      |
 | Padded binary     | 2,091.22 s           | 2,095.59 s      | +0.21%      |
 
-On that profile the shared scheduler proved a binary root in 949.04 seconds with
+On that profile a scheduler with two outer Rayon workers and STWO parallelism in
+one pool proved a binary root in 949.04 seconds with
 34.62 GB peak RSS. With outer Rayon alone, the same source took 1,139.75 seconds
-and used 35.17 GB peak RSS. That was 20.10% longer and 0.55 GB more memory. The
-scheduler retains the capped outer waves and STWO inner parallelism in one Rayon
-pool.
+and used 35.17 GB peak RSS. That was 20.10% longer and 0.55 GB more memory.
 
 Reordering complete tuples is valid because LogUp authenticates a multiset;
 changing how inputs and outputs are paired is not.

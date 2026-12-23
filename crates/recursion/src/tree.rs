@@ -3,7 +3,8 @@
 //! The driver derives one complete execution job from runner-authenticated
 //! public data, proves every executed leaf, appends the unique canonical padding
 //! leaves, and replaces each adjacent pair with one binary recursion proof.
-//! Descendant proofs are consumed while building the next level; the returned
+//! Proofs run one after another, each on the whole thread pool, so the peak is
+//! that of a single proof. Descendant proofs are consumed while building the next level; the returned
 //! artifact owns only the root statement and root proof.
 
 use core::fmt;
@@ -34,8 +35,6 @@ use prover::{
     Preprocessing, PublicData, SegmentProofChannels, VmTranscriptProvingError,
     prove_rv32im_with_channel_at_log_sizes_and_transcript,
 };
-#[cfg(feature = "parallel")]
-use rayon::prelude::*;
 
 struct SegmentProofTask {
     run_result: runner::RunResult,
@@ -43,10 +42,6 @@ struct SegmentProofTask {
     statement: SpanStatement,
     claim_digest: VmPublicClaimDigest,
 }
-
-#[cfg(feature = "parallel")]
-/// Two simultaneous proofs leave memory headroom for the host and verifier state.
-const MAX_PARALLEL_TREE_PROOFS: usize = 2;
 
 /// One complete recursive tree with no retained descendant proofs.
 #[derive(Debug)]
@@ -221,42 +216,6 @@ pub fn prove_recursion_tree(
         .collect::<Result<Vec<_>, TreeProverError>>()?;
     let _padding_stage =
         tracing::info_span!("prove_padding_leaves", count = padding_statements.len(),).entered();
-    #[cfg(feature = "parallel")]
-    let padding = if padding_statements.len() <= 1 {
-        padding_statements
-            .into_iter()
-            .map(|statement| {
-                let proof = prove_empty_leaf(profile, preprocessing, &statement)?;
-                Ok(adapt_recursion_child(profile, &proof)?)
-            })
-            .collect::<Result<Vec<_>, TreeProverError>>()?
-    } else {
-        let parallel = preprocessing.parallel_template(profile)?;
-        let mut pending = padding_statements.into_iter();
-        let mut padding = Vec::with_capacity(plan.capacity - nodes.len());
-        loop {
-            let wave = pending
-                .by_ref()
-                .take(MAX_PARALLEL_TREE_PROOFS)
-                .collect::<Vec<_>>();
-            if wave.is_empty() {
-                break;
-            }
-            let proved = wave
-                .into_par_iter()
-                .map(|statement| {
-                    // The fixed commitment is shared, while each worker owns
-                    // the recorder arenas used to assemble its witness.
-                    let local = parallel.worker_local(profile)?;
-                    let proof = prove_empty_leaf(profile, &local, &statement)?;
-                    Ok(adapt_recursion_child(profile, &proof)?)
-                })
-                .collect::<Result<Vec<_>, TreeProverError>>()?;
-            padding.extend(proved);
-        }
-        padding
-    };
-    #[cfg(not(feature = "parallel"))]
     let padding = padding_statements
         .into_iter()
         .map(|statement| {
@@ -269,26 +228,6 @@ pub fn prove_recursion_tree(
 
     while nodes.len() > 2 {
         let _level_stage = tracing::info_span!("prove_tree_level", nodes = nodes.len()).entered();
-        #[cfg(feature = "parallel")]
-        let parents = {
-            let parallel = preprocessing.parallel_template(profile)?;
-            let mut parents = Vec::with_capacity(nodes.len() / 2);
-            for wave in nodes.chunks(MAX_PARALLEL_TREE_PROOFS * 2) {
-                let proved = wave
-                    .par_chunks_exact(2)
-                    .map(|children| {
-                        // Independent parents share fixed commitment data and
-                        // retain independent recorder arenas.
-                        let local = parallel.worker_local(profile)?;
-                        let proof = prove_binary_node(profile, &local, &children[0], &children[1])?;
-                        Ok(adapt_recursion_child(profile, &proof)?)
-                    })
-                    .collect::<Result<Vec<_>, TreeProverError>>()?;
-                parents.extend(proved);
-            }
-            parents
-        };
-        #[cfg(not(feature = "parallel"))]
         let parents = nodes
             .chunks_exact(2)
             .map(|children| {
@@ -346,47 +285,6 @@ fn prove_segment_leaves(
             .checked_add(cycle_count)
             .ok_or(TreeProverError::TotalCycleCountOverflow)?;
     }
-    #[cfg(feature = "parallel")]
-    let leaves = if tasks.len() == 1 {
-        tasks
-            .into_iter()
-            .map(|task| {
-                prove_segment_task(
-                    profile,
-                    vm_preprocessing,
-                    recursion_preprocessing,
-                    job,
-                    task,
-                )
-            })
-            .collect::<Result<Vec<_>, TreeProverError>>()?
-    } else {
-        let parallel = recursion_preprocessing.parallel_template(profile)?;
-        let leaf_count = tasks.len();
-        let mut pending = tasks.into_iter();
-        let mut leaves = Vec::with_capacity(leaf_count);
-        loop {
-            let wave = pending
-                .by_ref()
-                .take(MAX_PARALLEL_TREE_PROOFS)
-                .collect::<Vec<_>>();
-            if wave.is_empty() {
-                break;
-            }
-            let proved = wave
-                .into_par_iter()
-                .map(|task| {
-                    // Workers reuse the immutable commitment but own the
-                    // recorder arenas that materialize their proof witnesses.
-                    let local = parallel.worker_local(profile)?;
-                    prove_segment_task(profile, vm_preprocessing, &local, job, task)
-                })
-                .collect::<Result<Vec<_>, TreeProverError>>()?;
-            leaves.extend(proved);
-        }
-        leaves
-    };
-    #[cfg(not(feature = "parallel"))]
     let leaves = tasks
         .into_iter()
         .map(|task| {
