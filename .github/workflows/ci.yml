@@ -82,3 +82,35 @@ jobs:
           cargo test --release --doc --locked --manifest-path
           external/stwo/Cargo.toml --target-dir target --package stwo --package
           stwo-constraint-framework --features prover
+
+  leanvm:
+    name: leanVM
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    defaults:
+      run:
+        working-directory: leanvm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: astral-sh/setup-uv@v6
+
+      # Rustup reads the nested rust-toolchain.toml here.
+      - run: rustup show active-toolchain
+
+      # Native kernels depend on the runner CPU. Only downloads are portable.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: leanvm-${{ runner.os }}-${{ hashFiles('leanvm/Cargo.lock', 'leanvm/reference/Cargo.lock', 'leanvm/rust-toolchain.toml') }}
+
+      - run: cargo test --release --locked --workspace
+      - run: cargo clippy --release --locked --workspace --all-targets -- -D warnings
+      - run: cargo build --release --locked -p leanvm-conformance
+      - run: uv run --script conformance/compare.py build-reference
+      - run: uv run --script conformance/compare.py run target/small --repeat 1 --candidate target/release/leanvm-conformance
