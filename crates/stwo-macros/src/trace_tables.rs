@@ -1373,6 +1373,7 @@ pub(crate) fn generate_prover_columns(opcode: &OpcodeDef) -> syn::Result<proc_ma
     let include_enabler = count_opcode_flags(&opcode.fields) == 0;
     let flat_fields = flatten_fields(&opcode.fields, include_enabler);
     let field_count = flat_fields.len();
+    let lookup_batches = opcode.lookups.entries.len().div_ceil(opcode.lookups.batch);
 
     let owned_fields: Vec<_> = flat_fields.iter().map(|f| quote! { pub #f: T }).collect();
 
@@ -1405,6 +1406,9 @@ pub(crate) fn generate_prover_columns(opcode: &OpcodeDef) -> syn::Result<proc_ma
         impl<T> #struct_name<T> {
             /// Number of columns in this struct.
             pub const SIZE: usize = #field_count;
+
+            /// One secure interaction column per batch in the table's lookup block.
+            pub const LOOKUP_BATCHES: usize = #lookup_batches;
 
             /// Column names as strings (for debug printing).
             pub const NAMES: &'static [&'static str] = &[

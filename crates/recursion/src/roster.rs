@@ -61,6 +61,12 @@ macro_rules! component_interaction {
     };
 }
 
+// Shared VM entries already name the component module.
+macro_rules! component_width {
+    ([] $($module:ident)::+, $width:ident) => { $($module)::+::component::$width };
+    ([$shared:ident] $($module:ident)::+, $width:ident) => { $($module)::+::$width };
+}
+
 macro_rules! universal_roster {
     ($($(#[$kind:ident])? $name:ident => $($module:ident)::+),+ $(,)?) => {
         /// Canonical component order: commitment, interaction, and composition order.
@@ -69,6 +75,11 @@ macro_rules! universal_roster {
 
         /// Number of universal components and interaction claimed sums.
         pub const UNIVERSAL_COMPONENT_COUNT: usize = [$(stringify!($name)),+].len();
+
+        pub(crate) const TRACE_COLUMN_COUNT: usize =
+            0 $(+ component_width!([$($kind)?] $($module)::+, TRACE_COLUMN_COUNT))+;
+        pub(crate) const FIXED_COLUMN_COUNT: usize =
+            0 $(+ component_width!([$($kind)?] $($module)::+, FIXED_COLUMN_COUNT))+;
 
         /// Path segments of the module that authors each component's AIR.
         pub const UNIVERSAL_COMPONENT_MODULES: [&[&str]; UNIVERSAL_COMPONENT_COUNT] =

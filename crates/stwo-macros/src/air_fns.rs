@@ -3311,6 +3311,9 @@ fn generate_embedded_preprocessed(
         .map(|(position, field)| (field.to_string(), position + 1))
         .collect();
     let has_committed = !committed_fields.is_empty();
+    // Only rows with witness fields carry a committed enabler.
+    let main_count = committed_fields.len() + usize::from(has_committed);
+    let fixed_count = preprocessed.len();
 
     let columns_type = column_struct_name(&function.name);
     let preprocessed_ids: Vec<&LitStr> = preprocessed.iter().map(|(_, id)| id).collect();
@@ -3410,6 +3413,7 @@ fn generate_embedded_preprocessed(
     };
 
     let batches = logup_batches(n_entries, logup_batch);
+    let batch_count = batches.len();
     let constraint_skip = usize::from(!enabler_boolean);
     let finalize_logup = logup_finalize(logup_batch);
     let interaction_columns: Vec<TokenStream2> = batches
@@ -3480,6 +3484,10 @@ fn generate_embedded_preprocessed(
 
         /// Prover component wiring for a trusted preprocessed schedule.
         pub mod component {
+            pub const FIXED_COLUMN_COUNT: usize = #fixed_count;
+            pub const TRACE_COLUMN_COUNT: usize = FIXED_COLUMN_COUNT + #main_count
+                + #batch_count * stwo::core::fields::qm31::SECURE_EXTENSION_DEGREE;
+
             pub mod air {
                 use stwo::core::fields::m31::BaseField;
                 use stwo_constraint_framework::{EvalAtRow, FrameworkComponent, FrameworkEval};
@@ -3721,6 +3729,7 @@ fn generate_embedded_opcode_component(
     let pp_relations: Vec<&Ident> = preprocessed.iter().map(|(_, r)| *r).collect();
     let n_preprocessed = preprocessed.len();
     let batches = logup_batches(n_entries, logup_batch);
+    let batch_count = batches.len();
     let finalize_logup = logup_finalize(logup_batch);
     let interaction_columns: Vec<TokenStream2> = batches
         .iter()
@@ -3857,6 +3866,10 @@ fn generate_embedded_opcode_component(
     quote! {
         /// Prover component wiring for the embedded opcode.
         pub mod component {
+            pub const FIXED_COLUMN_COUNT: usize = 0;
+            pub const TRACE_COLUMN_COUNT: usize = super::prover_columns::#columns_type::<()>::SIZE
+                + #batch_count * stwo::core::fields::qm31::SECURE_EXTENSION_DEGREE;
+
             pub mod air {
                 use stwo_constraint_framework::{EvalAtRow, FrameworkComponent, FrameworkEval};
 
@@ -3981,6 +3994,11 @@ fn generate_embedded_poseidon2_component(
     quote! {
         /// Prover component wiring for the embedded Poseidon2 permutation.
         pub mod component {
+            pub const FIXED_COLUMN_COUNT: usize = 0;
+            // Two paired fractions cover input, narrow, wide and atomic I/O.
+            pub const TRACE_COLUMN_COUNT: usize = super::prover_columns::#columns_type::<()>::SIZE
+                + 2 * stwo::core::fields::qm31::SECURE_EXTENSION_DEGREE;
+
             pub mod air {
                 use num_traits::One;
                 use crate::relation_eval::{

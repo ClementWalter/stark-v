@@ -61,6 +61,15 @@ pub struct VmPublicClaimShape {
 }
 
 impl VmPublicClaimShape {
+    /// Const-generic wire width for the profile's statically bounded slots.
+    pub(crate) const fn fixed_word_count(max_input_words: u32, max_output_words: u32) -> usize {
+        canonical_layout::word_count(Self {
+            max_input_words,
+            max_output_words,
+        })
+        .expect("fixed claim layout fits the address space")
+    }
+
     pub fn new(max_input_words: u32, max_output_words: u32) -> Result<Self, VmPublicClaimError> {
         M31Word::try_from(max_input_words).map_err(|_| {
             VmPublicClaimError::ShapeCapacityOutOfRange {
@@ -148,11 +157,12 @@ pub mod canonical_layout {
                 Ok(())
             }
 
-            pub(super) fn word_count($shape: VmPublicClaimShape) -> Option<usize> {
+            pub(super) const fn word_count($shape: VmPublicClaimShape) -> Option<usize> {
                 let mut count = 0usize;
                 $(
                     let size = claim_layout!(@size $width $(, $shape.$capacity)?);
-                    count = count.checked_add(size)?;
+                    let Some(total) = count.checked_add(size) else { return None };
+                    count = total;
                 )+
                 Some(count)
             }
@@ -162,7 +172,10 @@ pub mod canonical_layout {
             for $index in 0..$shape.$capacity as usize $body
         };
         (@size $width:ident) => { $width };
-        (@size $width:ident, $count:expr) => { $width.checked_mul(usize::try_from($count).ok()?)? };
+        (@size $width:ident, $count:expr) => {{
+            let Some(size) = $width.checked_mul($count as usize) else { return None };
+            size
+        }};
         (@offset $vis:vis $width:ident, $start:expr; $name:ident: $n:literal, $($rest:tt)*) => {
             $vis const $name: usize = $start;
             claim_layout!(@offset $vis $width, $name + $n; $($rest)*);
