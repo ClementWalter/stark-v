@@ -703,11 +703,11 @@ def protocol() -> Iterator[Mutation]:
         ),
     ):
         yield Mutation(f"protocol.{part}", (edit,), test, "lean_vm_core")
-    loop = "in [MEMORY_0, MEMORY_1, MEMORY_2].into_iter().zip(public_pairs) {"
+    loop = "in public_input_lines(words) {"
     bind = "claims.extend(bind_pi_claim(r_pi, public_input, l));"
     for i in range(3):
-        skip = f"{loop} if column == MEMORY_{i} {{ continue; }}"
-        kept = f"bind_pi_claim(r_pi, public_input, l).into_iter().filter(|c| c.col != MEMORY_{i})"
+        skip = f"{loop} if column == layout::MEMORY_{i} {{ continue; }}"
+        kept = f"bind_pi_claim(r_pi, public_input, l).into_iter().filter(|c| c.col != verifier::layout::MEMORY_{i})"
         edits = (
             Edit(PROTOCOL, loop, skip),
             Edit(PROVER, bind, f"claims.extend({kept});"),

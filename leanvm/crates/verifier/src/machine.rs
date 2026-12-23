@@ -98,6 +98,9 @@ macro_rules! machine {
                 q_keccak over keccak * 64;
             }
 
+            // Each public word fills two limbs of its cell and fixes the third to zero.
+            public_input mem[0..2] = [low, high, zero];
+
             // The execution starts at pc 0 and ends at the program's last instruction, in frame 0.
             boundary one {
                 emit state(1, 1);

@@ -98,9 +98,23 @@ pub const TAG: &[u8] = b"leanvm-v1";
 
 // The columns no instruction table owns. They come first in the global column numbering, the tables after.
 pub const NUM_GLOBAL_COLUMNS: usize = machine::N_SHARED;
-pub const MEMORY_0: usize = machine::shared::MEM;
-pub const MEMORY_1: usize = MEMORY_0 + 1;
-pub const MEMORY_2: usize = MEMORY_0 + 2;
+pub const MEMORY_0: usize = machine::PUBLIC_LIMBS[0].0;
+pub const MEMORY_1: usize = machine::PUBLIC_LIMBS[1].0;
+pub const MEMORY_2: usize = machine::PUBLIC_LIMBS[2].0;
+// The executor fills the shared memory image the guest opens.
+const _: () = assert!(MEMORY_0 == machine::shared::MEM);
+
+/// The two public cells differ in the address bit sampled by the transcript.
+pub const PUBLIC_AXIS: usize = (machine::PUBLIC_CELLS[0] ^ machine::PUBLIC_CELLS[1]).trailing_zeros() as usize;
+
+/// Each claim opens a column on the line between the corresponding public limbs.
+pub fn public_input_lines(words: [[u64; 2]; 2]) -> [(usize, [u64; 2]); 3] {
+    machine::PUBLIC_LIMBS.map(|(column, source)| {
+        let line = words.map(|word| source.map_or(0, |index| word[index]));
+        (column, line)
+    })
+}
+
 pub const MEMORY_FINAL_COUNTERS: usize = machine::shared::MEM_FINAL;
 pub const BYTECODE_FINAL_COUNTERS: usize = machine::shared::BYTECODE_FINAL;
 pub const QKECCAK: usize = machine::shared::Q_KECCAK;

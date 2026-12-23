@@ -116,6 +116,22 @@ overlapping selections, bits outside a 64-bit word, reversed or impossible
 bounds and conditions that accept every word. Separate conditions may use the
 same bit. All must hold.
 
+## Public input
+
+```text
+public_input mem[0..2] = [low, high, zero];
+```
+
+The two public words occupy cells 0 and 1 of the shared memory array `mem`. Each
+word supplies its low and high 64-bit limbs. The last limb must be zero. The
+prover and verifier read the column numbers, limb sources and cell addresses
+from the declaration. They open all three columns at the same challenge on the
+address bit that differs between the two cells.
+
+The recursive guest fixes this opening. A second binding, a different cell range
+or limb order, or an array without three single-slot memory columns is a compile
+error.
+
 ## Columns
 
 | Form                            | Meaning                                   |

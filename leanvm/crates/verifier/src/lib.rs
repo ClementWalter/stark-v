@@ -49,8 +49,8 @@ use field::powers;
 use hash::{ROUNDS, STATE_LANES};
 use keccak::{INPUT_WORDS, KeccakShape, LANE_BITS, OUTPUT_WORDS, output_weights, verify_keccak};
 use layout::{
-    GLOBAL_COLUMN_BASES, KECCAK_INW, KECCAK_OUT, MEMORY_0, MEMORY_1, MEMORY_2, N_TABLES, OP_KECCAK, QKECCAK,
-    build_layout,
+    GLOBAL_COLUMN_BASES, KECCAK_INW, KECCAK_OUT, MEMORY_0, N_TABLES, OP_KECCAK, PUBLIC_AXIS, QKECCAK, build_layout,
+    public_input_lines,
 };
 use multilinear::{dot, eq_eval, eq_kernel, multilinear_eval};
 use ring_switch::ring_switch;
@@ -341,9 +341,9 @@ fn walk(bytecode: &Bytecode, public_input: &[u8; 32], proof: &[u8], checked: boo
     let public_challenge = transcript.sample();
     let (first, second) = public_input.halves();
     let mut public_point = vec![E::ZERO; layout.placements[MEMORY_0].expect("memory is committed").variables];
-    public_point[0] = public_challenge;
-    let public_pairs = [(first.c0, second.c0), (first.c1, second.c1), (first.c2, second.c2)];
-    for (column, (low, high)) in [MEMORY_0, MEMORY_1, MEMORY_2].into_iter().zip(public_pairs) {
+    public_point[PUBLIC_AXIS] = public_challenge;
+    let words = [first, second].map(|word| [word.c0, word.c1]);
+    for (column, [low, high]) in public_input_lines(words) {
         claims.push(ColumnClaim {
             column,
             point: public_point.clone(),

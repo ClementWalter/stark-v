@@ -20,8 +20,8 @@ use crate::witness;
 use fiat_shamir_prover::ProverState;
 use primitives::field::{F64, F192, g_pow};
 use verifier::layout::{
-    GLOBAL_COLUMN_BASES, KECCAK_OUT, KeccakColumn, MEMORY_0, MEMORY_1, MEMORY_2, N_COLUMNS, NUM_GLOBAL_COLUMNS,
-    TABLE_WIDTHS, block_kappa_sources, keccak_column,
+    GLOBAL_COLUMN_BASES, KECCAK_OUT, KeccakColumn, MEMORY_0, N_COLUMNS, NUM_GLOBAL_COLUMNS, PUBLIC_AXIS, TABLE_WIDTHS,
+    block_kappa_sources, keccak_column, public_input_lines,
 };
 
 mod execute;
@@ -368,17 +368,13 @@ fn finish_claims(
 /// themselves and build byte-identical claims from their layouts; the prover
 /// sends nothing.
 fn bind_pi_claim(r: F192, public_input: [F192; 2], l: &Layout) -> [ColumnClaim; 3] {
-    let [a, b] = public_input;
-    let limbs = [(a.c0, b.c0), (a.c1, b.c1), (a.c2, b.c2)];
+    let words = public_input.map(|word| [word.c0, word.c1]);
     let mut point = vec![F192::ZERO; l.window(MEMORY_0).1];
-    point[0] = r;
-    [MEMORY_0, MEMORY_1, MEMORY_2].map(|col| {
-        let (x, y) = limbs[col - MEMORY_0];
-        ColumnClaim {
-            col,
-            point: point.clone(),
-            value: primitives::multilinear::interp_k(F64(x), F64(y), r),
-        }
+    point[PUBLIC_AXIS] = r;
+    public_input_lines(words).map(|(col, [x, y])| ColumnClaim {
+        col,
+        point: point.clone(),
+        value: primitives::multilinear::interp_k(F64(x), F64(y), r),
     })
 }
 
