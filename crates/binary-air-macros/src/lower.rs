@@ -114,12 +114,18 @@ pub struct Boundary {
     pub pull: Vec<Coordinate>,
 }
 
+pub struct PublicInput {
+    pub cells: [usize; 2],
+    pub limbs: Vec<(usize, Option<usize>)>,
+}
+
 pub struct Machine {
     pub bus_width: usize,
     pub constants: Vec<(Ident, Value)>,
     /// Each relation's separator, the constraints' last.
     pub separators: Vec<(Ident, u64)>,
     pub shared: Vec<SharedColumn>,
+    pub public_input: Option<PublicInput>,
     pub boundaries: Vec<Boundary>,
     pub tables: Vec<Table>,
 }
@@ -336,6 +342,11 @@ pub fn lower(machine: &ast::Machine) -> syn::Result<Machine> {
     }
 
     let shared = lower_shared(machine, &globals)?;
+    let public_input = machine
+        .public_input
+        .as_ref()
+        .map(|input| lower_public_input(input, &shared, &globals))
+        .transpose()?;
     let boundaries: Vec<_> = machine
         .boundaries
         .iter()
@@ -375,8 +386,63 @@ pub fn lower(machine: &ast::Machine) -> syn::Result<Machine> {
             .map(|(name, exponent)| (name, field::generator_power(exponent)))
             .collect(),
         shared,
+        public_input,
         boundaries,
         tables,
+    })
+}
+
+/// The recursive guest opens two adjacent words, with the low bit varying.
+fn lower_public_input(
+    input: &ast::PublicInput,
+    shared: &[SharedColumn],
+    globals: &Globals,
+) -> syn::Result<PublicInput> {
+    let Some(column) = shared.iter().find(|column| column.name == input.memory) else {
+        return error(&input.memory, "expected a shared memory column");
+    };
+    if column.extent != "memory" || column.slots != 1 || column.size != Some(3) {
+        return error(
+            &input.memory,
+            "the public input needs three single-slot memory limbs",
+        );
+    }
+    let Expr::Range(range) = &input.cells else {
+        return error(&input.cells, "expected a half-open range of public cells");
+    };
+    let (Some(start), Some(end), syn::RangeLimits::HalfOpen(_)) =
+        (&range.start, &range.end, &range.limits)
+    else {
+        return error(range, "expected a half-open range of public cells");
+    };
+    let (start, end) = (globals.natural(start)?, globals.natural(end)?);
+    if (start, end) != (0, 2) {
+        return error(range, "the guest opens public cells 0..2");
+    }
+    let limbs = input
+        .limbs
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let source = match name.to_string().as_str() {
+                "low" => Some(0),
+                "high" => Some(1),
+                "zero" => None,
+                _ => return error(name, "expected low, high or zero"),
+            };
+            Ok((column.first + i, source))
+        })
+        .collect::<syn::Result<Vec<_>>>()?;
+    if !limbs
+        .iter()
+        .map(|&(_, source)| source)
+        .eq([Some(0), Some(1), None])
+    {
+        return error(&input.memory, "the guest expects [low, high, zero]");
+    }
+    Ok(PublicInput {
+        cells: [start, end - 1],
+        limbs,
     })
 }
 
@@ -1058,6 +1124,23 @@ mod tests {
     }
 
     const STEP: &str = "emit state(g * pc); consume state(pc);";
+
+    #[rstest]
+    #[case::supported("mem[0..2] = [low, high, zero]", "accepted")]
+    #[case::unknown("absent[0..2] = [low, high, zero]", "shared memory column")]
+    #[case::other_extent("words[0..2] = [low, high, zero]", "single-slot memory limbs")]
+    #[case::width("pair[0..2] = [low, high, zero]", "single-slot memory limbs")]
+    #[case::other_cells("mem[1..3] = [low, high, zero]", "cells 0..2")]
+    #[case::reordered("mem[0..2] = [high, low, zero]", "guest expects")]
+    #[case::missing_zero("mem[0..2] = [low, high]", "guest expects")]
+    #[case::duplicate("mem[0..2] = [low, low, zero]", "guest expects")]
+    fn public_input_binding(#[case] binding: &str, #[case] expected: &str) {
+        let source = machine(&format!(
+            "shared {{ mem: [3] over memory; pair: [2] over memory; words: [3] over bytecode; }}
+             public_input {binding};"
+        ));
+        assert!(message(&source).contains(expected));
+    }
 
     #[rstest]
     #[case::address("pc[0]", "0..=0", "one bare operand")]

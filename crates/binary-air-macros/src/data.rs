@@ -29,6 +29,19 @@ pub fn generate(machine: &Machine) -> syn::Result<TokenStream> {
         quote!(pub const #name: u64 = #value;)
     });
     let shared = shared(&machine.shared);
+    let public_input = machine.public_input.as_ref().map(|input| {
+        let cells = input.cells;
+        let limbs = input.limbs.iter().map(|(column, source)| match source {
+            Some(index) => quote!((#column, Some(#index))),
+            None => quote!((#column, None)),
+        });
+        let count = input.limbs.len();
+        quote! {
+            pub const PUBLIC_CELLS: [usize; 2] = [#(#cells),*];
+            /// Committed column and source limb of each public word. None denotes zero.
+            pub const PUBLIC_LIMBS: [(usize, Option<usize>); #count] = [#(#limbs),*];
+        }
+    });
     let extents = extents(machine);
     let boundaries = machine.boundaries.iter().map(boundary);
     let tables = machine.tables.iter().map(table);
@@ -46,6 +59,7 @@ pub fn generate(machine: &Machine) -> syn::Result<TokenStream> {
         pub mod separator { #(#separators)* }
 
         #shared
+        #public_input
 
         /// The tuples no table owns.
         pub const BOUNDARIES: [Boundary; #n_boundaries] = [#(#boundaries),*];

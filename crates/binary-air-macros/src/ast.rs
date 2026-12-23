@@ -185,6 +185,30 @@ pub struct TableGroup {
     pub body: Vec<BusStmt>,
 }
 
+/// The public words occupy a range of cells of one shared column array.
+pub struct PublicInput {
+    pub memory: Ident,
+    pub cells: Expr,
+    pub limbs: Vec<Ident>,
+}
+
+impl Parse for PublicInput {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let memory = input.parse()?;
+        let cells = bracketed_expr(input)?;
+        input.parse::<Token![=]>()?;
+        let content;
+        bracketed!(content in input);
+        let limbs = content.parse_terminated(Ident::parse, Token![,])?;
+        input.parse::<Token![;]>()?;
+        Ok(Self {
+            memory,
+            cells,
+            limbs: limbs.into_iter().collect(),
+        })
+    }
+}
+
 pub struct Machine {
     /// The slots of a bus tuple, its separator included.
     pub bus_width: usize,
@@ -192,6 +216,7 @@ pub struct Machine {
     pub constraint_separator: u32,
     pub constants: Vec<(Ident, Expr)>,
     pub shared: Vec<SharedColumn>,
+    pub public_input: Option<PublicInput>,
     pub boundaries: Vec<Boundary>,
     pub functions: Vec<Function<Access>>,
     pub tables: Vec<TableGroup>,
@@ -500,6 +525,7 @@ impl Parse for Machine {
             constraint_separator: 0,
             constants: Vec::new(),
             shared: Vec::new(),
+            public_input: None,
             boundaries: Vec::new(),
             functions: Vec::new(),
             tables: Vec::new(),
@@ -535,6 +561,10 @@ impl Parse for Machine {
                 while !content.is_empty() {
                     machine.shared.push(content.parse()?);
                 }
+            } else if eat_keyword(input, "public_input")? {
+                if machine.public_input.replace(input.parse()?).is_some() {
+                    return Err(input.error("only one public input opening is supported"));
+                }
             } else if eat_keyword(input, "boundary")? {
                 let extent = input.parse()?;
                 let content;
@@ -545,7 +575,7 @@ impl Parse for Machine {
                 machine.tables.push(input.parse()?);
             } else {
                 return Err(input.error(
-                    "expected `relation`, `constraints`, `const`, `shared`, `boundary`, `inline fn` or `table`",
+                    "expected `relation`, `constraints`, `const`, `shared`, `public_input`, `boundary`, `inline fn` or `table`",
                 ));
             }
         }
