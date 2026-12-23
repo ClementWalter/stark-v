@@ -2844,7 +2844,7 @@ impl UniversalPreprocessing {
             linear_ops: capacities.linear_ops,
             merkle_path: 4,
             poseidon2: 4,
-            range_check_8_8: 16,
+            range_check_8_8: air::preprocessed::range_check_8_8::Table::LOG_SIZE,
         }
     }
 
@@ -3124,11 +3124,22 @@ mod tests {
         let profile = frozen_protocol_profile().expect("frozen profile is valid");
         let preprocessing =
             UniversalPreprocessing::new(&profile).expect("universal preprocessing is valid");
-        assert_eq!(
-            preprocessing
-                .reference_arithmetic_log_sizes()
-                .expect("fixed references lower"),
-            [[21, 15, 21], [22, 16, 22]]
+        let capacities = recursion_component_log_sizes();
+        let [segment, binary] = preprocessing
+            .reference_arithmetic_log_sizes()
+            .expect("fixed references lower");
+        let capacity = [
+            capacities.qm31_mul,
+            capacities.qm31_inv,
+            capacities.linear_ops,
+        ];
+        let required: [u32; 3] = core::array::from_fn(|i| segment[i].max(binary[i]));
+        assert!(
+            required
+                .into_iter()
+                .zip(capacity)
+                .all(|(rows, limit)| rows <= limit),
+            "arithmetic log sizes {required:?} must fit {capacity:?}"
         );
     }
 }

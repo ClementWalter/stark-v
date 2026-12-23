@@ -12,7 +12,8 @@ use air::digest::{
     Digest8, HashSuiteDigest, M31Word, Poseidon2AirProgramDigest, RecursionAirProgramDigest,
     RecursionPreprocessingDigest, VmAirProgramDigest, VmPreprocessingDigest,
 };
-use prover::components::{COMPONENT_COUNT, COMPONENT_NAMES};
+use air::preprocessed::{PreprocessedTable, range_check_8_8};
+use prover::components::{COMPONENT_COUNT, Claim};
 use prover::poseidon2_channel::poseidon2_hash_m31_words;
 use prover::relations::{PreProcessedTrace, Relations};
 use prover::security::{
@@ -52,16 +53,32 @@ const HASH_SUITE_HASH_DOMAIN: u16 = 0x4853;
 pub const PROTOCOL_VERSION: u16 = 1;
 /// Interaction proof-of-work emitted by the generated VM AIR roster.
 pub const INTERACTION_POW_BITS: u32 = prover::relations::INTERACTION_POW_BITS;
-/// The fixed VM degree bound produces five FRI layers.
-pub const VM_FRI_LAYER_COUNT: usize = 5;
-/// The universal arithmetic capacity produces six FRI layers.
-pub const RECURSION_FRI_LAYER_COUNT: usize = 6;
+
+// The split composition has the largest trace degree in these rosters.
+// The profile checks this against STWO's actual composition on construction.
+const fn largest_log_size(sizes: &[u32]) -> u32 {
+    let mut largest = 0;
+    let mut i = 0;
+    while i < sizes.len() {
+        if sizes[i] > largest {
+            largest = sizes[i];
+        }
+        i += 1;
+    }
+    largest
+}
+
+const VM_LOG_DEGREE: u32 = largest_log_size(&vm_component_log_sizes());
+const RECURSION_LOG_DEGREE: u32 = largest_log_size(&recursion_component_log_sizes().log_sizes());
+pub const VM_FRI_LAYER_COUNT: usize = VM_LOG_DEGREE.div_ceil(FRI_FOLD_STEP) as usize;
+pub const RECURSION_FRI_LAYER_COUNT: usize = RECURSION_LOG_DEGREE.div_ceil(FRI_FOLD_STEP) as usize;
 /// Largest fold subset carried by one fixed FRI query slot.
 pub const MAX_FRI_FOLD_WIDTH: usize = 1 << FRI_FOLD_STEP;
 /// Exact largest authentication path in the fixed VM proof.
-pub const VM_MAX_MERKLE_DEPTH: usize = 21;
+pub const VM_MAX_MERKLE_DEPTH: usize = (VM_LOG_DEGREE + FRI_LOG_BLOWUP_FACTOR) as usize;
 /// Exact largest authentication path in the universal recursion proof.
-pub const RECURSION_MAX_MERKLE_DEPTH: usize = 23;
+pub const RECURSION_MAX_MERKLE_DEPTH: usize =
+    (RECURSION_LOG_DEGREE + FRI_LOG_BLOWUP_FACTOR) as usize;
 /// Coefficients of the final polynomial.
 pub const LAST_LAYER_COEFFICIENT_COUNT: usize = 1 << FRI_LOG_LAST_LAYER_DEGREE_BOUND;
 
@@ -83,7 +100,7 @@ const fn sampled_values(columns: usize, components: usize) -> usize {
 
 /// Maximum rows allocated to ordinary instruction and access components.
 pub const VM_DYNAMIC_COMPONENT_LOG_SIZE: u32 = 6;
-/// Fixed capacity for program, memory, Merkle, and Poseidon commitment work.
+/// Fixed capacity for program, memory and Merkle commitment work.
 ///
 /// Even a short segment finalizes a complete sparse commitment boundary, so
 /// these tables require more rows than its instruction tables.
@@ -106,14 +123,15 @@ pub const POSEIDON2_TABLE_COUNT: usize =
     air::poseidon2::component::TRACE_COLUMN_COUNT + COMPOSITION_SAMPLE_COUNT;
 /// Detached Poseidon2 OODS samples in STWO order.
 pub const POSEIDON2_SAMPLED_VALUE_COUNT: usize = sampled_values(POSEIDON2_TABLE_COUNT, 1);
-/// The detached composition degree produces three FRI layers.
-pub const POSEIDON2_FRI_LAYER_COUNT: usize = 3;
-/// The detached proof authenticates three nonempty commitment trees.
-pub const POSEIDON2_TRACE_PATH_COUNT: usize = 3 * FRI_QUERY_COUNT;
+pub const POSEIDON2_FRI_LAYER_COUNT: usize =
+    POSEIDON2_COMPONENT_LOG_SIZE.div_ceil(FRI_FOLD_STEP) as usize;
+/// The detached proof has no preprocessing columns.
+pub const POSEIDON2_TRACE_PATH_COUNT: usize = (COMMITMENT_TREE_COUNT - 1) * FRI_QUERY_COUNT;
 /// Flat detached queried values across every raw query.
 pub const POSEIDON2_QUERY_VALUE_COUNT: usize = POSEIDON2_TABLE_COUNT * FRI_QUERY_COUNT;
 /// Largest detached trace or FRI authentication path.
-pub const POSEIDON2_MAX_MERKLE_DEPTH: usize = 12;
+pub const POSEIDON2_MAX_MERKLE_DEPTH: usize =
+    (POSEIDON2_COMPONENT_LOG_SIZE + FRI_LOG_BLOWUP_FACTOR) as usize;
 
 /// Universal table count compiled from the checked-in component roster.
 pub const RECURSION_TABLE_COUNT: usize =
@@ -521,20 +539,18 @@ fn build_frozen_protocol_profile(
 }
 
 /// Returns the fixed VM component capacities in generated roster order.
-pub fn vm_component_log_sizes() -> [u32; COMPONENT_COUNT] {
-    core::array::from_fn(|index| match COMPONENT_NAMES[index] {
-        "bitwise" => 18,
-        "range_check_20" | "range_check_8_8_4" => 20,
-        "range_check_8_11" => 19,
-        "range_check_8_8" => 16,
-        "range_check_m31" => 15,
-        "program" | "memory" | "merkle" | "poseidon2" => VM_COMMITMENT_COMPONENT_LOG_SIZE,
-        _ => VM_DYNAMIC_COMPONENT_LOG_SIZE,
-    })
+pub const fn vm_component_log_sizes() -> [u32; COMPONENT_COUNT] {
+    Claim {
+        program: VM_COMMITMENT_COMPONENT_LOG_SIZE,
+        memory: VM_COMMITMENT_COMPONENT_LOG_SIZE,
+        merkle: VM_COMMITMENT_COMPONENT_LOG_SIZE,
+        ..Claim::with_trace_log_size(VM_DYNAMIC_COMPONENT_LOG_SIZE)
+    }
+    .component_log_sizes()
 }
 
 /// Returns the fixed universal component capacities.
-pub fn recursion_component_log_sizes() -> UniversalComponentLogSizes {
+pub const fn recursion_component_log_sizes() -> UniversalComponentLogSizes {
     PerComponent {
         control: 15,
         transcript_air: 13,
@@ -571,7 +587,7 @@ pub fn recursion_component_log_sizes() -> UniversalComponentLogSizes {
         linear_ops: 22,
         merkle_path: 16,
         poseidon2: 19,
-        range_check_8_8: 16,
+        range_check_8_8: range_check_8_8::Table::LOG_SIZE,
     }
 }
 
@@ -917,6 +933,25 @@ mod tests {
 
     use super::*;
     use crate::protocol::CanonicalWords;
+
+    #[test]
+    fn wire_depths_cover_the_largest_extended_domains() {
+        let profile = frozen_protocol_profile().expect("profile matches the generated AIR");
+        let actual = [
+            profile.vm_program().max_log_degree_bound(),
+            profile.poseidon2_program().max_log_degree_bound(),
+            profile.recursion_program().max_log_degree_bound(),
+        ]
+        .map(|degree| (degree + FRI_LOG_BLOWUP_FACTOR) as usize);
+        assert_eq!(
+            actual,
+            [
+                VM_MAX_MERKLE_DEPTH,
+                POSEIDON2_MAX_MERKLE_DEPTH,
+                RECURSION_MAX_MERKLE_DEPTH
+            ]
+        );
+    }
 
     #[test]
     fn detached_dimensions_match_the_conformance_vector() {

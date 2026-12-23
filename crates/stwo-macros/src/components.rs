@@ -487,6 +487,7 @@ fn render_components(
     // `Components::new`, `verifiers`, and the composition visitor.
     let component_count = opcodes.len() + lookups.len();
     let trace_names = opcodes.iter().map(|component| &component.name);
+    let trace_fields = opcodes.iter().map(|component| &component.name);
     let component_names = opcodes
         .iter()
         .map(|component| &component.name)
@@ -1018,6 +1019,15 @@ fn render_components(
         }
 
         impl Claim {
+            /// Execution tables can be padded, but lookup rows must match the committed domain.
+            pub const fn with_trace_log_size(log_size: u32) -> Self {
+                Self {
+                    #(#trace_fields: log_size,)*
+                    #(#lookups: <crate::preprocessed::#lookups::Table as
+                        crate::preprocessed::PreprocessedTable>::LOG_SIZE,)*
+                }
+            }
+
             pub fn from_component_log_sizes(log_sizes: [u32; COMPONENT_COUNT]) -> Self {
                 Self {
                     #(#claim_from_component_log_sizes)*
@@ -1025,7 +1035,7 @@ fn render_components(
                 }
             }
 
-            pub fn component_log_sizes(&self) -> [u32; COMPONENT_COUNT] {
+            pub const fn component_log_sizes(&self) -> [u32; COMPONENT_COUNT] {
                 [
                     #(#claim_component_log_sizes)*
                     #(#lookup_claim_component_log_sizes)*

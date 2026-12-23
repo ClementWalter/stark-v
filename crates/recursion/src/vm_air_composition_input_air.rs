@@ -1248,7 +1248,7 @@ impl std::error::Error for VmAirCompositionInputError {}
 mod tests {
     use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
-    use prover::components::{COMPONENT_COUNT, COMPONENT_NAMES};
+    use prover::components::COMPONENT_COUNT;
     use prover::relations::Relations;
     use rstest::rstest;
     use stwo::core::fields::qm31::SecureField;
@@ -1268,14 +1268,10 @@ mod tests {
     const CIRCUIT_ID: u32 = 43;
 
     fn component_log_sizes() -> [u32; COMPONENT_COUNT] {
-        core::array::from_fn(|index| match COMPONENT_NAMES[index] {
-            "bitwise" => 18,
-            "range_check_20" | "range_check_8_8_4" => 20,
-            "range_check_8_11" => 19,
-            "range_check_8_8" => 16,
-            "range_check_m31" => 15,
-            _ => 6,
-        })
+        prover::components::Claim::with_trace_log_size(
+            crate::profile::VM_DYNAMIC_COMPONENT_LOG_SIZE,
+        )
+        .component_log_sizes()
     }
 
     fn circuits(kind: ProofKind) -> (VmAirCompositionCircuit, VmAirCompositionCircuit) {

@@ -124,6 +124,12 @@ macro_rules! universal_roster {
             )
         }
 
+        impl PerComponent<u32> {
+            pub(crate) const fn log_sizes(self) -> [u32; UNIVERSAL_COMPONENT_COUNT] {
+                [$(self.$name),+]
+            }
+        }
+
         impl<T> PerComponent<T> {
             pub fn from_array(values: [T; UNIVERSAL_COMPONENT_COUNT]) -> Self {
                 let [$($name),+] = values;
