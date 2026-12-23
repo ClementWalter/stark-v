@@ -1121,23 +1121,21 @@ The leanVM work is in `leanvm/`, a workspace of its own, and in two crates of
 the root workspace, `crates/air-syntax` and `crates/binary-air-macros`.
 [leanvm-dsl-assessment.md](leanvm-dsl-assessment.md) holds the design and
 [leanvm-machine.md](leanvm-machine.md) the declaration and what stays in Rust.
-None of it is pushed, so no task below can be `[done]` in this ledger's sense.
 The tasks here cover the declaration and the data the in-guest verifier reads.
 
-### `[pending] LVM-001` Evidence that the guest follows the declaration
+### `[done] LVM-001` Evidence that the guest follows the declaration
 
 Dependencies: the driver's `guest` mode and `leanvm/tools/guest_sensitivity.py`.
 
 Required work:
 
-1. `[pending]` Run `compare.py guest` on the reference's build and on ours.
-   Record both bytecode digests and that all 188 constants are equal. Run on
-   `22e2729`, not pushed.
-2. `[pending]` Run `guest_sensitivity.py` once with each of its two edits.
-   Record the constants each edit changed and that `machine.rs` came back. Run
-   on `22e2729`, not pushed.
-3. `[pending]` Run `leanvm/crates/conformance/tests/guest_literals.rs`. Run on
-   `22e2729`, not pushed.
+1. `[done]` Run `compare.py guest` on the reference's build and on ours. Record
+   both bytecode digests and that all 188 constants are equal. Run on `22e2729`.
+2. `[done]` Run `guest_sensitivity.py` once with each of its two edits. Record
+   the constants each edit changed and that `machine.rs` came back. Run on
+   `22e2729`.
+3. `[done]` Run `leanvm/crates/conformance/tests/guest_literals.rs`. Run on
+   `22e2729`.
 
 Done when the three results are in the evidence log with their commands and the
 commit is pushed.
@@ -2336,7 +2334,7 @@ including the compiler, count as handwritten.
 
 ### `LVM-001` — 2026-12-23
 
-The integrator ran these on `22e2729`. Nothing is pushed.
+Run on `22e2729`:
 
 - `cargo test --release --locked -p conformance --test guest_literals` passed
   its 20 cases.
