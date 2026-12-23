@@ -8,7 +8,9 @@
 //! is discharged by the Keccak reduction (see [`crate::keccak`]). All
 //! challenges and transcript scalars live in the same tower E.
 //!
-//! Adapted from leanVM's `lean_vm_core` (MIT OR Apache-2.0, Copyright (c) 2026 leanEthereum).
+//! Adapted from leanVM's `crates/prover/lean_vm_core/src/cpu/mod.rs` at commit 9c35d83.
+//! Copyright (c) 2026 leanEthereum (its LICENSE-MIT).
+//! Copyright 2026 Succinct Labs, Benedikt Bunz, and William Wang (its LICENSE-APACHE).
 
 use crate::leaf::{self, Block, ColumnClaim, Coord};
 use crate::pcs;

@@ -9,11 +9,6 @@ exclude = ["reference"]
 edition = "2024"
 license = "MIT OR Apache-2.0"
 
-# Numeric kernels index by loop variable and take many arguments, as in the reference.
-[workspace.lints.clippy]
-needless_range_loop = "allow"
-too_many_arguments = "allow"
-
 [workspace.lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(leanvm_tier)"] }
 

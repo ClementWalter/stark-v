@@ -117,6 +117,7 @@ dependencies = [
  "rstest",
  "syn 2.0.119",
  "toml",
+ "tracing",
  "verifier 0.1.0",
  "verifier 0.2.0",
  "zkdsl_compiler 0.1.0",

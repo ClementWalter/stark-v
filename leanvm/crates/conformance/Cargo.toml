@@ -21,5 +21,6 @@ reference_zkdsl_compiler.workspace = true
 rstest.workspace = true
 syn.workspace = true
 toml.workspace = true
+tracing.workspace = true
 verifier.workspace = true
 zkdsl_compiler.workspace = true

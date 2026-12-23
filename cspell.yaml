@@ -63,6 +63,7 @@ words:
   - funct
   - futex
   - genericity
+  - getloadavg
   - globl
   - gpow
   - groth
@@ -191,6 +192,7 @@ words:
   - forgeable
   - strtab
   - stwo
+  - Succinct
   - sumcheck
   - syscall
   - syscalls

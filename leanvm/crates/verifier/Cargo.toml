@@ -8,8 +8,13 @@ publish = false
 [dependencies]
 binary-air-macros.workspace = true
 
-[lints]
-workspace = true
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(leanvm_tier)"] }
+
+# Linked reference kernels index by loop variable and take many arguments.
+[lints.clippy]
+needless_range_loop = "allow"
+too_many_arguments = "allow"
 
 [dev-dependencies]
 rstest.workspace = true

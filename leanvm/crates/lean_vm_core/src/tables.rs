@@ -2,9 +2,11 @@
 //! read counts, the framework's boundary blocks, and the witness fill. Every one of them comes from the declaration in
 //! `verifier::layout`; column indices are *local* to a table, and `cpu` offsets them to global witness columns.
 //!
-//! Adapted from leanVM's `lean_vm_core` (MIT OR Apache-2.0, Copyright (c) 2026 leanEthereum).
+//! Adapted from leanVM's `crates/prover/lean_vm_core/src/tables.rs` at commit 9c35d83.
+//! Copyright (c) 2026 leanEthereum (its LICENSE-MIT).
+//! Copyright 2026 Succinct Labs, Benedikt Bunz, and William Wang (its LICENSE-APACHE).
 
-use crate::cpu::{Cell, Op};
+use crate::cpu::{Cell, Op, from_scalar};
 use crate::leaf::Coord::{self, Col, Const, Prod, Scaled};
 use fill::{RUN, inverse_run, keccak_f_run};
 use primitives::field::F64;

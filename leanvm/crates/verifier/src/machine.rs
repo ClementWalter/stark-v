@@ -224,7 +224,7 @@ macro_rules! machine {
                     pc = ctx.g_at(row.pc);
                     fp = ctx.g_at(row.fp);
                     o = ctx.g_at(offset);
-                    k: [3] = crate::cpu::from_scalar(immediate).to_limbs().map(F64);
+                    k: [3] = from_scalar(immediate).to_limbs().map(F64);
                     cnt: count = ctx.g_at(row.r);
                     cnt_bc: count = ctx.g_at(row.bytecode_read);
                 }

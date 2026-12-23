@@ -535,7 +535,7 @@ fn shared_source(column: usize, log_bytecode: usize) -> (usize, usize) {
 }
 
 /// Every column's log size, in global order: the shared columns', then each table's block.
-fn column_kappas(tables: &[Table], log_memory: usize, log_bytecode: usize, table_log_heights: &[usize]) -> Vec<usize> {
+fn column_kappas(log_memory: usize, log_bytecode: usize, table_log_heights: &[usize]) -> Vec<usize> {
     let values = source_values(log_memory, table_log_heights);
     let mut kappas: Vec<usize> = (0..NUM_GLOBAL_COLUMNS)
         .map(|column| {
@@ -543,8 +543,8 @@ fn column_kappas(tables: &[Table], log_memory: usize, log_bytecode: usize, table
             values[source] + adj
         })
         .collect();
-    for table in tables {
-        kappas.extend(vec![table_log_heights[table.opcode]; table.width()]);
+    for table in 0..N_TABLES {
+        kappas.extend(std::iter::repeat_n(table_log_heights[table], TABLE_WIDTHS[table]));
     }
     kappas
 }
@@ -584,7 +584,7 @@ pub fn stacked_placements(
     log_bytecode: usize,
     table_log_heights: &[usize],
 ) -> (Vec<Option<Placement>>, usize, usize) {
-    let kappas = column_kappas(&tables(), log_memory, log_bytecode, table_log_heights);
+    let kappas = column_kappas(log_memory, log_bytecode, table_log_heights);
     let (offsets, stack_log, lanes) = stack(&kappas);
     let placements = (kappas.iter().enumerate())
         .map(|(column, &variables)| offsets.get(&column).map(|&index| Placement { variables, index }))
@@ -614,11 +614,12 @@ pub fn block_kappa_sources(log_bytecode: usize) -> Vec<(usize, usize)> {
         .collect();
     let mut pull = push.clone();
     let mut count = Vec::new();
-    for table in tables() {
+    for table in &machine::TABLES {
         let source = (2 + table.opcode, 0);
-        push.extend(std::iter::repeat_n(source, table.flushes.push.len()));
-        pull.extend(std::iter::repeat_n(source, table.flushes.pull.len()));
-        count.extend(std::iter::repeat_n(source, table.count_columns().count()));
+        let counts = table.columns.iter().filter(|column| column.count).count();
+        push.extend(std::iter::repeat_n(source, table.push.len()));
+        pull.extend(std::iter::repeat_n(source, table.pull.len()));
+        count.extend(std::iter::repeat_n(source, counts));
     }
     [push, pull, count].concat()
 }
@@ -626,13 +627,7 @@ pub fn block_kappa_sources(log_bytecode: usize) -> Vec<(usize, usize)> {
 /// The stack of the smallest execution of a bytecode of `2^log_bytecode` instructions: the least memory, every table at
 /// its floor. A recursion guest, whose children are proofs of its own bytecode, need open no smaller one.
 pub fn min_execution_stacked_log(log_bytecode: usize) -> usize {
-    stack(&column_kappas(
-        &tables(),
-        MIN_LOG_MEMORY,
-        log_bytecode,
-        &TABLE_LOG_FLOORS,
-    ))
-    .1
+    stack(&column_kappas(MIN_LOG_MEMORY, log_bytecode, &TABLE_LOG_FLOORS)).1
 }
 
 pub fn build_layout<'a>(
@@ -655,7 +650,7 @@ pub fn build_layout<'a>(
     let [push, pull, count] = table_bus_blocks(&tables, &table_log_heights, table_rows);
 
     let keccak = keccak_shape(&table_log_heights);
-    let kappas = column_kappas(&tables, log_memory, log_bytecode, &table_log_heights);
+    let kappas = column_kappas(log_memory, log_bytecode, &table_log_heights);
     let (offsets, stack_log, stack_lanes) = stack(&kappas);
     let placement = |(column, &kappa): (usize, &usize)| {
         let index = match qkeccak_slot(column) {
@@ -836,7 +831,7 @@ mod tests {
         let tables = tables();
         let rows = [1u64 << MAX_TABLE_LOG; N_TABLES];
         let heights = table_log_heights(&rows);
-        let kappas = column_kappas(&tables, MAX_LOG_MEMORY, MAX_LOG_BYTECODE, &heights);
+        let kappas = column_kappas(MAX_LOG_MEMORY, MAX_LOG_BYTECODE, &heights);
         let framework = boundary_log_rows(MAX_LOG_MEMORY, MAX_LOG_BYTECODE, &heights);
         let [push, pull, count] = table_bus_blocks(&tables, &heights, &rows);
         let sizes = [

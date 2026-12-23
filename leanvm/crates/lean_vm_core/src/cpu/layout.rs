@@ -2,7 +2,9 @@
 //! sizes and public input. Plus the prover-side witness build. Boundaries, flushes, counts and column sources are the
 //! declaration's (`tables`).
 //!
-//! Adapted from leanVM's `lean_vm_core` (MIT OR Apache-2.0, Copyright (c) 2026 leanEthereum).
+//! Adapted from leanVM's `crates/prover/lean_vm_core/src/cpu/layout.rs` at commit 9c35d83.
+//! Copyright (c) 2026 leanEthereum (its LICENSE-MIT).
+//! Copyright 2026 Succinct Labs, Benedikt Bunz, and William Wang (its LICENSE-APACHE).
 
 use super::*;
 use crate::tables::ColumnOut;
@@ -51,6 +53,8 @@ pub struct Layout {
     /// Rows per table the program executed, at most `2^taus[t]`: the rest are padding
     /// rows (§sec:e2e-pad).
     pub rows: [usize; tables::N_TABLES],
+    /// The row each table's padding rows hold.
+    pub(crate) padding: Vec<Vec<F64>>,
 }
 
 /// The prover's witness: the stacked multilinear `q`, which holds every committed
@@ -152,7 +156,8 @@ pub fn layout_of(log_bytecode: usize, log_mem: usize, rows: [usize; tables::N_TA
 
     // Per-table blocks, in local columns, offset to the table's global ones.
     let mut count_blocks: Vec<Block> = Vec::new();
-    for (t, table) in verifier::layout::tables().iter().enumerate() {
+    let declared = verifier::layout::tables();
+    for (t, table) in declared.iter().enumerate() {
         let table_block = |coords: Vec<Coord>| Block {
             kappa: taus[t],
             rows: rows[t],
@@ -174,6 +179,7 @@ pub fn layout_of(log_bytecode: usize, log_mem: usize, rows: [usize; tables::N_TA
         shape,
         taus,
         rows,
+        padding: declared.iter().map(tables::padding).collect(),
     }
 }
 
@@ -247,9 +253,9 @@ pub(crate) fn build(program: &Program, exec: &Execution, l: Layout, keccak_block
         padding,
     };
     crate::stage!("Fill columns", || {
-        for (t, table) in verifier::layout::tables().iter().enumerate() {
+        for (t, padding) in l.padding.iter().enumerate() {
             let columns = &mut windows[GLOBAL_COLUMN_BASES[t]..][..TABLE_WIDTHS[t]];
-            let tables::Filled { .. } = tables::fill(t, &ctx(1 << l.taus[t], tables::padding(table)), columns);
+            let tables::Filled { .. } = tables::fill(t, &ctx(1 << l.taus[t], padding.clone()), columns);
             columns.fill_with(Default::default);
         }
         // The shared columns: the memory image's, in one pass, then the bytecode's.

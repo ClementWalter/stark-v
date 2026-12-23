@@ -1,7 +1,9 @@
 //! What a declared witness fill runs on: the trace, memory and program its column sources read, and the one pass that
 //! gathers a table's rows in runs and streams them to its columns' windows.
 //!
-//! Adapted from leanVM's `lean_vm_core` (MIT OR Apache-2.0, Copyright (c) 2026 leanEthereum).
+//! Adapted from leanVM's `crates/prover/lean_vm_core/src/tables.rs` at commit 9c35d83.
+//! Copyright (c) 2026 leanEthereum (its LICENSE-MIT).
+//! Copyright 2026 Succinct Labs, Benedikt Bunz, and William Wang (its LICENSE-APACHE).
 
 use crate::cpu::{Cell, Memory, Op, Trace};
 use primitives::field::F64;
