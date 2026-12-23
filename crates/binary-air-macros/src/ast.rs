@@ -134,12 +134,54 @@ pub struct Permute {
     pub input: Ident,
 }
 
+/// A selection of bits in a scalar program operand.
+pub struct Selection {
+    pub column: Ident,
+    pub bits: Expr,
+}
+
+impl Parse for Selection {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        Ok(Self {
+            column: input.parse()?,
+            bits: bracketed_expr(input)?,
+        })
+    }
+}
+
+/// `program ones(a[0], b[1..4]) in 0..=1;`
+pub struct Condition {
+    pub selections: Vec<Selection>,
+    pub min: u32,
+    pub max: u32,
+}
+
+impl Parse for Condition {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        expect_keyword(input, "ones")?;
+        let bits;
+        parenthesized!(bits in input);
+        let selections = bits.parse_terminated(Selection::parse, Token![,])?;
+        input.parse::<Token![in]>()?;
+        let min = integer(input)?;
+        input.parse::<Token![..=]>()?;
+        let max = integer(input)?;
+        input.parse::<Token![;]>()?;
+        Ok(Self {
+            selections: selections.into_iter().collect(),
+            min,
+            max,
+        })
+    }
+}
+
 /// Tables sharing one body, told apart by the static `opcode`.
 pub struct TableGroup {
     pub heads: Vec<TableHead>,
     pub min_log_rows: Option<Expr>,
     pub columns: Vec<ColumnItem>,
     pub permute: Option<Permute>,
+    pub conditions: Vec<Condition>,
     pub body: Vec<BusStmt>,
 }
 
@@ -431,12 +473,17 @@ impl Parse for TableGroup {
                 columns.push(declarations.parse()?);
             }
         }
+        let mut conditions = Vec::new();
+        while eat_keyword(&content, "program")? {
+            conditions.push(content.parse()?);
+        }
         let (body, _) = parse_block(&content, false)?;
         Ok(TableGroup {
             heads,
             min_log_rows,
             columns,
             permute,
+            conditions,
             body,
         })
     }

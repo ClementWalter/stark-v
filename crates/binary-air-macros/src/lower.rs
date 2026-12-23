@@ -70,6 +70,13 @@ const PERMUTATION: &str = "keccak_f";
 /// The lanes it takes and gives.
 pub const PERMUTED: usize = 25;
 
+/// Masks are disjoint within each operand, so each bit contributes once.
+pub struct Condition {
+    pub bits: Vec<(usize, u64)>,
+    pub min: u32,
+    pub max: u32,
+}
+
 pub struct Table {
     pub name: Ident,
     pub opcode: usize,
@@ -80,6 +87,7 @@ pub struct Table {
     /// The declared columns, in order.
     pub fills: Vec<Fill>,
     pub permute: Option<Permute>,
+    pub conditions: Vec<Condition>,
     pub push: Vec<Tuple>,
     pub pull: Vec<Tuple>,
 }
@@ -729,6 +737,11 @@ fn lower_table(
         lowerer.pull.push((name, [vec![separator], zeros].concat()));
     }
     check_table(head, &lowerer)?;
+    let conditions = group
+        .conditions
+        .iter()
+        .map(|rule| condition(rule, head, &fills, &lowerer))
+        .collect::<syn::Result<_>>()?;
     let tuples = |side: Vec<(Ident, Tuple)>| side.into_iter().map(|(_, tuple)| tuple).collect();
     Ok(Table {
         name: head.name.clone(),
@@ -742,8 +755,80 @@ fn lower_table(
         columns: lowerer.columns,
         fills,
         permute,
+        conditions,
         push: tuples(lowerer.push),
         pull: tuples(lowerer.pull),
+    })
+}
+
+/// The bytecode fetch fixes the slot of each operand before any row executes.
+fn condition(
+    rule: &ast::Condition,
+    head: &TableHead,
+    fills: &[Fill],
+    table: &Lowerer,
+) -> syn::Result<Condition> {
+    let mut fetches = table.pull.iter().filter(|(name, _)| name == "bytecode");
+    let (Some((_, tuple)), None) = (fetches.next(), fetches.next()) else {
+        return error(
+            &head.name,
+            "a program condition needs exactly one bytecode fetch",
+        );
+    };
+    let mut masks = std::collections::BTreeMap::<usize, u64>::new();
+    for selection in &rule.selections {
+        let name = &selection.column;
+        let Some(fill) = fills.iter().find(|f| f.name == *name && f.size.is_none()) else {
+            return error(name, "expected a scalar column");
+        };
+        // Separator, address, count and opcode precede the operands.
+        let mut slots = tuple
+            .iter()
+            .enumerate()
+            .skip(4)
+            .filter(|(_, form)| form.as_column() == Some(fill.first));
+        let (Some((slot, _)), None) = (slots.next(), slots.next()) else {
+            return error(name, "expected one bare operand of the bytecode fetch");
+        };
+        let natural = |expr| table.globals.natural(expr);
+        let (start, end) = match &selection.bits {
+            Expr::Range(range) => {
+                let (Some(start), Some(end), syn::RangeLimits::HalfOpen(_)) =
+                    (&range.start, &range.end, &range.limits)
+                else {
+                    return error(range, "expected a half-open bit range");
+                };
+                (natural(start)?, natural(end)?)
+            }
+            bit => {
+                let index = natural(bit)?;
+                (index, index.saturating_add(1))
+            }
+        };
+        if start >= end || end > 64 {
+            return error(
+                &selection.bits,
+                "expected a nonempty selection within bits 0..64",
+            );
+        }
+        let selected = (u64::MAX >> (64 - end)) & (u64::MAX << start);
+        let mask = masks.entry(slot).or_default();
+        if *mask & selected != 0 {
+            return error(name, "a program condition counts a bit twice");
+        }
+        *mask |= selected;
+    }
+    let width: u32 = masks.values().map(|mask| mask.count_ones()).sum();
+    if rule.min > rule.max || rule.max > width || (rule.min == 0 && rule.max == width) {
+        return error(
+            &head.name,
+            "expected a nontrivial range of possible bit counts",
+        );
+    }
+    Ok(Condition {
+        bits: masks.into_iter().collect(),
+        min: rule.min,
+        max: rule.max,
     })
 }
 
@@ -950,6 +1035,29 @@ mod tests {
     }
 
     const STEP: &str = "emit state(g * pc); consume state(pc);";
+
+    #[rstest]
+    #[case::address("pc[0]", "0..=0", "one bare operand")]
+    #[case::count("c[0]", "0..=0", "one bare operand")]
+    #[case::missing("other[0]", "0..=0", "scalar column")]
+    #[case::empty("a[2..2]", "0..=0", "nonempty selection")]
+    #[case::past_word("a[64]", "0..=0", "nonempty selection")]
+    #[case::overlap("a[1..3], a[2]", "0..=1", "counts a bit twice")]
+    #[case::impossible("a[0]", "2..=2", "nontrivial range")]
+    #[case::reversed("a[0]", "1..=0", "nontrivial range")]
+    #[case::tautology("a[0]", "0..=1", "nontrivial range")]
+    #[case::top_bit("a[63]", "1..=1", "accepted")]
+    fn program_condition(#[case] bits: &str, #[case] bounds: &str, #[case] expected: &str) {
+        let source = table(
+            "pc = p; c: count = p; a = p;",
+            &format!("program ones({bits}) in {bounds}; access(c) bytecode(pc, tag, a);"),
+        )
+        .replace(
+            "relation other(pc) = 4;",
+            "relation bytecode(pc, count, opcode, ..) = 2;",
+        );
+        assert!(message(&source).contains(expected));
+    }
 
     #[rstest]
     #[case::degree("pc = p; a = p;", "constrain a * a * pc;", "degree at most 2")]

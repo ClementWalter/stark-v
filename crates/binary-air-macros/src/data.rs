@@ -116,6 +116,14 @@ fn types() -> TokenStream {
             pub windows: &'static [Window],
         }
 
+        /// Inclusive bounds on the number of set bits in (program slot, mask) pairs.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct Condition {
+            pub bits: &'static [(usize, u64)],
+            pub min: u32,
+            pub max: u32,
+        }
+
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct Table {
             pub name: &'static str,
@@ -126,6 +134,7 @@ fn types() -> TokenStream {
             /// In the order of `push`.
             pub pull: &'static [Tuple],
             pub words: &'static [Word],
+            pub conditions: &'static [Condition],
             /// The first of the 25 columns the permutation takes.
             pub permuted: Option<usize>,
         }
@@ -332,6 +341,14 @@ fn table(table: &Table) -> TokenStream {
             quote!(Word { column: #column, windows: &[#(#windows),*] })
         })
     });
+    let conditions = table.conditions.iter().map(|condition| {
+        let (min, max) = (condition.min, condition.max);
+        let bits = condition
+            .bits
+            .iter()
+            .map(|(slot, mask)| quote!((#slot, #mask)));
+        quote!(Condition { bits: &[#(#bits),*], min: #min, max: #max })
+    });
     let permuted = match &table.permute {
         Some(permute) => {
             let input = permute.input;
@@ -348,6 +365,7 @@ fn table(table: &Table) -> TokenStream {
             push: #push,
             pull: #pull,
             words: &[#(#words),*],
+            conditions: &[#(#conditions),*],
             permuted: #permuted,
         }
     }
