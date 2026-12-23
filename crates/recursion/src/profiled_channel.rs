@@ -555,3 +555,53 @@ impl prover::VmClaimTranscript<ProfiledPoseidon2M31Channel> for RecursionVmClaim
         channel.absorb_shared_relation_sum(interaction_claim.shared_relation_sum)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+    use crate::transcript_program::tests::plan_for_schema;
+
+    /// The kernel reads the check word as its next draw, so only the header that
+    /// precedes a profiled draw keeps the zero bits of the check out of it.
+    #[rstest]
+    #[case::interaction(|step: &VerifierStep| {
+        matches!(step, VerifierStep::VerifyAndAbsorbInteractionPow { .. })
+    })]
+    #[case::pcs(|step: &VerifierStep| {
+        matches!(step, VerifierStep::VerifyAndAbsorbPcsPow { .. })
+    })]
+    fn a_draw_after_a_nonce_is_not_the_check_word(
+        #[case] is_pow: fn(&VerifierStep) -> bool,
+        #[values(VerifierSchema::Vm, VerifierSchema::Recursion)] schema: VerifierSchema,
+    ) {
+        let plan = plan_for_schema(schema, 1);
+        let next_sequence = plan
+            .steps()
+            .iter()
+            .position(is_pow)
+            .expect("the plan checks both nonces");
+        let (VerifierStep::VerifyAndAbsorbInteractionPow { bits }
+        | VerifierStep::VerifyAndAbsorbPcsPow { bits }) = plan.steps()[next_sequence]
+        else {
+            unreachable!("the step above checks a nonce")
+        };
+        let mut channel = ProfiledPoseidon2M31Channel {
+            plan: Some(plan),
+            next_sequence,
+            ..Default::default()
+        };
+        let nonce = <SimdBackend as GrindOps<_>>::grind(&channel, bits);
+        channel
+            .consume_pow(nonce, bits)
+            .expect("the nonce passes the check");
+        let check_word = channel
+            .kernel
+            .clone()
+            .draw_block()
+            .expect("the kernel draws")[0];
+        let draw = channel.consume_draw().expect("a draw follows the nonce");
+        assert_ne!(draw[0], check_word);
+    }
+}
