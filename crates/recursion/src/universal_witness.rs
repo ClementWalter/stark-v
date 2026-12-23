@@ -993,7 +993,7 @@ pub(crate) fn prepare_empty_leaf(
     statement: &SpanStatement,
     preprocessing: &UniversalPreprocessing,
 ) -> Result<UniversalMainWitness, UniversalWitnessError> {
-    if statement.slots().height() != 0 || !statement.body().is_empty() {
+    if ProofKind::for_statement(statement) != ProofKind::EmptyLeaf {
         return Err(stage(
             "empty-leaf statement",
             "the empty branch requires one canonical height-zero padding slot",

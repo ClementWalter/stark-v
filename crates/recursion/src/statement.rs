@@ -1174,6 +1174,18 @@ mod tests {
     }
 
     #[test]
+    fn a_pair_of_empty_leaves_needs_a_binary_proof() {
+        let job = job(5, 5);
+        let left = SpanStatement::empty_leaf(job, 6).expect("slot six is padding");
+        let right = SpanStatement::empty_leaf(job, 7).expect("slot seven is padding");
+        let parent = SpanStatement::fold(&left, &right).expect("adjacent padding folds");
+        assert_eq!(
+            crate::wire::ProofKind::for_statement(&parent),
+            crate::wire::ProofKind::BinaryNode
+        );
+    }
+
+    #[test]
     fn two_empty_children_fold_into_empty_padding() {
         let job = job(5, 5);
         let left = SpanStatement::empty_leaf(job, 6).expect("slot six is padding");

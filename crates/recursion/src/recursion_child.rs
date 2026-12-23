@@ -24,7 +24,7 @@ pub fn adapt_recursion_child(
     if proof.component_claim.log_sizes != *profile.recursion_program().component_log_sizes() {
         return Err(RecursionChildError::ComponentLogSizeMismatch);
     }
-    let expected_kind = proof_kind_for_statement(&proof.statement);
+    let expected_kind = ProofKind::for_statement(&proof.statement);
     if proof.component_claim.proof_kind != expected_kind {
         return Err(RecursionChildError::ProofKindMismatch);
     }
@@ -53,18 +53,6 @@ pub fn adapt_recursion_child(
         *stark,
     )?;
     Ok(Box::new(wire))
-}
-
-fn proof_kind_for_statement(statement: &crate::statement::SpanStatement) -> ProofKind {
-    if statement.slots().height() == 0 {
-        if statement.body().is_empty() {
-            ProofKind::EmptyLeaf
-        } else {
-            ProofKind::SegmentLeaf
-        }
-    } else {
-        ProofKind::BinaryNode
-    }
 }
 
 /// A native recursion proof cannot be represented by the frozen child wire.

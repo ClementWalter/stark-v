@@ -61,17 +61,26 @@ pub enum ProofKind {
 }
 
 impl ProofKind {
+    /// Even a completely padded subtree needs a binary proof above the leaves.
+    pub(crate) const fn for_statement(statement: &SpanStatement) -> Self {
+        if statement.slots().height() != 0 {
+            Self::BinaryNode
+        } else if statement.body().is_empty() {
+            Self::EmptyLeaf
+        } else {
+            Self::SegmentLeaf
+        }
+    }
+
     pub const fn tag(self) -> u32 {
         self as u32
     }
 
     fn from_tag(tag: u32, offset: usize) -> Result<Self, WireError> {
-        match tag {
-            1 => Ok(Self::SegmentLeaf),
-            2 => Ok(Self::BinaryNode),
-            3 => Ok(Self::EmptyLeaf),
-            _ => Err(WireError::UnknownProofKind { offset, tag }),
-        }
+        [Self::SegmentLeaf, Self::BinaryNode, Self::EmptyLeaf]
+            .into_iter()
+            .find(|kind| kind.tag() == tag)
+            .ok_or(WireError::UnknownProofKind { offset, tag })
     }
 }
 
@@ -631,20 +640,13 @@ pub const fn recursive_proof_bytes<
 }
 
 fn validate_kind_statement(kind: ProofKind, statement: &SpanStatement) -> Result<(), WireError> {
-    let height = statement.slots().height();
-    let empty = statement.body().is_empty();
-    let valid = match kind {
-        ProofKind::SegmentLeaf => height == 0 && !empty,
-        ProofKind::EmptyLeaf => height == 0 && empty,
-        ProofKind::BinaryNode => height > 0,
-    };
-    if valid {
+    if kind == ProofKind::for_statement(statement) {
         Ok(())
     } else {
         Err(WireError::ProofKindStatementMismatch {
             kind,
-            height,
-            empty,
+            height: statement.slots().height(),
+            empty: statement.body().is_empty(),
         })
     }
 }

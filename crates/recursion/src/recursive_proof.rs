@@ -347,7 +347,7 @@ pub fn verify_recursion_proof(
     }
     // Every proof below was verified against the fixed columns named here.
     check_recursion_root(preprocessing, expected_statement)?;
-    let expected_kind = proof_kind_for_statement(expected_statement);
+    let expected_kind = ProofKind::for_statement(expected_statement);
     if proof.component_claim.proof_kind != expected_kind {
         return Err(RecursionProofError::ProofKindMismatch);
     }
@@ -498,18 +498,6 @@ fn check_recursion_root(
         .job()
         .check_recursion_root(preprocessing.root()?)
         .map_err(|_| RecursionProofError::RecursionRootMismatch)
-}
-
-fn proof_kind_for_statement(statement: &SpanStatement) -> ProofKind {
-    if statement.slots().height() == 0 {
-        if statement.body().is_empty() {
-            ProofKind::EmptyLeaf
-        } else {
-            ProofKind::SegmentLeaf
-        }
-    } else {
-        ProofKind::BinaryNode
-    }
 }
 
 fn universal_twiddles(
