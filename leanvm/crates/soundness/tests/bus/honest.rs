@@ -3,7 +3,9 @@
 use isa::DerefMode::{Cell, Fp, Pc};
 use isa::{KeccakFlags, Op};
 use rstest::rstest;
-use soundness::fixtures::{JUMP, MUL, NO_FLAGS, SET, STATE, TWO, XOR, deref, keccak_run, last_jump, placed, run};
+use soundness::fixtures::{
+    JUMP, MUL, NO_FLAGS, SET, STATE, TWO, XOR, deref, keccak_run, last_jump, lone_jump, placed, run,
+};
 use soundness::{Machine, exit, g};
 use std::collections::BTreeSet;
 use verifier::E;
@@ -45,6 +47,11 @@ fn a_keccak_is_accepted(#[case] flags: KeccakFlags) {
 #[test]
 fn a_taken_jump_is_accepted() {
     assert_eq!(last_jump([g(9), g(1), E::ONE]).violations(), BTreeSet::new());
+}
+
+#[test]
+fn a_lone_jump_is_accepted() {
+    assert_eq!(lone_jump().violations(), BTreeSet::new());
 }
 
 #[test]

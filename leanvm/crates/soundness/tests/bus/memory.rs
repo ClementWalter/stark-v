@@ -1,10 +1,9 @@
 //! Every read holds the word memory holds: a row claims one word, the image holds another in one limb.
 
 use isa::DerefMode::{Cell, Fp, Pc};
-use isa::Op;
 use rstest::rstest;
 use soundness::Violation::Memory;
-use soundness::fixtures::{JUMP, MUL, SET, XOR, deref, last_jump, run};
+use soundness::fixtures::{JUMP, MUL, SET, XOR, deref, last_jump, lone_jump, run};
 use soundness::{Machine, g};
 use std::collections::BTreeSet;
 use verifier::E;
@@ -21,22 +20,25 @@ fn repeat_limb(word: E, limb: usize) -> E {
 /// Cells 10 to 12 are the instruction's operands, 22 a `DEREF`'s target. The limbs 1 and 2 of a pointer, a condition,
 /// a destination and a frame are the zeros that keep these words in `K`.
 #[rstest]
-#[case::xor_a(XOR, 10)]
-#[case::xor_b(XOR, 11)]
-#[case::xor_c(XOR, 12)]
-#[case::mul_a(MUL, 10)]
-#[case::mul_b(MUL, 11)]
-#[case::mul_c(MUL, 12)]
-#[case::set_o(SET, 10)]
-#[case::deref_pointer(deref(Cell), 10)]
-#[case::deref_local(deref(Cell), 11)]
-#[case::deref_target_cell(deref(Cell), 22)]
-#[case::deref_target_pc(deref(Pc), 22)]
-#[case::deref_target_fp(deref(Fp), 22)]
-#[case::jump_destination(JUMP, 11)]
-#[case::jump_frame(JUMP, 12)]
-fn a_word_memory_does_not_hold_is_rejected(#[case] op: Op, #[case] cell: usize, #[values(0, 1, 2)] limb: usize) {
-    let mut machine = run(op);
+#[case::xor_a(run(XOR), 10)]
+#[case::xor_b(run(XOR), 11)]
+#[case::xor_c(run(XOR), 12)]
+#[case::mul_a(run(MUL), 10)]
+#[case::mul_b(run(MUL), 11)]
+#[case::mul_c(run(MUL), 12)]
+#[case::set_o(run(SET), 10)]
+#[case::deref_pointer(run(deref(Cell)), 10)]
+#[case::deref_local(run(deref(Cell)), 11)]
+#[case::deref_target_cell(run(deref(Cell)), 22)]
+#[case::deref_target_pc(run(deref(Pc)), 22)]
+#[case::deref_target_fp(run(deref(Fp)), 22)]
+#[case::jump_destination(lone_jump(), 11)]
+#[case::jump_frame(lone_jump(), 12)]
+fn a_word_memory_does_not_hold_is_rejected(
+    #[case] mut machine: Machine,
+    #[case] cell: usize,
+    #[values(0, 1, 2)] limb: usize,
+) {
     machine.memory[cell] = repeat_limb(machine.memory[cell], limb);
     machine.count_reads();
     assert_eq!(machine.violations(), BTreeSet::from([Memory]));

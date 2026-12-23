@@ -11,12 +11,13 @@ builds live under leanvm/target/mutation, one campaign at a time. The outcomes:
 
 caught        each of the rule's own tests failed because its forgery was accepted
 other verdict some did, or a forgery was rejected for another reason
+honest only   a rule no forgery needs: honest runs failed, and no forgery was accepted
 elsewhere     other tests failed, the rule's own did not
 survived      every test passed
 no build      the mutated code does not compile: nothing was tested
 no verdict    cargo failed and no test did
 
-Only "caught" counts. With --report, a campaign resumes: a mutation whose edits
+Only "caught" and, for the rules named in HONEST_ONLY, "honest only" count. With --report, a campaign resumes: a mutation whose edits
 and sources are those of a recorded outcome is not run again.
 
 Usage::
@@ -29,6 +30,7 @@ Usage::
 from __future__ import annotations
 
 import argparse
+import collections
 import fcntl
 import hashlib
 import json
@@ -61,6 +63,12 @@ PROVER = "leanvm/crates/lean_vm_core/src/cpu/mod.rs"
 # Each package's test targets and filter, so the reference's own tests stay out.
 TARGETS = {"soundness": ["--tests"], "lean_vm_core": ["--lib"]}
 FILTERS = {"soundness": [], "lean_vm_core": ["cpu::forged::"]}
+# Rules whose removal rejects honest runs and lets no forgery in.
+HONEST_ONLY = {
+    f"boundary.{array}.{part}"
+    for array in ("memory", "bytecode")
+    for part in ("seed", "final")
+}
 # Checks of the proof itself: without one a later check still rejects the altered proof,
 # so its test fails on the error it names.
 ANY_VERDICT = {
@@ -268,14 +276,17 @@ def fetches() -> Iterator[Mutation]:
 
 
 def fixed_slot(operand: str) -> tuple[Edit, ...]:
-    """The slot of a flag as a literal: the program's check finds it by its column, which
-    a mutated tuple no longer holds."""
+    """The slots the program's check would look up wrong in the mutated tuple, as
+    literals: it takes the first slot that holds a flag's column."""
+    f_pc = Edit(BYTECODE, "slot_of(OP_DEREF, machine::deref::F_PC)", "7")
+    f_fp = Edit(BYTECODE, "slot_of(OP_DEREF, machine::deref::F_FP)", "8")
+    # `f_fp, f_fp` holds no `f_pc`, and its first `f_fp` is the other flag's slot.
     slots = {
-        "f_pc": ("slot_of(OP_DEREF, machine::deref::F_PC)", "7"),
-        "f_fp": ("slot_of(OP_DEREF, machine::deref::F_FP)", "8"),
-        "F": ("slot_of(OP_KECCAK, KECCAK_FLAG_COL)", "14"),
+        "f_pc": (f_pc, f_fp),
+        "f_fp": (f_fp,),
+        "F": (Edit(BYTECODE, "slot_of(OP_KECCAK, KECCAK_FLAG_COL)", "14"),),
     }
-    return (Edit(BYTECODE, *slots[operand]),) if operand in slots else ()
+    return slots.get(operand, ())
 
 
 def cells() -> Iterator[Mutation]:
@@ -421,16 +432,24 @@ def keccak() -> Iterator[Mutation]:
             rule = f"keccak.val.slot_{k}_{limb}.{part}"
             yield Mutation(rule, (KECCAK.edit(old, new),), owner)
     place = "place[c] * (out[k] + placed_limb("
-    for c in range(8):
-        new = f"(if c == {c} {{ 0 }} else {{ 1 }}) * {place}"
-        owner = rf"keccak::a_placed_limb_that_ignores\w*::case_\d+_byte_{2 * c}_limb_"
-        yield Mutation(f"keccak.place_{2 * c}", (Edit(MACHINE, place, new),), owner)
+    window = "word(value_window(output, 8 * k - o))"
+    # A mutation reaches one limb, as each forgery changes one.
+    for byte in range(0, 16, 2):
+        for limb in range(2 * ((byte + 20 + 15) // 16)):
+            suffix = f"byte_{byte}_limb_{limb}$"
+            rule = f"keccak.placed.byte_{byte}_limb_{limb}"
+            # At byte 0 the first two limbs are the output's lanes, placed or not.
+            if byte > 0 or limb > 1:
+                gate = f"(if c == {byte // 2} && k == {limb} {{ 0 }} else {{ 1 }})"
+                edit = Edit(MACHINE, place, f"{gate} * {place}")
+                owner = rf"keccak::a_placed_limb_that_ignores\w*::case_\d+_{suffix}"
+                yield Mutation(f"{rule}.place", (edit,), owner)
+            if 8 * limb + 8 > byte and 8 * limb < byte + 20:
+                kept = f"(if o == {byte} && k == {limb} {{ 0 }} else {{ {window} }})"
+                edit = Edit(MACHINE, window, kept)
+                owner = rf"keccak::a_placed_limb_without_the\w*::case_\d+_{suffix}"
+                yield Mutation(f"{rule}.value", (edit,), owner)
     for part, old, test in (
-        (
-            "value",
-            "word(value_window(output, 8 * k - o))",
-            "keccak::a_placed_limb_without_the_value",
-        ),
         (
             "part_b",
             "word(bits(part_b, 0..8 * below))",
@@ -582,6 +601,21 @@ def boundaries() -> Iterator[Mutation]:
         yield Mutation(f"boundary.{part}", (Edit(MACHINE, old, new),), test)
 
 
+def arrays() -> Iterator[Mutation]:
+    """The seed and final count of the memory and the bytecode. A wrong one unbalances
+    honest runs and lets no forgery in, so these can only be "honest only"."""
+    honest = r"honest::a_step_is_accepted"
+    for array, final in (("memory", "mem_final"), ("bytecode", "bytecode_final")):
+        seed = f"emit {array}(index, 1,"
+        last = f"consume {array}(index, {final},"
+        for part, old, new in (
+            ("seed", seed, seed.replace("1,", "g,")),
+            ("final", last, last.replace(final, "1")),
+        ):
+            edit = Edit(MACHINE, old, new)
+            yield Mutation(f"boundary.{array}.{part}", (edit,), honest)
+
+
 def programs() -> Iterator[Mutation]:
     """What makes a bytecode a program: the gates and flags the tables take as bits."""
     flags, slot = "keccak_flags_no_mode_has", "a_slot_no_instruction_fills"
@@ -685,7 +719,7 @@ def protocol() -> Iterator[Mutation]:
 
 
 FAMILIES = (state, fetches, cells, stores, constraints, keccak, words, counts)
-FAMILIES += (masks, products)
+FAMILIES += (masks, products, arrays)
 FAMILIES += (boundaries, programs, protocol)
 
 
@@ -772,6 +806,9 @@ def judge(mutation: Mutation, run: Run) -> str:
     names = [*run.passed, *run.failed]
     owners = {name for name in names if re.search(mutation.test, name)}
     owned = owners & set(run.failed)
+    if mutation.rule in HONEST_ONLY:
+        only = owned == owners and not run.accepted
+        return "honest only" if only else "other verdict"
     if owned and (mutation.rule in ANY_VERDICT or owners <= set(run.accepted)):
         return "caught"
     if owned:
@@ -917,8 +954,9 @@ def mutate(
                 partial = report.with_suffix(".partial")
                 partial.write_text(json.dumps(others + results, indent=1))
                 partial.replace(report)
-    missed = [r for r in results if r["outcome"] != "caught"]
-    LOGGER.info("caught %d of %d", len(results) - len(missed), len(results))
+    tally = collections.Counter(record["outcome"] for record in results)
+    LOGGER.info("%d rules: %s", len(results), dict(tally))
+    missed = [r for r in results if r["outcome"] not in ("caught", "honest only")]
     for record in missed:
         LOGGER.info("%-13s %s %s", record["outcome"], record["rule"], record["error"])
     return int(bool(missed))

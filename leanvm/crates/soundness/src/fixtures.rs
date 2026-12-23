@@ -115,6 +115,11 @@ pub fn last_jump(cells: [E; 3]) -> Machine {
     machine
 }
 
+/// A `JUMP` on zero, the only row of its run: a rule of `JUMP`'s own then touches no exit.
+pub fn lone_jump() -> Machine {
+    last_jump([E::ZERO, g(3), g(5)])
+}
+
 /// `op` executed honestly `times` times, at pcs 0 on: the memory is write-once, so each execution asserts the same.
 pub fn repeated_run(op: Op, times: usize) -> Machine {
     let mut ops = vec![op; times];

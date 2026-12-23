@@ -4,8 +4,8 @@ use isa::DerefMode::{Cell, Fp, Pc};
 use isa::Op;
 use rstest::rstest;
 use soundness::Violation::Bytecode;
-use soundness::fixtures::{JUMP, MUL, SET, STATE, TWO, XOR, deref, keccak_run, run, run_as};
-use soundness::g;
+use soundness::fixtures::{JUMP, MUL, SET, STATE, TWO, XOR, deref, keccak_run, lone_jump, run, run_as};
+use soundness::{Machine, g};
 use std::collections::BTreeSet;
 use verifier::E;
 
@@ -44,26 +44,25 @@ fn a_row_of_another_opcode_is_rejected(#[case] executed: Op, #[case] stated: Op)
 
 /// The program's slot repeats another of its slots, where the row's operand differs from it.
 #[rstest]
-#[case::xor_a(XOR, 4, 5)]
-#[case::xor_b(XOR, 5, 6)]
-#[case::xor_c(XOR, 6, 5)]
-#[case::mul_a(MUL, 4, 5)]
-#[case::mul_b(MUL, 5, 6)]
-#[case::mul_c(MUL, 6, 5)]
-#[case::set_o(SET, 4, 5)]
-#[case::set_k0(SET, 5, 6)]
-#[case::set_k1(SET, 6, 7)]
-#[case::set_k2(SET, 7, 6)]
-#[case::deref_o1(deref(Cell), 4, 5)]
-#[case::deref_o2(deref(Cell), 5, 6)]
-#[case::deref_o3(deref(Cell), 6, 5)]
-#[case::deref_f_pc(deref(Pc), 7, 8)]
-#[case::deref_f_fp(deref(Fp), 8, 7)]
-#[case::jump_oc(JUMP, 4, 5)]
-#[case::jump_od(JUMP, 5, 6)]
-#[case::jump_of(JUMP, 6, 5)]
-fn a_row_with_another_operand_is_rejected(#[case] op: Op, #[case] slot: usize, #[case] source: usize) {
-    let mut machine = run(op);
+#[case::xor_a(run(XOR), 4, 5)]
+#[case::xor_b(run(XOR), 5, 6)]
+#[case::xor_c(run(XOR), 6, 5)]
+#[case::mul_a(run(MUL), 4, 5)]
+#[case::mul_b(run(MUL), 5, 6)]
+#[case::mul_c(run(MUL), 6, 5)]
+#[case::set_o(run(SET), 4, 5)]
+#[case::set_k0(run(SET), 5, 6)]
+#[case::set_k1(run(SET), 6, 7)]
+#[case::set_k2(run(SET), 7, 6)]
+#[case::deref_o1(run(deref(Cell)), 4, 5)]
+#[case::deref_o2(run(deref(Cell)), 5, 6)]
+#[case::deref_o3(run(deref(Cell)), 6, 5)]
+#[case::deref_f_pc(run(deref(Pc)), 7, 8)]
+#[case::deref_f_fp(run(deref(Fp)), 8, 7)]
+#[case::jump_oc(lone_jump(), 4, 5)]
+#[case::jump_od(lone_jump(), 5, 6)]
+#[case::jump_of(lone_jump(), 6, 5)]
+fn a_row_with_another_operand_is_rejected(#[case] mut machine: Machine, #[case] slot: usize, #[case] source: usize) {
     machine.state_slot(0, slot, source);
     machine.count_reads();
     assert_eq!(machine.violations(), BTreeSet::from([Bytecode]));
