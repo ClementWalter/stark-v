@@ -18,11 +18,29 @@ pub const FRI_LOG_LAST_LAYER_DEGREE_BOUND: u32 = 0;
 
 /// The PCS configuration for proofs that need security.
 ///
-/// The FRI query phase has 96 proven bits in the unique decoding regime:
-/// `PCS_POW_BITS + FRI_QUERY_COUNT * log2(4/3)`. This is the figure of that
-/// phase alone, not of a whole proof. The batching of the columns, the folding
-/// rounds, the constraint and lookup arguments and the hash function each have
-/// their own.
+/// # Proven security
+///
+/// The level is that of the weakest phase, in the unique decoding regime over
+/// QM31 with rate 1/2, computed with soundcalc:
+///
+/// | Proof                          | Queries | Batching | Folding | Level |
+/// | ------------------------------ | ------- | -------- | ------- | ----- |
+/// | VM segment, largest table 2^20 | 96      | 94       | 105     | 94    |
+/// | Recursion proof, 2^22 rows     | 96      | 91       | 103     | 91    |
+///
+/// A recursive root thus has 91 bits. Batching combines the opened values with
+/// powers of one challenge, 2022 terms for the VM and 2507 for recursion. The
+/// challenge is drawn before the proof of work, so neither that nor more
+/// queries raise its figure.
+///
+/// Out-of-domain sampling and constraint composition are above these levels,
+/// and so is LogUp by a crude count. The figures assume that the hash is a
+/// random oracle and that the Reed-Solomon bounds hold for STWO's circle FRI
+/// with lifted columns.
+///
+/// Only the recursion profile fixes the table sizes. The native verifier
+/// accepts tables up to 2^29 rows, and each doubling of the largest table costs
+/// one bit: 92 bits at 2^22 rows, 85 at 2^29.
 ///
 /// References:
 ///   - BCHKS25 (Improved FRI bounds): <https://eprint.iacr.org/2025/2055>

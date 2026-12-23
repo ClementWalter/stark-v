@@ -154,6 +154,20 @@ size. A verifier refuses a proof whose configuration differs from its own.
 blowup of 2 and a fold step of 1. Use it for tests only. Its times and proof
 sizes do not describe a proof with the parameters above.
 
+With `secure_pcs_config`, the proven soundness is 94 bits for a VM segment proof
+whose largest table has 2^20 rows, and 91 bits for a recursion proof (2^22
+rows), hence 91 bits for a recursive root. The batching of the opened columns
+sets the limit; the query phase alone has 96 bits. The figures are for the
+unique decoding regime and come from
+[soundcalc](https://github.com/ethereum/soundcalc). They cover FRI,
+out-of-domain sampling and constraint composition, with LogUp above them by a
+crude count. They assume a random-oracle hash and that the Reed-Solomon bounds
+hold for STWO's circle FRI with lifted columns.
+
+Only the recursion profile fixes the table sizes. The native verifier accepts
+tables up to 2^29 rows, and a native proof loses one bit each time its largest
+table doubles: 92 bits at 2^22 rows, 85 at 2^29.
+
 ## Limits of the address space
 
 - For `jalr`, the runner requires both the base and the target to be below
