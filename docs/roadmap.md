@@ -499,6 +499,113 @@ protocol ID, rerun the release CI profile, doctests, strict Clippy and
 repository hooks, and verify real roots with one, two and three segments. Record
 the root sizes, final line count and hosted CI result for that head.
 
+## Verifier and AIR soundness fixes
+
+Each entry gives the rule the verifier enforces, its commit and the tests that
+check it. Someone other than the author signed each change; the letter names
+their track (A soundness review, C composition, F programs, S fixes). An entry
+remains open while one of its tests has not run on `63cb3da`. [airs.md](airs.md)
+and [recursion.md](recursion.md) explain the rules.
+
+- `[done] SND-001` Order the accesses of a segment strictly in time, and bound
+  clock gaps and the segment clock (`4192248`). Tests: `forged_access_chain.rs`.
+  Signed: A.
+- `[done] SND-002` Tie every Merkle claim to its parent and its tree, and emit
+  nothing from a disabled program, memory or Merkle row (`9d787e3`). Tests:
+  `forged_program_word.rs`. Signed: A.
+- `[done] SND-003` Make the initial and final memory trees agree on every
+  subtree they skip (`6a6d35d`, `4340f4a`). Tests: `forged_memory_root.rs`,
+  `forged_public_input_word.rs`. Signed: A.
+- `[done] SND-004` Emit nothing from a disabled linear-operation row
+  (`d79a3c5`). Test:
+  `test_linear_ops_constraints_reject_an_emission_on_a_disabled_row`. Signed: A.
+- `[done] SND-005` Accept program rows at instruction boundaries only
+  (`d6a4484`). Tests: `forged_program_row.rs`. Signed: A.
+- `[done] SND-006` Keep the output length equation of the claim circuit over the
+  integers, and give the circuit one shape for every witness (`aa2dbef`,
+  `f68d78e`). Test: `an_output_length_does_not_wrap_around_the_field`. Signed:
+  C.
+- `[done] SND-007` Compute AUIPC and JALR in 32-bit arithmetic (`a583c54`).
+  Tests: the `auipc_*` cases,
+  `a_jump_looks_up_four_times_the_top_byte_of_its_base` and
+  `a_final_pc_past_the_limit_is_rejected`. Signed: C.
+- `[done] SND-008` Claim the input length word and the input data, and nothing
+  else (`a90efa0`). Tests: `public_input.rs`,
+  `first_segment_input_has_one_encoding`. Signed: C.
+- `[done] SND-009` Check every public value before it enters a relation
+  (`94f7cba`). Tests: `public_checks.rs`. Signed: C.
+- `[done] SND-010` Bind a verified execution to the expected program and to its
+  halt state (`fb58245`, `36414a2`, `60b1360`). Tests: `program_binding.rs` in
+  `prover` and `sdk`, `execution.rs` in `continuation`, and `root_execution` in
+  `recursion`. Signed: A.
+- `[done] SND-011` Fix the preprocessed roots a segment leaf verifies against
+  (`8fd7880`). Tests: `segment_lanes_absorb_the_trusted_preprocessed_root` and
+  `segment_leaf_rejects_a_vm_proof_over_foreign_preprocessed_columns`. Signed:
+  S.
+- `[active] SND-012` Name the recursion preprocessed root in every statement
+  (`e89e8cf`). Tests: `a_child_over_another_recursion_root_leaves_lookups_open`
+  and `binary_node_accepts_only_children_over_the_trusted_fixed_columns`. The
+  second is a heavy recursion test, not yet run on this version. Signed: S.
+- `[done] SND-013` Declare an owner for every value a verifier transcript
+  absorbs (`778dbb7`). Tests:
+  `only_these_absorbed_values_are_the_provers_choice` and
+  `a_poseidon2_lane_over_another_statement_leaves_lookups_open`. Signed: S.
+- `[pending] SND-014` Compare every length and size of a proof with the AIR and
+  the PCS configuration, and accept canonical words only (`f4035dc`, `49e2139`,
+  `4625090`). Tests: `proof_shape.rs`, the `poseidon2_precompile` cases and
+  `empty_proof_binds_every_public_claim_and_stark_region`. The last one is a
+  heavy recursion test, not yet run on this version. Signed: A.
+- `[done] SND-015` Reject relation entries that no active row accounts for, on
+  every component of both rosters (`186b629`, `50b6b7a`, `b2239b4`). Tests:
+  `fixed_tables_schedule_no_entry_on_a_padding_row`,
+  `vm_padding_rows_have_no_free_multiplicity` and
+  `universal_padding_rows_have_no_free_multiplicity`. Signed: F.
+- `[done] SND-016` Give the native Poseidon2 proof-of-work check its own hash
+  domain (`1dd8897`, `f99082e`). Test:
+  `test_first_draw_after_a_pow_nonce_is_not_the_pow_check_word`. Signed: A.
+- `[done] SND-017` Keep the LogUp terms of every relation below the field order,
+  counted from the entries each AIR evaluates (`294d1df`). Tests:
+  `a_relation_with_as_many_terms_as_the_field_order_is_refused` and
+  `a_tree_table_at_the_domain_limit_is_refused`. Signed: A.
+- `[done] STWO-001` Use upstream STWO `d5a6afa9` in place of the fork
+  (`d35543f`). Its lifted Merkle verifier handles unsorted and repeated
+  positions, which `lifted_merkle_positions.rs` checks (`ae6c9bc`). The trace
+  and FRI Merkle tables are tested against openings made by STWO's own prover
+  (`64ad657`). Signed: A.
+
+These changes move the protocol. Proofs, program commitments of guests that use
+AUIPC, and SDK proof bytes from earlier versions do not verify. `63df265`
+re-pins the conformance values. Two separate Python programs computed them, and
+they agree with the Rust tests. On `d71e89f`, both programs reproduce the values
+pinned there. The column layout behind the protocol identifier, the recursion
+preprocessing digest and the two AIR program digests comes from the Rust code at
+both commits, so this control covers the hashing and not the layout.
+
+Checks on `63cb3da`, in a new clone on macOS arm64, release:
+
+- The CI profile passed all 1,801 tests and left out the 86 heavy ones. Two
+  doctests passed.
+- STWO `d5a6afa9` passed its 279 tests and 9 doctests.
+- Strict Clippy on all targets passed, and so did `prek run --all-files` in the
+  integration worktree.
+- All 588 fixed columns are the same as at `4d5815c`.
+
+Five heavy segment leaf tests also passed on `63cb3da`, run one at a time under
+the memory guard:
+
+| Test                                                                     | Time (s) | Peak (GiB) |
+| ------------------------------------------------------------------------ | -------: | ---------: |
+| `segment_leaf_accepts_a_vm_proof_over_the_verifier_preprocessed_columns` |      437 |       8.54 |
+| `segment_leaf_rejects_a_vm_proof_over_foreign_preprocessed_columns`      |      404 |       6.42 |
+| `vm_proof_over_foreign_preprocessing_is_a_valid_stark_for_its_own_root`  |      613 |       7.16 |
+| `real_poseidon_leaf_materializes_the_universal_witness`                  |     1051 |       8.32 |
+| `profiled_vm_proof_is_accepted_by_the_native_stwo_verifier`              |      380 |       7.24 |
+
+Not yet run on this version:
+
+- `[pending]` The `recursive_proof` tests.
+- `[pending]` Real root proofs with one, two and three segments.
+
 ## Macro-only recursion migration
 
 The live universal roster contains 36 components. Every recursion-owned
