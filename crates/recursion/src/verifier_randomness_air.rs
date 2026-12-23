@@ -27,10 +27,9 @@ use super::transcript::RecordingTranscriptBackend;
 use super::transcript_binding_air::UniversalTranscriptWitness;
 use super::transcript_program::VerifierTranscriptExecution;
 use super::wire::ProofKind;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 const DRAW_WORDS: usize = 8;
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 /// Non-interchangeable semantic classes for verifier transcript draws.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]

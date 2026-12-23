@@ -28,10 +28,10 @@ use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::vm_air_composition_circuit::VmAirCompositionCircuit;
 use super::wire::ProofKind;
 use crate::circuit::{limbs, use_counts_for_outputs};
+use crate::fixed_columns::MIN_LOG_SIZE;
 use crate::recorder::{ConstraintCircuit, Op};
 use crate::verifier_circuit::InputSource;
 
-const MIN_LOG_SIZE: u32 = 4;
 const RELATION_CHALLENGE_WORD_COUNT_U32: u32 = 8;
 
 /// Universal modes in which one fixed arithmetic-circuit anchor is active.

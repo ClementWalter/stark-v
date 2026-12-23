@@ -384,7 +384,12 @@ mod tests {
             &reference.circuit().arena(),
             reference.circuit().outputs(),
         );
-        let log_size = |rows: usize| rows.max(1).next_power_of_two().ilog2().max(4);
+        let log_size = |rows: usize| {
+            rows.max(1)
+                .next_power_of_two()
+                .ilog2()
+                .max(crate::fixed_columns::MIN_LOG_SIZE)
+        };
         assert_eq!(
             [
                 log_size(traces.qm31_mul.len()),

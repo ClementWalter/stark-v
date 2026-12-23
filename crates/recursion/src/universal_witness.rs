@@ -2968,7 +2968,7 @@ fn natural_log_size(rows: usize) -> u32 {
         .expect("supported witness row count fits u32")
         .next_power_of_two()
         .ilog2()
-        .max(4)
+        .max(crate::fixed_columns::MIN_LOG_SIZE)
 }
 
 fn recursion_pcs_profile(

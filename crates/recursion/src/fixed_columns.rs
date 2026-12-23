@@ -13,6 +13,11 @@ use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 
+/// A trace column must hold a full SIMD vector.
+pub(crate) const MIN_LOG_SIZE: u32 = stwo::prover::backend::simd::m31::LOG_N_LANES;
+/// The trace must fit on a canonical circle domain.
+pub(crate) const MAX_LOG_SIZE: u32 = stwo::core::poly::circle::MAX_CIRCLE_DOMAIN_LOG_SIZE;
+
 /// Columns of a fixed schedule in declaration order, zero-padded to `log_size`.
 ///
 /// # Panics

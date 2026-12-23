@@ -27,9 +27,7 @@ use super::transcript::{HashPurpose, RecordingTranscriptBackend, SpongeRow, Tran
 use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError};
 use super::transcript_program::VerifierTranscriptExecution;
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 /// Universal call layout derived from one VM plan and one recursion plan.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -27,9 +27,7 @@ use super::transcript_binding_air::{TranscriptCallPreprocessed, UniversalTranscr
 use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError};
 use super::transcript_program::{TranscriptEffect, VerifierTranscriptExecution};
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 /// Universal frame layout derived from the exact call preprocessing.
 #[derive(Clone, Debug, PartialEq, Eq)]

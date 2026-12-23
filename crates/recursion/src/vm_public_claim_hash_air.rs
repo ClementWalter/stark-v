@@ -30,9 +30,7 @@ use super::vm_public_claim::{
 };
 use super::vm_public_claim_input_air::VM_CLAIM_HASH_SCOPE;
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 /// Fixed sponge schedule derived from the trusted claim shape.
 #[derive(Clone, Debug, PartialEq, Eq)]

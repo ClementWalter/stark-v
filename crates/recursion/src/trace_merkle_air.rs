@@ -32,10 +32,8 @@ use super::query_position_air::{QueryPositionError, QueryPositionKind, QueryPosi
 use super::wire::MerklePathWire;
 use super::wire::ProofKind;
 use crate::MerklePathTable;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 use crate::merkle_path::{PathStep, push_path_step};
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 /// One leaf-hash step and the queried-value index absorbed by each sourced chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

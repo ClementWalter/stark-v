@@ -28,6 +28,7 @@ use super::control_air::{
     SEGMENT_VERIFIER_ID,
 };
 use super::fixed_columns::fixed_columns;
+use crate::fixed_columns::MIN_LOG_SIZE;
 use fri_merkle_anchor_dsl::FriMerkleAnchorFixedRow;
 use fri_merkle_leaf_dsl::{FriMerkleLeafFixedChunk, FriMerkleLeafFixedRow};
 use fri_merkle_node_dsl::FriMerkleNodeFixedRow;
@@ -42,8 +43,6 @@ use super::wire::ProofKind;
 use super::wire::{FriLayerWire, Qm31Wire};
 use crate::MerklePathTable;
 use crate::merkle_path::{PathStep, push_path_step};
-
-const MIN_LOG_SIZE: u32 = 4;
 
 /// One local-subtree node and the opening coordinates of its children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

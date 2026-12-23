@@ -32,9 +32,8 @@ use super::transcript_binding_air::{TranscriptCallPreprocessed, UniversalTranscr
 use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError, TranscriptWordSource};
 use super::transcript_program::VerifierTranscriptExecution;
 use super::wire::ProofKind;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 const PREPROCESSED_TREE: u32 = 0;
 /// Statement word that starts the recursion root.
 pub const RECURSION_ROOT_START: u32 = canonical_layout::JOB_RECURSION_ROOT_START as u32;

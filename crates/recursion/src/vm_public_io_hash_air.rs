@@ -33,9 +33,7 @@ use super::vm_public_claim::{
 };
 use super::vm_public_claim_input_air::{VM_PUBLIC_INPUT_KIND, VM_PUBLIC_OUTPUT_KIND};
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 /// Trusted two-lane sponge schedule for one claim capacity.
 #[derive(Clone, Debug, PartialEq, Eq)]

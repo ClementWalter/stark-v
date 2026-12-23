@@ -24,10 +24,8 @@ use super::vm_public_claim::{
     canonical_vm_public_claim_words,
 };
 use super::wire::ProofKind;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 use prover::public_data::PublicData;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 /// Scope consumed by the VM claim-to-statement semantic circuit.
 pub const VM_CLAIM_SEMANTICS_SCOPE: u32 = 0;

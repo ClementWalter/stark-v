@@ -33,10 +33,8 @@ use super::transcript_binding_air::TranscriptCallPreprocessed;
 use super::transcript_layout::TranscriptLayout;
 use super::transcript_payload_air::{CONSUME_ONCE, VerifierInputKind};
 use super::wire::ProofKind;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 use crate::universal_relations::UniversalRelations;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 pub const SEGMENT_STATEMENT_SCOPE: u32 = 0;
 pub const LEFT_STATEMENT_SCOPE: u32 = 1;

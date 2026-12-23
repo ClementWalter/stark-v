@@ -17,15 +17,13 @@ use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::circuit::use_counts_for_outputs;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 use crate::verifier_circuit::InputSource;
 
 use super::fixed_columns::fixed_columns;
 use super::statement::canonical_layout;
 use super::statement_semantics_circuit::{ProofKindSet, StatementSemanticsCircuit};
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 /// Fixed input-node ownership for one universal statement circuit id.
 #[derive(Clone, Debug, PartialEq, Eq)]

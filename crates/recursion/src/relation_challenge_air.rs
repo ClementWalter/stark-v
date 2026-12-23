@@ -27,14 +27,12 @@ use super::transcript::RecordingTranscriptBackend;
 use super::transcript_binding_air::UniversalTranscriptWitness;
 use super::transcript_program::VerifierTranscriptExecution;
 use super::wire::ProofKind;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 /// Relation-challenge words reserved for VM public LogUp arithmetic.
 pub const VM_PUBLIC_LOGUP_CHALLENGE_SCOPE: u32 = 0;
 /// Relation-challenge words reserved for inner AIR evaluation.
 pub const AIR_EVALUATION_CHALLENGE_SCOPE: u32 = 1;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 /// Trusted relation-challenge operations for all three verifier lanes.
 #[derive(Clone, Debug, PartialEq, Eq)]

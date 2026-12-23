@@ -23,9 +23,7 @@ use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::transcript_payload_air::VerifierInputKind;
 use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 const VM_ASSERTIONS: [VerifierStep; 2] = [
     VerifierStep::AssertVmSharedRelation,

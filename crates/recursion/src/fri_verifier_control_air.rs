@@ -27,8 +27,7 @@ use super::fri_verifier_input_air::FriVerifierRouteField;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::query_position_air::{QueryPositionKind, QueryPositionPreprocessed};
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
+use crate::fixed_columns::MIN_LOG_SIZE;
 
 /// One verifier plan and its fixed FRI circuit geometry.
 #[derive(Clone, Copy)]

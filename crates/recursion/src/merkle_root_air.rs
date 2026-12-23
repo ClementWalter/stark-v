@@ -24,9 +24,7 @@ use super::fixed_columns::fixed_columns;
 use super::protocol::{FixedProofShape, ProofShapeError, ValidatedPcsParameters};
 use super::transcript_payload_air::{RECURSION_ROOT_START, VerifierInputKind};
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 // The two 15-bit item spaces remain disjoint inside each 16-bit verifier lane.
 const VERIFIER_TREE_STRIDE: u32 = 1 << 16;

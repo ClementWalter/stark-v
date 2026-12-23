@@ -427,7 +427,7 @@ fn recursion_relations_are_declared_only_in_the_registry() {
 
 /// Facts that every hash, transcript and proof layout must agree on, each with
 /// the only file that may define it.
-const SHARED_CONSTANTS: [(&str, &str); 20] = [
+const SHARED_CONSTANTS: [(&str, &str); 22] = [
     ("COMMITMENT_TREE_COUNT", "recursion/src/kernel.rs"),
     ("COMMIT_HASH_DOMAIN", "air/src/instructions.rs"),
     ("DIGEST_WORDS", "air/src/poseidon2.rs"),
@@ -438,6 +438,8 @@ const SHARED_CONSTANTS: [(&str, &str); 20] = [
     ("FRI_QUERY_COUNT", "prover/src/security.rs"),
     ("LEAF_TAG", "prover/src/poseidon2_channel.rs"),
     ("M31_BITS", "recursion/src/protocol.rs"),
+    ("MAX_LOG_SIZE", "recursion/src/fixed_columns.rs"),
+    ("MIN_LOG_SIZE", "recursion/src/fixed_columns.rs"),
     ("PCS_POW_BITS", "prover/src/security.rs"),
     (
         "PUBLIC_INPUT_HASH_DOMAIN",

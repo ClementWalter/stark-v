@@ -22,15 +22,13 @@ use super::control_air::{
     SEGMENT_VERIFIER_ID,
 };
 use super::fixed_columns::fixed_columns;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 use query_bits_dsl::QueryBitsFixedRow;
 use query_mapping_dsl::QueryMappingFixedRow;
 
 use super::protocol::{FixedProofShape, M31_BITS, ProofShapeError, ValidatedPcsParameters};
 use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 /// Non-interchangeable uses of one transcript-derived query position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -20,9 +20,7 @@ use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::vm_air_composition_circuit::VmAirCompositionProfile;
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 /// Trusted universal AIR-composition control rows for fixed circuit profiles.
 #[derive(Clone, Debug, PartialEq, Eq)]
