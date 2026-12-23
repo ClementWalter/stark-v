@@ -377,7 +377,7 @@ fn is_canonical_word(word: BaseField) -> bool {
 }
 
 /// Whether all four words of `value` are below the field order.
-pub(crate) fn is_canonical(value: SecureField) -> bool {
+pub fn is_canonical(value: SecureField) -> bool {
     value.to_m31_array().into_iter().all(is_canonical_word)
 }
 

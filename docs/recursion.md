@@ -311,6 +311,9 @@ The finished system must preserve all of these properties:
 
 - The verifier schedule is derived from a trusted manifest and cannot be
   shortened or reordered by proof bytes.
+- The lengths and sizes that a proof states equal those of the AIR and the PCS
+  configuration. The native verifier checks them with `verify_stark`
+  ([airs.md](airs.md#shape-of-a-proof)) before STWO reads the proof.
 - Every wire integer and field word has one canonical encoding; inactive
   fixed-capacity slots are all zero.
 - The transcript absorbs the protocol, statement, PCS parameters, commitments,

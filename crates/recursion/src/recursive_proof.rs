@@ -10,7 +10,9 @@ use std::sync::Arc;
 
 use air::digest::{Digest8, ProtocolId, RecursionPreprocessedRoot};
 use num_traits::Zero;
+use prover::VerificationError;
 use prover::poseidon2_channel::{Poseidon2M31MerkleChannel, Poseidon2M31MerkleHasher};
+use prover::proof_shape::{ProofShapeError, check_canonical_hashes, is_canonical, verify_stark};
 use stwo::core::air::Components as CoreComponents;
 use stwo::core::channel::Channel;
 use stwo::core::fields::qm31::SecureField;
@@ -362,6 +364,14 @@ pub fn verify_recursion_proof(
     if proof.stark_proof.commitments.len() != 4 {
         return Err(RecursionProofError::CommitmentCountMismatch);
     }
+    // The transcript and the sums below accept only canonical words.
+    check_canonical_hashes(&proof.stark_proof).map_err(RecursionProofError::Shape)?;
+    let sums = proof.interaction_claim.claimed_sums.into_array();
+    if !sums.into_iter().all(is_canonical) {
+        return Err(RecursionProofError::Shape(ProofShapeError::NonCanonical {
+            field: "claimed sums",
+        }));
+    }
     if proof.stark_proof.commitments[0]
         != preprocessing
             .cached
@@ -447,13 +457,16 @@ pub fn verify_recursion_proof(
             "composition geometry differs from the generated roster",
         ));
     }
-    stwo::core::verifier::verify(
+    verify_stark(
         &components.verifiers(),
         &mut channel,
         &mut commitment_scheme,
         proof.stark_proof,
     )
-    .map_err(|error| RecursionProofError::Stwo(error.to_string()))?;
+    .map_err(|error| match error {
+        VerificationError::Shape(error) => RecursionProofError::Shape(error),
+        error => RecursionProofError::Stwo(error.to_string()),
+    })?;
     channel
         .finish()
         .map_err(|error| RecursionProofError::Transcript(error.to_string()))
@@ -570,6 +583,7 @@ pub enum RecursionProofError {
     GlobalRelationSum,
     Geometry(&'static str),
     Transcript(String),
+    Shape(ProofShapeError),
     Stwo(String),
 }
 
@@ -615,6 +629,7 @@ impl fmt::Display for RecursionProofError {
             Self::GlobalRelationSum => write!(formatter, "global relation sum is nonzero"),
             Self::Geometry(detail) => write!(formatter, "invalid recursion geometry: {detail}"),
             Self::Transcript(detail) => write!(formatter, "invalid recursion transcript: {detail}"),
+            Self::Shape(error) => write!(formatter, "recursion proof shape: {error}"),
             Self::Stwo(detail) => write!(formatter, "STWO proof error: {detail}"),
         }
     }
@@ -631,7 +646,7 @@ mod tests {
     use num_traits::One;
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
-    use stwo::core::fields::m31::BaseField;
+    use stwo::core::fields::m31::{BaseField, P};
     use stwo::prover::backend::Column;
 
     use super::*;
@@ -1195,6 +1210,39 @@ mod tests {
             composition_commitment,
         )
         .is_err();
+        let mut root_alias = proof.clone();
+        root_alias.stark_proof.0.commitments[1].0[0] += P;
+        let root_alias_rejected = matches!(
+            verify_recursion_proof(&profile, &preprocessing, protocol, &statement, root_alias),
+            Err(RecursionProofError::Shape(ProofShapeError::NonCanonical {
+                field: "hashes"
+            }))
+        );
+        let mut sum_alias = proof.clone();
+        sum_alias.interaction_claim.claimed_sums.control.0.0.0 += P;
+        let sum_alias_rejected = matches!(
+            verify_recursion_proof(&profile, &preprocessing, protocol, &statement, sum_alias),
+            Err(RecursionProofError::Shape(ProofShapeError::NonCanonical {
+                field: "claimed sums"
+            }))
+        );
+        let mut missing_sample = proof.clone();
+        missing_sample.stark_proof.0.sampled_values[1][0].pop();
+        let missing_sample_rejected = matches!(
+            verify_recursion_proof(
+                &profile,
+                &preprocessing,
+                protocol,
+                &statement,
+                missing_sample
+            ),
+            Err(RecursionProofError::Shape(ProofShapeError::ColumnCount {
+                field: "samples",
+                tree: 1,
+                column: 0,
+                ..
+            }))
+        );
         let mut sampled_value = proof;
         sampled_value.stark_proof.0.sampled_values[0][0][0] += SecureField::one();
         let sampled_value_rejected = verify_recursion_proof(
@@ -1227,9 +1275,12 @@ mod tests {
                 main_commitment_rejected,
                 interaction_commitment_rejected,
                 composition_commitment_rejected,
+                root_alias_rejected,
+                sum_alias_rejected,
+                missing_sample_rejected,
                 sampled_value_rejected,
             ],
-            [true; 20]
+            [true; 23]
         );
     }
 
