@@ -141,9 +141,11 @@ sources.
 - The host branches on integers. The fixed circuit uses presence masks and
   bounded limbs. `the_native_verifier_has_the_same_public_rules` and
   `native_and_recursive_segment_clock_limits_agree` compare the covered public
-  claims. Only the native check inspects padding in the last input word.
-  `a_root_over_malformed_input_words_is_rejected` exercises the outer check.
-  Adding a public rule requires a corresponding comparison case.
+  claims. The circuit bounds the gap between input and output to keep the
+  address sum below the field modulus. The native verifier compares integer
+  addresses directly. Only the native check inspects padding in the last input
+  word. `a_root_over_malformed_input_words_is_rejected` exercises the outer
+  check. Adding a public rule requires a corresponding comparison case.
 - [Continuation](../crates/continuation/src/lib.rs) checks adjacent segments.
   `statement.rs` and `statement_semantics_circuit.rs` express the typed and
   constrained folds. `every_valid_binary_body_case_satisfies_the_fold_circuit`

@@ -68,7 +68,7 @@ pub const PUBLIC_CHALLENGES: [u32; 4] = [
 
 /// Input words are contiguous at four-byte intervals.
 pub fn input_offset(index: u32) -> u32 {
-    index.saturating_mul(4)
+    index.saturating_mul(air::WORD_BYTES)
 }
 
 /// Each mandatory tuple belongs to the segment. Optional tuples also require

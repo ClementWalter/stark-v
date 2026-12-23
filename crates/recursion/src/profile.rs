@@ -83,10 +83,12 @@ pub const RECURSION_MAX_MERKLE_DEPTH: usize =
 /// Coefficients of the final polynomial.
 pub const LAST_LAYER_COEFFICIENT_COUNT: usize = 1 << FRI_LOG_LAST_LAYER_DEGREE_BOUND;
 
-/// Maximum public input coverage includes the length word and 4 KiB of data.
-pub const MAX_PUBLIC_INPUT_WORDS: u32 = 1025;
-/// Maximum public output coverage includes the length word and 4 KiB of data.
-pub const MAX_PUBLIC_OUTPUT_WORDS: u32 = 1025;
+/// Each public I/O vector holds a length word and up to 4 KiB of data.
+const PUBLIC_IO_WORDS: u32 = 1 + 4096 / air::WORD_BYTES;
+/// Input capacity including the length word.
+pub const MAX_PUBLIC_INPUT_WORDS: u32 = PUBLIC_IO_WORDS;
+/// Output capacity including the length word.
+pub const MAX_PUBLIC_OUTPUT_WORDS: u32 = PUBLIC_IO_WORDS;
 /// Exact canonical word count of the frozen VM public-claim capacity.
 ///
 /// The profile constructor checks this constant against the canonical claim

@@ -10,6 +10,7 @@ use core::fmt;
 
 use air::digest::M31Word;
 use air::trace::{ACCESS_SLOTS, MAX_SEGMENT_CLOCK};
+use air::{JUMP_ADDRESS_LIMIT, WORD_BYTES};
 use num_traits::Zero;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::SecureField;
@@ -457,20 +458,37 @@ fn constrain_input_byte_length(
     let has_data = flags.get(1).cloned().unwrap_or_else(|| constant(0));
     let raw_count = raw_u32(claim, claim_layout::INPUT_WORD_COUNT_START);
     let raw_length = raw_u32(claim, claim_layout::INPUT_LENGTH_START);
+    let (low, high) = constrain_word_padding(builder, gate, &has_data, raw_count, raw_length);
+    let padding = low + constant(2) * high;
+    let data_count = count - has_length_word;
+    builder.constrain(gate, length - constant(WORD_BYTES) * data_count + padding);
+}
+
+/// Both I/O vectors start with a length word. Only a data word can have padding.
+fn constrain_word_padding(
+    builder: &mut TrackedBuilder,
+    gate: &Rec,
+    has_data: &Rec,
+    raw_count: u32,
+    raw_length: u32,
+) -> (Rec, Rec) {
     let raw_padding = if raw_count <= 1 {
         0
     } else {
-        (raw_count - 1).wrapping_mul(4).wrapping_sub(raw_length)
+        (raw_count - 1)
+            .wrapping_mul(WORD_BYTES)
+            .wrapping_sub(raw_length)
     };
     let padding_low = builder.private(raw_padding & 1);
     let padding_high = builder.private((raw_padding >> 1) & 1);
     constrain_boolean(builder, gate, &padding_low);
     constrain_boolean(builder, gate, &padding_high);
     builder.constrain(gate, (constant(1) - has_data.clone()) * padding_low.clone());
-    builder.constrain(gate, (constant(1) - has_data) * padding_high.clone());
-    let padding = padding_low + constant(2) * padding_high;
-    let data_count = count - has_length_word;
-    builder.constrain(gate, length - constant(4) * data_count + padding);
+    builder.constrain(
+        gate,
+        (constant(1) - has_data.clone()) * padding_high.clone(),
+    );
+    (padding_low, padding_high)
 }
 
 fn constrain_output_header_and_addresses(
@@ -518,20 +536,8 @@ fn constrain_output_header_and_addresses(
     let has_data = flags.get(1).cloned().unwrap_or_else(|| constant(0));
     let raw_count = raw_u32(claim, claim_layout::output_word_count_start(shape));
     let raw_length = raw_u32(claim, claim_layout::OUTPUT_LENGTH_START);
-    let raw_padding = if raw_count <= 1 {
-        0
-    } else {
-        (raw_count - 1).wrapping_mul(4).wrapping_sub(raw_length)
-    };
-    let padding_low = builder.private(raw_padding & 1);
-    let padding_high = builder.private((raw_padding >> 1) & 1);
-    constrain_boolean(builder, gate, &padding_low);
-    constrain_boolean(builder, gate, &padding_high);
-    builder.constrain(gate, (constant(1) - has_data.clone()) * padding_low.clone());
-    builder.constrain(
-        gate,
-        (constant(1) - has_data.clone()) * padding_high.clone(),
-    );
+    let (padding_low, padding_high) =
+        constrain_word_padding(builder, gate, &has_data, raw_count, raw_length);
     builder.constrain(
         gate,
         (constant(1) - has_data.clone()) * output_length.clone(),
@@ -539,7 +545,7 @@ fn constrain_output_header_and_addresses(
     let padding = padding_low + constant(2) * padding_high;
     builder.constrain(
         gate,
-        has_data.clone() * (output_length - constant(4) * data_count + padding),
+        has_data.clone() * (output_length - constant(WORD_BYTES) * data_count + padding),
     );
 
     let data_address =
@@ -551,7 +557,7 @@ fn constrain_output_header_and_addresses(
             &(gate.clone() * flag.clone()),
             data_address.clone(),
             raw_data_address,
-            u32::try_from((index - 1) * 4).expect("output shape offset fits u32"),
+            u32::try_from((index - 1) * WORD_BYTES as usize).expect("output shape offset fits u32"),
             [
                 claim.value(claim_layout::output_slot_address_start(shape, index)),
                 claim.value(claim_layout::output_slot_address_start(shape, index) + 1),
@@ -569,7 +575,7 @@ fn constrain_io_layout(builder: &mut TrackedBuilder, gate: &Rec, claim: &BoundWo
     ];
     for start in starts {
         let bits = constrain_canonical_m31_u32(builder, gate, claim, start);
-        for bit in [0, 1, 30] {
+        for bit in [0, 1, ADDRESS_BITS] {
             constrain_zero(builder, gate, bits[bit].clone());
         }
     }
@@ -578,12 +584,14 @@ fn constrain_io_layout(builder: &mut TrackedBuilder, gate: &Rec, claim: &BoundWo
         builder,
         gate,
         compose_u32(claim, claim_layout::OUTPUT_DATA_ADDRESS_START),
-        output.clone() + constant(4),
+        output.clone() + constant(WORD_BYTES),
     );
 
-    let input_bytes = constant(4) * compose_u32(claim, claim_layout::INPUT_WORD_COUNT_START);
-    let raw_input_end = raw_u32(claim, starts[0])
-        .wrapping_add(raw_u32(claim, claim_layout::INPUT_WORD_COUNT_START).wrapping_mul(4));
+    let input_bytes =
+        constant(WORD_BYTES) * compose_u32(claim, claim_layout::INPUT_WORD_COUNT_START);
+    let raw_input_end = raw_u32(claim, starts[0]).wrapping_add(
+        raw_u32(claim, claim_layout::INPUT_WORD_COUNT_START).wrapping_mul(WORD_BYTES),
+    );
     let raw_gap = raw_u32(claim, starts[1]).wrapping_sub(raw_input_end);
     let gap = (0..IO_GAP_BITS).fold(constant(0), |sum, bit| {
         let value = builder.private((raw_gap >> bit) & 1);
@@ -595,10 +603,10 @@ fn constrain_io_layout(builder: &mut TrackedBuilder, gate: &Rec, claim: &BoundWo
 
 /// Width of the distance from the input to the output. An address below 2^30,
 /// the input and this distance add up to less than the field order.
-const IO_GAP_BITS: u32 = 29;
+const IO_GAP_BITS: u32 = JUMP_ADDRESS_LIMIT.ilog2() - 1;
 
 // The input fits in the remaining 2^29.
-const _: () = assert!(4 * crate::profile::MAX_PUBLIC_INPUT_WORDS < 1 << IO_GAP_BITS);
+const _: () = assert!(WORD_BYTES * crate::profile::MAX_PUBLIC_INPUT_WORDS < 1 << IO_GAP_BITS);
 
 fn constrain_relation_field_bounds(
     builder: &mut TrackedBuilder,
@@ -623,7 +631,7 @@ fn constrain_relation_field_bounds(
     // At 2^30 or above, the final program counter is a negative jump target.
     let final_pc_bits =
         constrain_canonical_m31_u32(builder, gate, claim, claim_layout::FINAL_PC_START);
-    constrain_zero(builder, gate, final_pc_bits[30].clone());
+    constrain_zero(builder, gate, final_pc_bits[ADDRESS_BITS].clone());
     constrain_io_layout(builder, gate, claim);
     for registers in [
         claim_layout::INITIAL_REGISTERS_START,
@@ -684,7 +692,10 @@ fn instruction_clock(timestamp_bits: &[Rec]) -> &[Rec] {
 
 const _: () = assert!(ACCESS_SLOTS.is_power_of_two());
 const _: () = assert!((MAX_SEGMENT_CLOCK + 1).is_power_of_two());
-const _: () = assert!(air::JUMP_ADDRESS_LIMIT == 1 << 30);
+const ADDRESS_BITS: usize = JUMP_ADDRESS_LIMIT.ilog2() as usize;
+const _: () = assert!(JUMP_ADDRESS_LIMIT.is_power_of_two());
+const _: () = assert!(ADDRESS_BITS + 1 == super::protocol::M31_BITS);
+const _: () = assert!(WORD_BYTES == 1 << 2);
 
 fn constrain_canonical_m31_u32(
     builder: &mut TrackedBuilder,
@@ -1124,10 +1135,17 @@ pub(crate) mod tests {
         assert_ne!(circuit(&claim, &statement).nonzero_output_count(), 0);
     }
 
-    /// Verdicts of this circuit, then of the native verifier. Only the zero
-    /// padding of the last input word is a native rule alone.
+    /// The fixed circuit bounds the gap. The native verifier checks input padding.
     #[rstest]
     #[case::honest(|_: &mut PublicData| {}, (true, true))]
+    #[case::largest_aligned_circuit_gap(
+        |data: &mut PublicData| set_output_gap(data, (1 << IO_GAP_BITS) - WORD_BYTES),
+        (true, true)
+    )]
+    #[case::native_only_layout(
+        |data: &mut PublicData| set_output_gap(data, 1 << IO_GAP_BITS),
+        (false, true)
+    )]
     #[case::late_register(
         |data: &mut PublicData| data.reg_last_clock[2] = access_timestamp(data.clock + 1, 0),
         (false, false)
@@ -1185,6 +1203,15 @@ pub(crate) mod tests {
             ),
             verdicts
         );
+    }
+
+    fn set_output_gap(data: &mut PublicData, gap: u32) {
+        let io = &mut data.io_entries;
+        let words = u32::try_from(io.input_words.len()).expect("fixture fits u32");
+        io.output_len_addr = io.input_len_addr + words * WORD_BYTES + gap;
+        io.output_data_addr = io.output_len_addr + WORD_BYTES;
+        io.output_words[0].addr = io.output_len_addr;
+        io.output_words[1].addr = io.output_data_addr;
     }
 
     /// The fixture claims three input words and two output words.

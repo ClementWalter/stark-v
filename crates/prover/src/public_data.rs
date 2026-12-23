@@ -54,12 +54,14 @@ impl IoEntries {
             return self.input_len == 0;
         };
         // Number of bytes used in the last word.
-        let tail = length % 4;
+        let tail = length % air::WORD_BYTES;
         let padding = match data.last() {
             Some(last) if tail != 0 => last >> (8 * tail),
             _ => 0,
         };
-        length == self.input_len && data.len() == length.div_ceil(4) as usize && padding == 0
+        length == self.input_len
+            && data.len() == length.div_ceil(air::WORD_BYTES) as usize
+            && padding == 0
     }
 }
 
