@@ -911,8 +911,6 @@ def mutate(
 ) -> int:
     sources = digest(root)
     done = resumed(report, sources)
-    asked = {fingerprint(mutation, sources) for mutation in selected}
-    others = [record for key, record in done.items() if key not in asked]
     results = []
     # The rules that need no proof first.
     for package in ("soundness", "lean_vm_core"):
@@ -948,11 +946,13 @@ def mutate(
                 LOGGER.info("%s: about %.0f minutes left", package, left)
             record = {"outcome": outcome, "sources": sources}
             record["fingerprint"] = fingerprint(mutation, sources)
-            results.append({**asdict(mutation), **asdict(run), **record})
+            record = {**asdict(mutation), **asdict(run), **record}
+            results.append(record)
+            done[record["fingerprint"]] = record
             # Written after each run, so an interrupted campaign keeps its outcomes.
             if report:
                 partial = report.with_suffix(".partial")
-                partial.write_text(json.dumps(others + results, indent=1))
+                partial.write_text(json.dumps(list(done.values()), indent=1))
                 partial.replace(report)
     tally = collections.Counter(record["outcome"] for record in results)
     LOGGER.info("%d rules: %s", len(results), dict(tally))

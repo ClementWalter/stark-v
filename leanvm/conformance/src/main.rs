@@ -112,6 +112,8 @@ fn main() {
     let [mode, root, case, threads, size] = args.as_slice() else {
         panic!("expected prove|verify|guest ROOT CASE THREADS SIZE");
     };
+    // With `BENCH_TRACING` set, the prover's stages go to the standard output as a tree (`tools/ab_times.py`).
+    bench_harness::init_tracing_from_env();
     TieredProver::set_num_threads(threads.parse().expect("thread count"));
     TieredProver::set_low_memory(false);
     TieredProver::init();
