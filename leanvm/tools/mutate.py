@@ -266,27 +266,22 @@ def fetches() -> Iterator[Mutation]:
             operands = list(table.fetch)
             operands[i] = table.only(table.fetch[neighbor], table.fetch[i])
             fetched = table.edit(fetch, f"bytecode(pc, tag, {', '.join(operands)}")
+            if table.fetch[i] in {"f_pc", "f_fp", "F"}:
+                # The program still checks the original operand. Change only the row's bus tuple.
+                fetched = Edit(
+                    LAYOUT,
+                    "tuple.iter().map(|&form| Form::declared(form)).collect()",
+                    "let mut forms: Vec<_> = tuple.iter().map(|&form| Form::declared(form)).collect();"
+                    f"if declared.opcode == {table.opcode} && tuple[0][0].coefficient == machine::separator::BYTECODE {{"
+                    f"forms[{4 + i}] = forms[{4 + neighbor}].clone(); }} forms",
+                )
             yield Mutation(
                 f"bytecode.{table.name}.operand_{i}",
-                (fetched, *fixed_slot(table.fetch[i])),
+                (fetched,),
                 case("bytecode::a_keccak_with", table.cases[i])
                 if table is KECCAK
                 else case("bytecode::a_row_with", f"{table.name}_{table.cases[i]}"),
             )
-
-
-def fixed_slot(operand: str) -> tuple[Edit, ...]:
-    """The slots the program's check would look up wrong in the mutated tuple, as
-    literals: it takes the first slot that holds a flag's column."""
-    f_pc = Edit(BYTECODE, "slot_of(OP_DEREF, machine::deref::F_PC)", "7")
-    f_fp = Edit(BYTECODE, "slot_of(OP_DEREF, machine::deref::F_FP)", "8")
-    # `f_fp, f_fp` holds no `f_pc`, and its first `f_fp` is the other flag's slot.
-    slots = {
-        "f_pc": (f_pc, f_fp),
-        "f_fp": (f_fp,),
-        "F": (Edit(BYTECODE, "slot_of(OP_KECCAK, KECCAK_FLAG_COL)", "14"),),
-    }
-    return slots.get(operand, ())
 
 
 def cells() -> Iterator[Mutation]:
