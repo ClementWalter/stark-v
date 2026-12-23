@@ -252,6 +252,8 @@ macro_rules! machine {
                     cnt_local: count = ctx.g_at(row.r3);
                     cnt_bc: count = ctx.g_at(row.bytecode_read);
                 }
+                program ones(f_pc[1..64], f_fp[1..64]) in 0..=0;
+                program ones(f_pc[0], f_fp[0]) in 0..=1;
                 emit state(g * pc, fp);
                 consume state(pc, fp);
                 access(cnt_bc) bytecode(pc, tag, o1, o2, o3, f_pc, f_fp);
@@ -352,6 +354,11 @@ macro_rules! machine {
                     cnt: [KECCAK_COUNTS] count = row.r.map(|count| ctx.g_at(count));
                     cnt_bc: count = ctx.g_at(row.bytecode_read);
                 }
+                program ones(F[KECCAK_FLAGS..64]) in 0..=0;
+                program ones(F[KECCAK_FLAG_STATE..KECCAK_FLAGS]) in 1..=1;
+                // An odd output requires the state mode.
+                program ones(F[KECCAK_FLAG_OUT_ODD], F[KECCAK_FLAG_TWO..KECCAK_FLAGS]) in 0..=1;
+                program ones(F[KECCAK_FLAG_IN_ODD], F[KECCAK_FLAG_VAL]) in 0..=1;
                 let in_odd = inw[KECCAK_FLAG_IN_ODD];
                 let out_odd = inw[KECCAK_FLAG_OUT_ODD];
                 let val = inw[KECCAK_FLAG_VAL];

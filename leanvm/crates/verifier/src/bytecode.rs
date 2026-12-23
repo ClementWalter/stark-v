@@ -155,7 +155,7 @@ const _: () = {
 };
 
 /// The bytecode slot holding column `column` of table `op`.
-const fn slot_of(op: usize, column: usize) -> usize {
+pub(crate) const fn slot_of(op: usize, column: usize) -> usize {
     let tuple = fetch(op);
     let mut slot = FIRST_PROGRAM_SLOT;
     loop {
@@ -170,10 +170,13 @@ const fn slot_of(op: usize, column: usize) -> usize {
     }
 }
 
-const DEREF_F_PC_SLOT: usize = slot_of(OP_DEREF, machine::deref::F_PC);
-const DEREF_F_FP_SLOT: usize = slot_of(OP_DEREF, machine::deref::F_FP);
-/// The bytecode slot of a `KECCAK`'s flag word: after the opcode and the ten offsets.
-pub const KECCAK_BYTECODE_FLAG_SLOT: usize = slot_of(OP_KECCAK, KECCAK_FLAG_COL);
+/// Gates on a row may depend on restrictions checked once on the program.
+pub(crate) fn accepts_operands(op: usize, slot: impl Fn(usize) -> u64) -> bool {
+    TABLES[op].conditions.iter().all(|rule| {
+        let ones: u32 = rule.bits.iter().map(|&(s, mask)| (slot(s) & mask).count_ones()).sum();
+        (rule.min..=rule.max).contains(&ones)
+    })
+}
 
 fn is_valid_encoding_of_a_leanisa_program(stacked_bytecode: &[u64]) -> bool {
     let n = stacked_bytecode.len() >> BUS_BITS;
@@ -195,11 +198,8 @@ fn is_valid_encoding_of_a_leanisa_program(stacked_bytecode: &[u64]) -> bool {
                 Some(_) => true,
             })
         };
-        // The tables assume these flags' values: no bus tuple checks them.
         match (0..N_TABLES).find(|&op| fits(op)) {
-            Some(OP_DEREF) => matches!((slot(DEREF_F_PC_SLOT), slot(DEREF_F_FP_SLOT)), (0, 0) | (1, 0) | (0, 1)),
-            Some(OP_KECCAK) => keccak_flags_are_valid(slot(KECCAK_BYTECODE_FLAG_SLOT)),
-            Some(_) => true,
+            Some(op) => accepts_operands(op, slot),
             None => false,
         }
     };
@@ -209,41 +209,34 @@ fn is_valid_encoding_of_a_leanisa_program(stacked_bytecode: &[u64]) -> bool {
         && (0..n).all(instruction)
 }
 
-/// A `KECCAK`'s flag operand, bit `k` its flag `k` (`g = x`): no bit from `KECCAK_FLAGS` on; exactly one write mode,
-/// the state, its first two cells or a placed write; the odd output layout only for the state; the value slots read
-/// on an even row.
-pub fn keccak_flags_are_valid(word: u64) -> bool {
-    let flag = |k: usize| word >> k & 1 == 1;
-    let modes = (word >> KECCAK_FLAG_PLACE).count_ones()
-        + u32::from(flag(KECCAK_FLAG_STATE))
-        + u32::from(flag(KECCAK_FLAG_TWO));
-    word >> KECCAK_FLAGS == 0
-        && modes == 1
-        && !(flag(KECCAK_FLAG_OUT_ODD) && !flag(KECCAK_FLAG_STATE))
-        && !(flag(KECCAK_FLAG_VAL) && flag(KECCAK_FLAG_IN_ODD))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::field::xorshift;
-    use crate::layout::OP_XOR;
     use crate::multilinear::multilinear_eval;
 
-    #[test]
-    fn evaluate_matches_the_fold() {
-        // Programs of XORs with random operands: distinct words, a repeated one (the opcode), zero slots, at the
-        // largest size zero blocks (slots 7 to 15), and points on both sides of the block split.
+    #[rstest::rstest]
+    fn evaluate_matches_the_fold(#[values(BUS_BITS, BUS_BITS + 3, BLOCK_LOG, BLOCK_LOG + 2)] variables: usize) {
+        // Random operands, repeated constants and zero padding exercise both sides of the block split.
         let mut next = xorshift(0x9E37_79B9_7F4A_7C15);
-        for variables in [BUS_BITS, BUS_BITS + 3, BLOCK_LOG, BLOCK_LOG + 2] {
-            let n = 1 << (variables - BUS_BITS);
-            let mut stacked_bytecode = vec![0u64; 1 << variables];
-            stacked_bytecode[3 * n..4 * n].fill(1 << OP_XOR);
-            stacked_bytecode[4 * n..7 * n].fill_with(&mut next);
-            let point: Vec<E> = (0..variables).map(|_| E::new(next(), next(), next())).collect();
-            let words: Vec<K> = stacked_bytecode.iter().map(|&word| K(word)).collect();
-            let bytecode = Bytecode::new(&stacked_bytecode).expect("a program");
-            assert_eq!(bytecode.evaluate(&point), multilinear_eval(&words, &point));
+        let n = 1 << (variables - BUS_BITS);
+        let mut stacked_bytecode = vec![0u64; 1 << variables];
+        for (slot, form) in fetch(0).iter().enumerate().skip(FIRST_PROGRAM_SLOT) {
+            let words = &mut stacked_bytecode[slot * n..][..n];
+            match *form {
+                [] => {}
+                [
+                    Term {
+                        monomial: [],
+                        coefficient,
+                    },
+                ] => words.fill(*coefficient),
+                _ => words.fill_with(&mut next),
+            }
         }
+        let point: Vec<E> = (0..variables).map(|_| E::new(next(), next(), next())).collect();
+        let words: Vec<K> = stacked_bytecode.iter().map(|&word| K(word)).collect();
+        let bytecode = Bytecode::new(&stacked_bytecode).expect("a program");
+        assert_eq!(bytecode.evaluate(&point), multilinear_eval(&words, &point));
     }
 }

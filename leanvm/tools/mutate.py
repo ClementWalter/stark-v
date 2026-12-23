@@ -620,32 +620,37 @@ def programs() -> Iterator[Mutation]:
     """What makes a bytecode a program: the gates and flags the tables take as bits."""
     flags, slot = "keccak_flags_no_mode_has", "a_slot_no_instruction_fills"
     unused = "None | Some([]) => slot(s) == 0"
-    for part, old, new, owner in (
-        ("modes", "&& modes == 1", "", case(flags, "state_and_two")),
+    for part, condition, owner in (
+        (
+            "modes",
+            "F[KECCAK_FLAG_STATE..KECCAK_FLAGS]) in 1..=1",
+            case(flags, "state_and_two"),
+        ),
         (
             "out_odd",
-            "&& !(flag(KECCAK_FLAG_OUT_ODD) && !flag(KECCAK_FLAG_STATE))",
-            "",
+            "F[KECCAK_FLAG_OUT_ODD], F[KECCAK_FLAG_TWO..KECCAK_FLAGS]) in 0..=1",
             case(flags, "odd_output_of_two"),
         ),
         (
             "val",
-            "&& !(flag(KECCAK_FLAG_VAL) && flag(KECCAK_FLAG_IN_ODD))",
-            "",
+            "F[KECCAK_FLAG_IN_ODD], F[KECCAK_FLAG_VAL]) in 0..=1",
             case(flags, "values_in_the_odd_layout"),
         ),
         (
             "high_bits",
-            "word >> KECCAK_FLAGS == 0",
-            "true",
-            case(flags, "first_bit_past_the_flags"),
+            "F[KECCAK_FLAGS..64]) in 0..=0",
+            case(flags, "state_and_a_bit_past_the_flags"),
         ),
         (
-            "deref",
-            "matches!((slot(DEREF_F_PC_SLOT), slot(DEREF_F_FP_SLOT)), (0, 0) | (1, 0) | (0, 1))",
-            "true",
-            "a_deref_of_two_modes",
+            "deref_high_bits",
+            "f_pc[1..64], f_fp[1..64]) in 0..=0",
+            case(slot, "deref(_fp)?_flag_that_is_no_bit"),
         ),
+        ("deref", "f_pc[0], f_fp[0]) in 0..=1", "a_deref_of_two_modes"),
+    ):
+        edit = Edit(MACHINE, f"program ones({condition};", "")
+        yield Mutation(f"program.{part}", (edit,), owner)
+    for part, old, new, owner in (
         (
             "leading_slots",
             "_ if s < FIRST_PROGRAM_SLOT => slot(s) == 0",

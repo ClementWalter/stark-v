@@ -25,7 +25,25 @@ mod ring_switch;
 mod transcript;
 mod whir;
 
-pub use bytecode::{Bytecode, KECCAK_BYTECODE_FLAG_SLOT, keccak_flags_are_valid};
+pub use bytecode::Bytecode;
+
+/// The pinned ISA encodes its flags in this declared operand.
+pub const KECCAK_BYTECODE_FLAG_SLOT: usize = bytecode::slot_of(layout::OP_KECCAK, layout::KECCAK_FLAG_COL);
+
+// The ISA supplies only the flag operand when checking this instruction.
+const _: () = {
+    let rules = layout::machine::TABLES[layout::OP_KECCAK].conditions;
+    let mut i = 0;
+    while i < rules.len() {
+        assert!(rules[i].bits.len() == 1 && rules[i].bits[0].0 == KECCAK_BYTECODE_FLAG_SLOT);
+        i += 1;
+    }
+};
+
+/// Check the pinned ISA's flag word against the declared program conditions.
+pub fn keccak_flags_are_valid(word: u64) -> bool {
+    bytecode::accepts_operands(layout::OP_KECCAK, |_| word)
+}
 pub use field::{E, K, clmul};
 pub use layout::{
     MAX_LOG_BYTECODE, MAX_LOG_MEMORY, MAX_STACKED_LOG, MAX_TABLE_LOG, MIN_LOG_MEMORY, MIN_STACKED_LOG, TAG,

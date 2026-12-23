@@ -64,6 +64,7 @@ fn a_deref_of_two_modes_is_refused() {
 
 #[rstest]
 #[case::deref_flag_that_is_no_bit(instruction(OP_DEREF, 7, 2))]
+#[case::deref_fp_flag_that_is_no_bit(instruction(OP_DEREF, 8, 1 << 63))]
 #[case::separator(instruction(OP_XOR, 0, 1))]
 #[case::address(instruction(OP_XOR, 1, 1))]
 #[case::count(instruction(OP_XOR, 2, 1))]
