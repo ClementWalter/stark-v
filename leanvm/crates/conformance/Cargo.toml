@@ -1,0 +1,26 @@
+[package]
+name = "conformance"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+isa.workspace = true
+lean_vm_core.workspace = true
+primitives.workspace = true
+rand.workspace = true
+reference_isa.workspace = true
+reference_lean_vm_core.workspace = true
+reference_primitives.workspace = true
+reference_verifier.workspace = true
+reference_zkdsl_compiler.workspace = true
+rstest.workspace = true
+syn.workspace = true
+toml.workspace = true
+tracing.workspace = true
+verifier.workspace = true
+zkdsl_compiler.workspace = true

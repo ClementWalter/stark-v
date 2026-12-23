@@ -1,6 +1,6 @@
 # Project execution ledger
 
-<!-- cspell:ignore leanvm -->
+<!-- cspell:ignore leanvm qkeccak -->
 
 This file is the canonical entry point for all unfinished project work. It is
 both the dependency-ordered implementation plan and the progress ledger. Design
@@ -1114,6 +1114,86 @@ Required work:
 Done when one expected complete-execution statement and one constant-size root
 proof verify the final supported execution, all planned capabilities above are
 proof-bound, and every published claim is reproducible.
+
+## leanVM declared in the AIR language
+
+The leanVM work is in `leanvm/`, a workspace of its own, and in two crates of
+the root workspace, `crates/air-syntax` and `crates/binary-air-macros`.
+[leanvm-dsl-assessment.md](leanvm-dsl-assessment.md) holds the design and
+[leanvm-machine.md](leanvm-machine.md) the declaration and what stays in Rust.
+The tasks here cover the declaration and the data the in-guest verifier reads.
+
+### `[done] LVM-001` Evidence that the guest follows the declaration
+
+Dependencies: the driver's `guest` mode and `leanvm/tools/guest_sensitivity.py`.
+
+Required work:
+
+1. `[done]` Run `compare.py guest` on the reference's build and on ours. Record
+   both bytecode digests and that all 188 constants are equal. Run on `22e2729`.
+2. `[done]` Run `guest_sensitivity.py` once with each of its two edits. Record
+   the constants each edit changed and that `machine.rs` came back. Run on
+   `22e2729`.
+3. `[done]` Run `leanvm/crates/conformance/tests/guest_literals.rs`. Run on
+   `22e2729`.
+
+Done when the three results are in the evidence log with their commands and the
+commit is pushed.
+
+### `[pending] LVM-002` Declare what the tables assume of the program
+
+Dependencies: none.
+
+Two facts about the public program are checked once on the bytecode and by no
+tuple. A DEREF sets at most one of its two flags. A KECCAK's flag word names
+exactly one write mode, the odd output layout only with the state, and the value
+slots only on an even input. The gated accesses of `machine.rs` are sound only
+because of them. They are Rust in `leanvm/crates/verifier/src/bytecode.rs`,
+beside a program shape that is already read from the declared tuples.
+
+Required work:
+
+1. `[pending]` Add a statement for a condition on a table's operands in the
+   program, and emit it as data.
+2. `[pending]` Check a program against that data in `bytecode.rs`, and remove
+   `keccak_flags_are_valid` and the DEREF case.
+3. `[pending]` Keep the bytecode check equal to the reference's on every 13-bit
+   flag word.
+
+Done when `bytecode.rs` states no rule of an instruction.
+
+### `[pending] LVM-003` A second table that rides a shared column or holds words
+
+Dependencies: none.
+
+`layout.rs` keeps functions that name KECCAK (`qkeccak_slot`, `keccak_column`,
+`spare_local`) and a match on the four extents, because the reference's crates
+import that interface unmodified. The compiler lets one shared column extend
+over a table and refuses any permutation but `keccak_f`. A machine with a second
+such table needs the carrier in the emitted column kind, those functions per
+table, and a reduction for its words. The pinned machine needs none of it.
+
+### `[pending] LVM-004` Literals and conventions the guest restates
+
+Dependencies: a conformance target other than the pinned commit.
+
+The guest is compiled unmodified, so seven numbers stay written in its source
+(the tuple's 16 slots and 4 bits, KECCAK's table number, 25 lanes and two bit
+counts, the three trees), and its own hashing code spells the KECCAK
+instruction's geometry in four expressions. A test compares each with the
+declaration. They were found by reading the constants and searching the rest of
+the source, so another may remain. The numbering of kappa sources, the codes of
+coordinate kinds and the order of the blocks (boundaries, then tables) are
+conventions of the reference's `aggregation` crate that `layout.rs` reproduces.
+Deriving them would change the guest's bytecode, which must equal the
+reference's today.
+
+### Known limits of the language
+
+These are compile errors, not silent behavior. A table's constraints fit one
+tuple, so a table has at most 15. A `let` cannot rebind a name. A static branch
+is one expression, and a statement cannot be conditional. Only columns that ride
+a slot of a shared column can be read by a word.
 
 ## Evidence log
 
@@ -2251,6 +2331,24 @@ including the compiler, count as handwritten.
 | Handwritten in prover         |     2,437 |     2,548 |   +111 |
 | Handwritten across all crates |    56,702 |    50,414 | −6,288 |
 | DSL across all crates         |     4,731 |     4,835 |   +104 |
+
+### `LVM-001` — 2026-12-23
+
+Run on `22e2729`:
+
+- `cargo test --release --locked -p conformance --test guest_literals` passed
+  its 20 cases.
+- `uv run leanvm/conformance/compare.py guest` with the reference's driver and
+  ours exited 0: the same bytecode, 67,108,864 bytes with SHA-256
+  `fb4c9bc27fb3dbc0e2163b65f8fed8dab263522182e47b754e428a343f93cef2`, and no
+  different constant among 188.
+- `uv run leanvm/tools/guest_sensitivity.py` exited 0. Swapping two count
+  columns of XOR changed one constant, `TERM_COL_A`, and the bytecode's digest
+  to `30e6e77968acd4f09dc0052eb267acb355f6043433ae38a608887dba4f8b6dc0`.
+- `uv run leanvm/tools/guest_sensitivity.py --edit accesses` exited 0. Swapping
+  two memory accesses changed `TERM_COL_A` and `TERM_COL_B`, and the digest to
+  `7feb525f74c50e702e27055491d264fe5e7cf4bff2aed37a87cedc6e860da199`.
+- Both runs reported the declaration restored.
 
 ## Project finish line
 

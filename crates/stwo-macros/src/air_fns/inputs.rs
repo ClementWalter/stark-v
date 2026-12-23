@@ -149,18 +149,16 @@ pub(super) fn expand(function: &mut AirFn) -> syn::Result<TokenStream> {
 mod tests {
     use super::*;
     use rstest::rstest;
-    use syn::parse::Parser;
 
     #[test]
     fn shared_lookup_declares_both_source_types() {
-        let mut function = super::super::parse_fn
-            .parse_str(
-                "fn test(x, m) {
+        let mut function = syn::parse_str::<AirFn>(
+            "fn test(x, m) {
                 consume(input!(m, Vm::Word | Child::Word { i: u32 } => { index: i })) r(x);
                 return x;
             }",
-            )
-            .unwrap();
+        )
+        .unwrap();
         let file: syn::File = syn::parse2(expand(&mut function).unwrap()).unwrap();
         let enums = file
             .items
@@ -175,14 +173,13 @@ mod tests {
 
     #[test]
     fn shared_mask_lowers_to_the_same_lookup_weight() {
-        let mut function = super::super::parse_fn
-            .parse_str(
-                "fn test(x, m, active) {
+        let mut function = syn::parse_str::<AirFn>(
+            "fn test(x, m, active) {
                 consume(active * input!(m, Vm::Word | Child::Word { i: u32 } => { index: i })) r(x);
                 return x;
             }",
-            )
-            .unwrap();
+        )
+        .unwrap();
         expand(&mut function).unwrap();
         let FnStmt::Relation {
             mult: Some(weight), ..
@@ -208,9 +205,9 @@ mod tests {
         "duplicate input variant"
     )]
     fn rejects_invalid_declarations(#[case] statement: &str, #[case] expected: &str) {
-        let mut function = super::super::parse_fn
-            .parse_str(&format!("fn test(x, m, n) {{ {statement} return x; }}"))
-            .expect("valid AIR function");
+        let mut function =
+            syn::parse_str::<AirFn>(&format!("fn test(x, m, n) {{ {statement} return x; }}"))
+                .expect("valid AIR function");
         assert!(
             expand(&mut function)
                 .unwrap_err()

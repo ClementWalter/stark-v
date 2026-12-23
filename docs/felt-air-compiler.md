@@ -25,6 +25,14 @@ the AIR, with the **maximum constraint degree as a compiler parameter**.
 
 ## What the compiler does
 
+This document describes the M31 backend. The field-independent `air-syntax`
+crate parses felt functions and shared statements and supplies substitution and
+constant index evaluation. Each backend controls loop expansion and interprets
+relation statements. In `stwo-macros`, `define_air_fns!` adds VM access
+statements and lowers the functions to M31, LogUp and STWO. The
+[leanVM backend](binary-air-dsl.md) uses the same statement syntax for its
+binary-field bus. The `define_air!` schema parser stays in `stwo-macros`.
+
 The program is felt-valued single-assignment code over the table's input
 columns. The compiler builds the expression DAG and decides, per node, whether
 it stays **inline** (a derived expression, free) or is **materialized** (a
@@ -66,9 +74,9 @@ for r in 0..14 {
 
 At `max_degree = 3` the compiler materializes the cells needed to stay within
 the constraint bound and derives the column layout, constraints, and witness
-fill together. The flattened table is generated output, not source. Every
-recursion-reachable AIR has the same single-source property, enforced by
-`crates/recursion/tests/air_dsl_guard.rs`.
+fill together. The flattened table is generated output, not source. Every AIR
+reachable from the M31 recursion roster has the same single-source property. The
+guard lives in `crates/recursion/tests/air_dsl_guard.rs`.
 
 ## Control flow: the calling convention is a LogUp relation
 
@@ -172,11 +180,11 @@ embedded component integration. Poseidon2 and every ordinary RV32IM opcode
 family use this path.
 
 Opcode and runner migration is complete. Every component reachable from either
-proof roster is authored directly through `define_air!` or `define_air_fns!`;
-the structural guard rejects a handwritten `FrameworkEval`, standalone
-`define_component_tables!`, or wrapper macro in an owner source. Remaining
-compiler work concerns reusable language features and measured cost, not a
-second component-authoring path.
+M31 proof roster is authored directly through `define_air!` or
+`define_air_fns!`; the structural guard rejects a handwritten `FrameworkEval`,
+standalone `define_component_tables!`, or wrapper macro in an owner source.
+Remaining compiler work concerns reusable language features and measured cost,
+not a second component-authoring path.
 
 ## Opcode AIR and runner path
 

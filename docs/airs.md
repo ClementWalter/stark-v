@@ -6,7 +6,11 @@
 
 ## Source of truth
 
-The active definition is split across these source files:
+The RV32IM backend uses M31, LogUp and STWO. Its felt functions share the
+`air-syntax` parser with the [binary AIR backend](binary-air-dsl.md). Column
+layout, witness generation and relation handling belong to each backend.
+
+The RV32IM definitions are split across these source files.
 
 - `crates/air/src/schema.rs` declares VM relations, preprocessed lookups, COMMIT
   and support tables, and every external felt-generated table through
@@ -237,9 +241,10 @@ only, so an instruction cannot come from a memory tree.
 ## Single-source requirement
 
 AIR, witness generation, column layout, and interaction-trace registration must
-come from the macro DSL. New components use `define_air!` or `define_air_fns!`.
-Handwritten `FrameworkEval` components, standalone `define_component_tables!`
-declarations, and wrapper macros that conceal either pattern are not accepted.
+come from the macro DSL. RV32IM components use `define_air!` or
+`define_air_fns!`. Handwritten `FrameworkEval` components, standalone
+`define_component_tables!` declarations, and wrapper macros that conceal either
+pattern are not accepted.
 
 Every AIR currently reachable from the recursion roster is authored directly
 through one of the two accepted macros, including the inner VM components. The

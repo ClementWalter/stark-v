@@ -11,14 +11,18 @@ words:
   - auipc
   - backpressure
   - BCHKS
+  - Benedikt
   - bgeu
   - bitmask
   - bitmaski
   - bltu
   - booleanity
+  - Bunz
   - bursty
+  - bytecodes
   - bytemuck
   - callees
+  - carryless
   - cfgs
   - circom
   - clippy
@@ -42,6 +46,7 @@ words:
   - doctest
   - doctests
   - doubleword
+  - Drow
   - dtolnay
   - ebreak
   - ecall
@@ -54,10 +59,13 @@ words:
   - filesz
   - fondeur
   - fracs
+  - frobenius
   - funct
   - futex
   - genericity
+  - getloadavg
   - globl
+  - gpow
   - groth
   - halfword
   - hashbrown
@@ -70,31 +78,41 @@ words:
   - inplace
   - insn
   - intermed
+  - interp
   - itertools
   - jalr
   - jemalloc
   - jemallocator
+  - Jrow
   - kakarot
   - keccak
+  - keccakt
   - kitem
+  - Krow
   - lateout
+  - leanisa
+  - leanvm
+  - limbwise
   - littleriscv
   - loadb
   - loadbu
   - loadh
   - loadhu
   - loadw
+  - lockfiles
   - logup
   - lowerer
   - Lowerer
   - madv
   - madvise
+  - memchan
   - memsz
   - mepc
   - merkle
   - mersenne
   - metavar
   - mimalloc
+  - mispaired
   - mispredictions
   - mmap
   - mmio
@@ -107,6 +125,7 @@ words:
   - mulhu
   - muli
   - mult
+  - multilinear
   - multiset
   - multisets
   - mults
@@ -123,16 +142,20 @@ words:
   - peekable
   - popcount
   - precomputation
+  - preimage
   - prek
   - println
   - pycache
+  - QKECCAK
   - readelf
+  - reconstructable
   - regs
   - remu
   - repr
   - revm
   - risc0
   - riscv
+  - RMFE
   - rngs
   - rodata
   - roundtrips
@@ -159,8 +182,10 @@ words:
   - smmalloc
   - smul
   - soundcalc
+  - sphincs
   - srai
   - srli
+  - Srow
   - starknet
   - starkv
   - storeb
@@ -169,6 +194,9 @@ words:
   - forgeable
   - strtab
   - stwo
+  - Succinct
+  - sumcheck
+  - summands
   - syscall
   - syscalls
   - subexpression
@@ -183,9 +211,15 @@ words:
   - transpiling
   - ttext
   - underflowed
+  - underflowing
   - ungated
   - unimp
+  - Uninit
   - unkeyed
+  - unmutated
+  - unprojected
+  - unraw
+  - unsuffixed
   - unvalidated
   - usize
   - vaddr
@@ -195,5 +229,9 @@ words:
   - worktrees
   - writeback
   - xlen
+  - xmss
   - xori
+  - xorshift
+  - Xrow
+  - zkdsl
   - zkvm

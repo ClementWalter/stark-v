@@ -53,6 +53,7 @@ mod inputs;
 
 use std::collections::HashMap;
 
+use air_syntax::{Extension, Function, Stmt, index_eval, substitute};
 use proc_macro::TokenStream;
 use proc_macro2::TokenStream as TokenStream2;
 use quote::{ToTokens, format_ident, quote};
@@ -82,57 +83,9 @@ fn to_pascal_case(s: &str) -> String {
 // Parsing
 // =============================================================================
 
-/// A function parameter: a scalar felt or a fixed-size array of felts.
-struct Param {
-    name: Ident,
-    size: Option<usize>,
-}
-
-/// One statement of a function body.
-enum FnStmt {
-    /// `let x = expr;` — any felt/array expression (including `map`, `sum`,
-    /// `update`, array literals, and calls).
-    Let { names: Vec<Ident>, value: Expr },
-    /// `assert lhs == rhs;`
-    Assert { lhs: Expr, rhs: Expr },
-    /// `for i in a..b { ... }` — unrolled at compile time.
-    For {
-        var: Ident,
-        start: usize,
-        end: usize,
-        body: Vec<FnStmt>,
-    },
-    /// `emit r(args);` / `consume r(args);` — a row's contribution to an
-    /// externally declared relation `r` (declared `relation r(arity);` at
-    /// the top of the macro). `emit` adds `+mult / combine(args)`, `consume`
-    /// adds `-mult / ...`, where `mult` defaults to `enabler` but may be
-    /// overridden by `emit(expr) r(args)` / `consume(expr) r(args)` for
-    /// flag-gated lookups (e.g. `consume(is_bitwise) bitwise(...)`). The
-    /// relation balances across the whole proof, like the per-function io
-    /// activation tuples.
-    Relation {
-        relation: Ident,
-        args: Vec<Expr>,
-        emit: bool,
-        /// Multiplicity expression; `None` means `enabler`.
-        mult: Option<Expr>,
-    },
-    /// `hint name = expr;` — a prover-chosen committed column, free in the
-    /// AIR (the body constrains it with `assert`s), filled by evaluating
-    /// `expr` concretely. Opcodes use this for witness columns that are not
-    /// in-row derivations (carries, sign decompositions, inverse markers).
-    Hint { name: Ident, expr: Expr },
-    /// `constrain expr;` — asserts `expr == 0` **without** the implicit
-    /// enabler gate that `assert` adds. For constraints already gated by an
-    /// opcode flag (e.g. `flag * carry * (1 - carry)`), where multiplying by
-    /// enabler too would breach the degree budget; the flag zeroes the
-    /// constraint on padding rows.
-    Constrain { expr: Expr },
-    /// A register or aligned-memory access resolved by the witness VM while
-    /// compiling to the standard memory and clock-range relations.
-    Access(Box<AccessStmt>),
-}
-
+/// A register or aligned-memory access resolved by the witness VM while
+/// compiling to the standard memory and clock-range relations.
+#[derive(Clone)]
 struct AccessStmt {
     kind: AccessKind,
     name: Ident,
@@ -166,13 +119,70 @@ impl AccessKind {
     }
 }
 
-struct AirFn {
-    inline: bool,
-    name: Ident,
-    params: Vec<Param>,
-    body: Vec<FnStmt>,
-    rets: Vec<Expr>,
+impl Extension for AccessStmt {
+    fn starts_with(keyword: &Ident) -> bool {
+        matches!(
+            keyword.to_string().as_str(),
+            "read_reg" | "write_reg" | "read_mem" | "write_mem" | "read_word" | "write_word"
+        )
+    }
+
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let keyword: Ident = input.parse()?;
+        let kind = match keyword.to_string().as_str() {
+            "read_reg" => AccessKind::ReadReg,
+            "write_reg" => AccessKind::WriteReg,
+            "read_mem" => AccessKind::ReadMem,
+            "write_mem" => AccessKind::WriteMem,
+            "read_word" => AccessKind::ReadWord,
+            "write_word" => AccessKind::WriteWord,
+            _ => unreachable!("matched access keyword"),
+        };
+        let name: Ident = input.parse()?;
+        let args_content;
+        parenthesized!(args_content in input);
+        let args: Vec<Expr> = args_content
+            .parse_terminated(Expr::parse, Token![,])?
+            .into_iter()
+            .collect();
+        input.parse::<Token![;]>()?;
+        let expected = usize::from(kind.is_dynamic()) + if kind.is_write() { 3 } else { 2 };
+        if args.len() != expected {
+            let signature = if kind.is_dynamic() {
+                "clock, address space, address[, next limbs]"
+            } else {
+                "clock, address[, next limbs]"
+            };
+            return Err(syn::Error::new_spanned(
+                keyword,
+                format!("access takes {expected} arguments: {signature}"),
+            ));
+        }
+        let address_index = usize::from(kind.is_dynamic()) + 1;
+        Ok(AccessStmt {
+            kind,
+            name,
+            clock: args[0].clone(),
+            addr_space: kind.is_dynamic().then(|| args[1].clone()),
+            addr: args[address_index].clone(),
+            next: args.get(address_index + 1).cloned(),
+        })
+    }
+
+    fn map_exprs(&self, rewrite: &mut dyn FnMut(&Expr) -> Expr) -> Self {
+        AccessStmt {
+            kind: self.kind,
+            name: self.name.clone(),
+            clock: rewrite(&self.clock),
+            addr_space: self.addr_space.as_ref().map(&mut *rewrite),
+            addr: rewrite(&self.addr),
+            next: self.next.as_ref().map(rewrite),
+        }
+    }
 }
+
+type FnStmt = Stmt<AccessStmt>;
+type AirFn = Function<AccessStmt>;
 
 struct AirFnsInput {
     max_degree: usize,
@@ -443,9 +453,9 @@ impl Parse for AirFnsInput {
             relations.push((name, arity.base10_parse()?));
         }
 
-        let mut fns = Vec::new();
+        let mut fns: Vec<AirFn> = Vec::new();
         while !input.is_empty() {
-            fns.push(parse_fn(input)?);
+            fns.push(input.parse()?);
         }
         // A standalone harness closes its own chain; an embedded table joins
         // the shared memory argument.
@@ -488,382 +498,6 @@ fn reject_handwritten_accesses(body: &[FnStmt]) -> syn::Result<()> {
         }
     }
     Ok(())
-}
-
-fn parse_fn(input: ParseStream) -> syn::Result<AirFn> {
-    let inline = input
-        .cursor()
-        .ident()
-        .is_some_and(|(ident, _)| ident == "inline");
-    if inline {
-        input.parse::<Ident>()?;
-    }
-    input.parse::<Token![fn]>()?;
-    let name: Ident = input.parse()?;
-    let params_content;
-    parenthesized!(params_content in input);
-    let mut params = Vec::new();
-    while !params_content.is_empty() {
-        params.push(parse_param(&params_content)?);
-        if params_content.peek(Token![,]) {
-            params_content.parse::<Token![,]>()?;
-        }
-    }
-
-    let body_content;
-    braced!(body_content in input);
-    let (body, rets) = parse_block(&body_content, true)?;
-    let rets =
-        rets.ok_or_else(|| syn::Error::new(name.span(), "function body must end with `return`"))?;
-    Ok(AirFn {
-        inline,
-        name,
-        params,
-        body,
-        rets,
-    })
-}
-
-fn parse_param(input: ParseStream) -> syn::Result<Param> {
-    let name: Ident = input.parse()?;
-    let size = if input.peek(Token![:]) {
-        input.parse::<Token![:]>()?;
-        parse_param_type(input)?
-    } else if input.peek(syn::token::Bracket) {
-        let size_content;
-        bracketed!(size_content in input);
-        let lit: syn::LitInt = size_content.parse()?;
-        Some(lit.base10_parse()?)
-    } else {
-        None
-    };
-    Ok(Param { name, size })
-}
-
-fn parse_param_type(input: ParseStream) -> syn::Result<Option<usize>> {
-    if input.peek(syn::token::Bracket) {
-        let array_content;
-        bracketed!(array_content in input);
-        parse_felt_keyword(&array_content)?;
-        array_content.parse::<Token![;]>()?;
-        let lit: syn::LitInt = array_content.parse()?;
-        return Ok(Some(lit.base10_parse()?));
-    }
-
-    parse_felt_keyword(input)?;
-    Ok(None)
-}
-
-fn parse_felt_keyword(input: ParseStream) -> syn::Result<()> {
-    let keyword: Ident = input.parse()?;
-    if keyword == "felt" {
-        Ok(())
-    } else {
-        Err(syn::Error::new(
-            keyword.span(),
-            "expected `felt` or `[felt; N]`",
-        ))
-    }
-}
-
-/// Parse a statement block; `allow_return` only for the function's top
-/// level (loops cannot return).
-fn parse_block(
-    input: ParseStream,
-    allow_return: bool,
-) -> syn::Result<(Vec<FnStmt>, Option<Vec<Expr>>)> {
-    let mut body = Vec::new();
-    let mut rets = None;
-    while !input.is_empty() {
-        if input.peek(Token![let]) {
-            input.parse::<Token![let]>()?;
-            let names: Vec<Ident> = if input.peek(syn::token::Paren) {
-                let tuple;
-                parenthesized!(tuple in input);
-                let names: Punctuated<Ident, Token![,]> =
-                    tuple.parse_terminated(Ident::parse, Token![,])?;
-                names.into_iter().collect()
-            } else {
-                vec![input.parse()?]
-            };
-            input.parse::<Token![=]>()?;
-            let value: Expr = input.parse()?;
-            input.parse::<Token![;]>()?;
-            body.push(FnStmt::Let { names, value });
-        } else if input.peek(Token![for]) {
-            input.parse::<Token![for]>()?;
-            let var: Ident = input.parse()?;
-            input.parse::<Token![in]>()?;
-            let start: syn::LitInt = input.parse()?;
-            input.parse::<Token![..]>()?;
-            let end: syn::LitInt = input.parse()?;
-            let loop_content;
-            braced!(loop_content in input);
-            let (loop_body, loop_rets) = parse_block(&loop_content, false)?;
-            debug_assert!(loop_rets.is_none());
-            body.push(FnStmt::For {
-                var,
-                start: start.base10_parse()?,
-                end: end.base10_parse()?,
-                body: loop_body,
-            });
-        } else if input.peek(Ident) && input.cursor().ident().is_some_and(|(i, _)| i == "assert") {
-            input.parse::<Ident>()?;
-            // `lhs == rhs` parses as one equality expression.
-            let comparison: Expr = input.parse()?;
-            input.parse::<Token![;]>()?;
-            let Expr::Binary(binary) = comparison else {
-                return Err(syn::Error::new_spanned(
-                    comparison,
-                    "assert takes `lhs == rhs`",
-                ));
-            };
-            if !matches!(binary.op, syn::BinOp::Eq(_)) {
-                return Err(syn::Error::new_spanned(binary, "assert takes `lhs == rhs`"));
-            }
-            body.push(FnStmt::Assert {
-                lhs: *binary.left,
-                rhs: *binary.right,
-            });
-        } else if input.peek(Ident) && input.cursor().ident().is_some_and(|(i, _)| i == "hint") {
-            input.parse::<Ident>()?;
-            let name: Ident = input.parse()?;
-            input.parse::<Token![=]>()?;
-            let expr: Expr = input.parse()?;
-            input.parse::<Token![;]>()?;
-            body.push(FnStmt::Hint { name, expr });
-        } else if input.peek(Ident)
-            && input
-                .cursor()
-                .ident()
-                .is_some_and(|(i, _)| i == "constrain")
-        {
-            input.parse::<Ident>()?;
-            let expr: Expr = input.parse()?;
-            input.parse::<Token![;]>()?;
-            body.push(FnStmt::Constrain { expr });
-        } else if input.peek(Ident)
-            && input
-                .cursor()
-                .ident()
-                .is_some_and(|(i, _)| i == "emit" || i == "consume")
-        {
-            let keyword: Ident = input.parse()?;
-            let emit = keyword == "emit";
-            // Optional multiplicity: `emit(expr) r(args)` / `consume(expr) r(args)`.
-            let mult = if input.peek(syn::token::Paren) {
-                let mult_content;
-                parenthesized!(mult_content in input);
-                Some(mult_content.parse::<Expr>()?)
-            } else {
-                None
-            };
-            let relation: Ident = input.parse()?;
-            let args_content;
-            parenthesized!(args_content in input);
-            let args: Punctuated<Expr, Token![,]> =
-                args_content.parse_terminated(Expr::parse, Token![,])?;
-            input.parse::<Token![;]>()?;
-            body.push(FnStmt::Relation {
-                relation,
-                args: args.into_iter().collect(),
-                emit,
-                mult,
-            });
-        } else if input.peek(Ident)
-            && input.cursor().ident().is_some_and(|(ident, _)| {
-                matches!(
-                    ident.to_string().as_str(),
-                    "read_reg"
-                        | "write_reg"
-                        | "read_mem"
-                        | "write_mem"
-                        | "read_word"
-                        | "write_word"
-                )
-            })
-        {
-            let keyword: Ident = input.parse()?;
-            let kind = match keyword.to_string().as_str() {
-                "read_reg" => AccessKind::ReadReg,
-                "write_reg" => AccessKind::WriteReg,
-                "read_mem" => AccessKind::ReadMem,
-                "write_mem" => AccessKind::WriteMem,
-                "read_word" => AccessKind::ReadWord,
-                "write_word" => AccessKind::WriteWord,
-                _ => unreachable!("matched access keyword"),
-            };
-            let name: Ident = input.parse()?;
-            let args_content;
-            parenthesized!(args_content in input);
-            let args: Vec<Expr> = args_content
-                .parse_terminated(Expr::parse, Token![,])?
-                .into_iter()
-                .collect();
-            input.parse::<Token![;]>()?;
-            let expected = usize::from(kind.is_dynamic()) + if kind.is_write() { 3 } else { 2 };
-            if args.len() != expected {
-                let signature = if kind.is_dynamic() {
-                    "clock, address space, address[, next limbs]"
-                } else {
-                    "clock, address[, next limbs]"
-                };
-                return Err(syn::Error::new_spanned(
-                    keyword,
-                    format!("access takes {expected} arguments: {signature}"),
-                ));
-            }
-            let address_index = usize::from(kind.is_dynamic()) + 1;
-            body.push(FnStmt::Access(Box::new(AccessStmt {
-                kind,
-                name,
-                clock: args[0].clone(),
-                addr_space: kind.is_dynamic().then(|| args[1].clone()),
-                addr: args[address_index].clone(),
-                next: args.get(address_index + 1).cloned(),
-            })));
-        } else if allow_return && input.peek(Token![return]) {
-            input.parse::<Token![return]>()?;
-            let exprs: Vec<Expr> = if input.peek(syn::token::Paren) {
-                let tuple;
-                parenthesized!(tuple in input);
-                let exprs: Punctuated<Expr, Token![,]> =
-                    tuple.parse_terminated(Expr::parse, Token![,])?;
-                exprs.into_iter().collect()
-            } else {
-                vec![input.parse()?]
-            };
-            input.parse::<Token![;]>()?;
-            if !input.is_empty() {
-                return Err(syn::Error::new(
-                    input.span(),
-                    "return must be the last statement",
-                ));
-            }
-            rets = Some(exprs);
-        } else {
-            return Err(syn::Error::new(
-                input.span(),
-                "expected a felt-function statement or `return`",
-            ));
-        }
-    }
-    Ok((body, rets))
-}
-
-// =============================================================================
-// Compile-time expression utilities
-// =============================================================================
-
-/// Substitute a loop variable with an integer literal, everywhere — index
-/// positions and `constant(...)` arguments included.
-fn substitute(expr: &Expr, var: &Ident, value: usize) -> Expr {
-    struct Substituter<'a> {
-        var: &'a Ident,
-        value: usize,
-    }
-    impl syn::visit_mut::VisitMut for Substituter<'_> {
-        fn visit_expr_mut(&mut self, expr: &mut Expr) {
-            if let Expr::Path(path) = expr
-                && path.path.is_ident(self.var)
-            {
-                let lit = syn::LitInt::new(&self.value.to_string(), self.var.span());
-                *expr = syn::parse_quote!(#lit);
-                return;
-            }
-            syn::visit_mut::visit_expr_mut(self, expr);
-        }
-    }
-    let mut expr = expr.clone();
-    syn::visit_mut::VisitMut::visit_expr_mut(&mut Substituter { var, value }, &mut expr);
-    expr
-}
-
-fn substitute_stmt(stmt: &FnStmt, var: &Ident, value: usize) -> FnStmt {
-    match stmt {
-        FnStmt::Let { names, value: v } => FnStmt::Let {
-            names: names.clone(),
-            value: substitute(v, var, value),
-        },
-        FnStmt::Assert { lhs, rhs } => FnStmt::Assert {
-            lhs: substitute(lhs, var, value),
-            rhs: substitute(rhs, var, value),
-        },
-        FnStmt::For {
-            var: inner,
-            start,
-            end,
-            body,
-        } => FnStmt::For {
-            var: inner.clone(),
-            start: *start,
-            end: *end,
-            body: body
-                .iter()
-                .map(|s| substitute_stmt(s, var, value))
-                .collect(),
-        },
-        FnStmt::Relation {
-            relation,
-            args,
-            emit,
-            mult,
-        } => FnStmt::Relation {
-            relation: relation.clone(),
-            args: args.iter().map(|a| substitute(a, var, value)).collect(),
-            emit: *emit,
-            mult: mult.as_ref().map(|m| substitute(m, var, value)),
-        },
-        FnStmt::Hint { name, expr } => FnStmt::Hint {
-            name: name.clone(),
-            expr: substitute(expr, var, value),
-        },
-        FnStmt::Constrain { expr } => FnStmt::Constrain {
-            expr: substitute(expr, var, value),
-        },
-        FnStmt::Access(access) => FnStmt::Access(Box::new(AccessStmt {
-            kind: access.kind,
-            name: access.name.clone(),
-            clock: substitute(&access.clock, var, value),
-            addr_space: access
-                .addr_space
-                .as_ref()
-                .map(|expr| substitute(expr, var, value)),
-            addr: substitute(&access.addr, var, value),
-            next: access
-                .next
-                .as_ref()
-                .map(|expr| substitute(expr, var, value)),
-        })),
-    }
-}
-
-/// Evaluate a compile-time index expression: integer arithmetic including
-/// division and remainder (separate from the field-constant folder, where
-/// `/` would be wrong).
-fn index_eval(expr: &Expr) -> syn::Result<usize> {
-    let err = || syn::Error::new_spanned(expr, "expected a constant index expression");
-    match expr {
-        Expr::Lit(lit) => match &lit.lit {
-            syn::Lit::Int(int) => Ok(int.base10_parse()?),
-            _ => Err(err()),
-        },
-        Expr::Binary(binary) => {
-            let left = index_eval(&binary.left)?;
-            let right = index_eval(&binary.right)?;
-            match binary.op {
-                syn::BinOp::Add(_) => Ok(left + right),
-                syn::BinOp::Sub(_) => left.checked_sub(right).ok_or_else(err),
-                syn::BinOp::Mul(_) => Ok(left * right),
-                syn::BinOp::Div(_) => Ok(left / right),
-                syn::BinOp::Rem(_) => Ok(left % right),
-                _ => Err(err()),
-            }
-        }
-        Expr::Paren(paren) => index_eval(&paren.expr),
-        Expr::Group(group) => index_eval(&group.expr),
-        _ => Err(err()),
-    }
 }
 
 // =============================================================================
@@ -1943,7 +1577,7 @@ impl Lowerer<'_> {
                 };
                 local.insert(param.name.to_string(), value);
             }
-            let body = clone_body(&inline_fn.body);
+            let body = inline_fn.body.clone();
             let rets = inline_fn.rets.clone();
             self.lower_block(&body, &mut local, budget)?;
             let rets = rets
@@ -2548,10 +2182,8 @@ impl Lowerer<'_> {
                     body,
                 } => {
                     for value in *start..*end {
-                        let unrolled: Vec<FnStmt> = body
-                            .iter()
-                            .map(|s| substitute_stmt(s, var, value))
-                            .collect();
+                        let unrolled: Vec<FnStmt> =
+                            body.iter().map(|s| s.substitute(var, value)).collect();
                         self.lower_block(&unrolled, scope, budget)?;
                     }
                 }
@@ -2589,7 +2221,7 @@ impl Lowerer<'_> {
                     let (lowered, _) = self.lower(expr, scope, self.max_degree)?;
                     self.raw_constraints.push(lowered);
                 }
-                FnStmt::Access(access) => {
+                FnStmt::Backend(access) => {
                     self.lower_access(access, scope, budget)?;
                 }
             }
@@ -2683,56 +2315,6 @@ fn bind_rets(names: &[Ident], rets: Vec<Value>, error: syn::Error) -> syn::Resul
         return Ok(rets);
     }
     Err(error)
-}
-
-fn clone_body(body: &[FnStmt]) -> Vec<FnStmt> {
-    body.iter()
-        .map(|stmt| match stmt {
-            FnStmt::Let { names, value } => FnStmt::Let {
-                names: names.clone(),
-                value: value.clone(),
-            },
-            FnStmt::Assert { lhs, rhs } => FnStmt::Assert {
-                lhs: lhs.clone(),
-                rhs: rhs.clone(),
-            },
-            FnStmt::For {
-                var,
-                start,
-                end,
-                body,
-            } => FnStmt::For {
-                var: var.clone(),
-                start: *start,
-                end: *end,
-                body: clone_body(body),
-            },
-            FnStmt::Relation {
-                relation,
-                args,
-                emit,
-                mult,
-            } => FnStmt::Relation {
-                relation: relation.clone(),
-                args: args.clone(),
-                emit: *emit,
-                mult: mult.clone(),
-            },
-            FnStmt::Hint { name, expr } => FnStmt::Hint {
-                name: name.clone(),
-                expr: expr.clone(),
-            },
-            FnStmt::Constrain { expr } => FnStmt::Constrain { expr: expr.clone() },
-            FnStmt::Access(access) => FnStmt::Access(Box::new(AccessStmt {
-                kind: access.kind,
-                name: access.name.clone(),
-                clock: access.clock.clone(),
-                addr_space: access.addr_space.clone(),
-                addr: access.addr.clone(),
-                next: access.next.clone(),
-            })),
-        })
-        .collect()
 }
 
 /// A lowered table-backed function, ready for backend generation.
@@ -3252,25 +2834,7 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
     let inline_fns: HashMap<String, AirFn> = fns
         .iter()
         .filter(|f| f.inline)
-        .map(|f| {
-            (
-                f.name.to_string(),
-                AirFn {
-                    inline: true,
-                    name: f.name.clone(),
-                    params: f
-                        .params
-                        .iter()
-                        .map(|p| Param {
-                            name: p.name.clone(),
-                            size: p.size,
-                        })
-                        .collect(),
-                    body: clone_body(&f.body),
-                    rets: f.rets.clone(),
-                },
-            )
-        })
+        .map(|f| (f.name.to_string(), f.clone()))
         .collect();
 
     // Lower in declaration order: calls reference earlier functions, so

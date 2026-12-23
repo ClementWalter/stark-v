@@ -1,0 +1,18 @@
+[package]
+name = "leanvm-conformance"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+aggregation.workspace = true
+allocator.workspace = true
+bench_harness.workspace = true
+dispatch.workspace = true
+lean_da.workspace = true
+lean_sphincs.workspace = true
+lean_xmss.workspace = true
+verifier.workspace = true
+
+[lints]
+workspace = true
