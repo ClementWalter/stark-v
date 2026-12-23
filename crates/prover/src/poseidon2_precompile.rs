@@ -37,7 +37,10 @@ type B = SimdBackend;
 
 /// Returns the DSL table's natural power-of-two trace size.
 pub fn poseidon2_precompile_log_size(rows: usize) -> u32 {
-    rows.max(1).next_power_of_two().ilog2().max(4)
+    rows.max(1)
+        .next_power_of_two()
+        .ilog2()
+        .max(stwo::prover::backend::simd::m31::LOG_N_LANES)
 }
 
 /// Public main-trace shape of one standalone Poseidon2 instance.

@@ -1410,6 +1410,11 @@ pub(crate) fn generate_prover_columns(opcode: &OpcodeDef) -> syn::Result<proc_ma
             /// One secure interaction column per batch in the table's lookup block.
             pub const LOOKUP_BATCHES: usize = #lookup_batches;
 
+            /// Emit named witness columns in the same order as the evaluator's masks.
+            pub fn into_ordered_columns(self) -> Vec<T> {
+                vec![#(self.#flat_fields),*]
+            }
+
             /// Column names as strings (for debug printing).
             pub const NAMES: &'static [&'static str] = &[
                 #(#field_names),*
@@ -1615,8 +1620,7 @@ pub(crate) fn generate_table(opcode: &OpcodeDef) -> proc_macro2::TokenStream {
             }
 
             /// Convert table to trace columns, padding to power of 2.
-            /// Always produces columns with minimum log_size of 4 (16 rows),
-            /// even for empty tables.
+            /// Empty tables still occupy one SIMD vector.
             ///
             /// Consumes self since the table is no longer needed after trace generation.
             pub fn into_witness(
@@ -1627,7 +1631,8 @@ pub(crate) fn generate_table(opcode: &OpcodeDef) -> proc_macro2::TokenStream {
                 stwo::prover::poly::BitReversedOrder,
             >> {
                 let len = self.len() as u32;
-                let log_size = len.next_power_of_two().ilog2().max(4);
+                let log_size = len.next_power_of_two().ilog2()
+                    .max(stwo::prover::backend::simd::m31::LOG_N_LANES);
                 self.into_witness_with_log_size(log_size)
                     .expect("the natural trace log size contains every row")
             }
@@ -1650,7 +1655,7 @@ pub(crate) fn generate_table(opcode: &OpcodeDef) -> proc_macro2::TokenStream {
                 use stwo::prover::poly::circle::CircleEvaluation;
 
                 let padded_len = 1_u32.checked_shl(log_size)?;
-                if log_size < 4 || self.len() > padded_len as usize {
+                if log_size < stwo::prover::backend::simd::m31::LOG_N_LANES || self.len() > padded_len as usize {
                     return None;
                 }
                 let columns = self.into_columns();

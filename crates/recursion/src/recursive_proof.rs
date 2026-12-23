@@ -361,7 +361,7 @@ pub fn verify_recursion_proof(
     if proof.stark_proof.config != config {
         return Err(RecursionProofError::PcsConfigMismatch);
     }
-    if proof.stark_proof.commitments.len() != 4 {
+    if proof.stark_proof.commitments.len() != crate::kernel::COMMITMENT_TREE_COUNT {
         return Err(RecursionProofError::CommitmentCountMismatch);
     }
     // The transcript and the sums below accept only canonical words.

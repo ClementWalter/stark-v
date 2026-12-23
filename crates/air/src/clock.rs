@@ -8,7 +8,9 @@
 //! generate them transparently while tracing real accesses.
 
 use simd::AlignedVec;
+use stwo::prover::backend::simd::m31::LOG_N_LANES;
 
+use crate::trace::prover_columns::ClockUpdateColumns;
 use crate::trace::{Access, Tracer, access_timestamp};
 
 /// Columnar storage for synthetic clock catch-up rows.
@@ -100,8 +102,7 @@ impl ClockGapTable {
     }
 
     /// Consumes the table and returns columns in canonical order.
-    /// Order matches the generated `ClockUpdateColumns` layout, pinned by
-    /// `tests/clock_layout.rs`.
+    /// Named fields let the AIR choose their physical order.
     pub fn into_columns(self) -> Vec<AlignedVec<u32>> {
         let len = self.len();
         let mut enabler = AlignedVec::with_capacity(len);
@@ -123,22 +124,22 @@ impl ClockGapTable {
             value_3.push((val >> 24) & 0xFF);
         }
 
-        vec![
+        ClockUpdateColumns {
             enabler,
-            self.addr_space,
-            self.addr,
-            self.clock_prev,
+            addr_space: self.addr_space,
+            addr: self.addr,
+            clock_prev: self.clock_prev,
             clock_prev_high,
             value_0,
             value_1,
             value_2,
             value_3,
-        ]
+        }
+        .into_ordered_columns()
     }
 
     /// Convert table to trace columns, padding to power of 2.
-    /// Always produces columns with minimum log_size of 4 (16 rows),
-    /// even for empty tables.
+    /// Empty tables still occupy one SIMD vector.
     pub fn into_witness(
         self,
     ) -> Vec<
@@ -149,7 +150,7 @@ impl ClockGapTable {
         >,
     > {
         let len = self.len() as u32;
-        let log_size = len.next_power_of_two().ilog2().max(4);
+        let log_size = len.next_power_of_two().ilog2().max(LOG_N_LANES);
         self.into_witness_with_log_size(log_size)
             .expect("the natural clock trace log size contains every row")
     }
@@ -175,7 +176,7 @@ impl ClockGapTable {
         use stwo::prover::poly::circle::CircleEvaluation;
 
         let padded_len = 1_u32.checked_shl(log_size)?;
-        if log_size < 4 || self.len() > padded_len as usize {
+        if log_size < LOG_N_LANES || self.len() > padded_len as usize {
             return None;
         }
         let columns = self.into_columns();
