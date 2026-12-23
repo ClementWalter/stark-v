@@ -1,12 +1,9 @@
 //! Checked adaptation of one split VM and Poseidon2 segment proof into a leaf.
 //!
-//! STWO compresses duplicate query positions, shared Merkle siblings, and FRI
-//! coset values in its ordinary proof. The prover auxiliary data retains the
-//! authenticated expansion maps. This module consumes those maps once and
-//! emits the independent raw-query slots required by the recursion AIR.
+//! Checks the runner boundary, job, and shared relation sum around the two
+//! constituent proofs. `stark_openings` expands the proofs themselves.
 
 use core::fmt;
-use std::collections::BTreeSet;
 
 use air::digest::{Digest8, IoDigest, M31Word, MemoryDigest, ProgramDigest};
 use num_traits::Zero;
@@ -14,21 +11,17 @@ use prover::poseidon2_channel::{Poseidon2M31Hash, Poseidon2M31MerkleHasher};
 use prover::poseidon2_precompile::Poseidon2PrecompileProof;
 use prover::public_data::{PublicData, RunClaimError};
 use prover::{Proof, SegmentProof};
-use stwo::core::pcs::utils::prepare_preprocessed_query_positions;
-use stwo::core::vcs_lifted::verifier::LOG_PACKED_LEAF_SIZE;
 
 use crate::profile::{
-    FRI_QUERY_COUNT, FrozenProtocolProfile, MAX_FRI_FOLD_WIDTH, POSEIDON2_COMPONENT_LOG_SIZE,
-    POSEIDON2_FRI_LAYER_COUNT, POSEIDON2_MAX_MERKLE_DEPTH, POSEIDON2_QUERY_VALUE_COUNT,
-    POSEIDON2_SAMPLED_VALUE_COUNT, POSEIDON2_TRACE_PATH_COUNT, Poseidon2ProofWire,
-    VM_FRI_LAYER_COUNT, VM_MAX_MERKLE_DEPTH, VM_PUBLIC_CLAIM_WORD_COUNT, VmProofWire,
-    vm_component_log_sizes,
+    FrozenProtocolProfile, POSEIDON2_COMPONENT_LOG_SIZE, Poseidon2ProofWire,
+    VM_PUBLIC_CLAIM_WORD_COUNT, VmProofWire, vm_component_log_sizes,
 };
+use crate::stark_openings::{StarkOpeningError, StarkOpeningLayout, StarkOpeningSource};
 use crate::statement::{EdgeClaim, ExecutedSpan, JobContext, MachineState, SpanStatement};
 use crate::vm_public_claim::{
     VmPublicClaimError, canonical_vm_public_claim_words, public_input_digest, public_output_digest,
 };
-use crate::wire::{FriLayerWire, FriQueryWire, MerklePathWire, Qm31Wire, WireError};
+use crate::wire::Qm31Wire;
 
 /// Runner-owned facts retained before proving consumes a segment result.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -168,11 +161,8 @@ pub(crate) fn adapt_over_any_preprocessing(
             })?;
     let statement = segment_statement(profile, &proof.vm.public_data, metadata, job)?;
     let fixed_proof = adapt_vm_stark_proof(profile, &proof.vm, proof.joint_interaction.pow_nonce)?;
-    let shape = &profile.manifest().manifest().vm_proof_shape;
-    fixed_proof.validate_against_shape(shape)?;
     let poseidon2_proof =
         adapt_poseidon2_stark_proof(profile, &proof.poseidon2, proof.joint_interaction.pow_nonce)?;
-    poseidon2_proof.validate_against_shape(profile.poseidon2_proof_shape())?;
     let shared_relation_sum = proof.vm.interaction_claim.shared_relation_sum;
     if !(shared_relation_sum + proof.poseidon2.interaction_claim.claimed_sum).is_zero() {
         return Err(SegmentLeafError::SharedRelationMismatch);
@@ -263,82 +253,32 @@ fn adapt_vm_stark_proof(
     proof: &Proof<Poseidon2M31MerkleHasher>,
     interaction_pow: u64,
 ) -> Result<Box<VmProofWire>, SegmentLeafError> {
-    let stark = &proof.stark_proof;
-    let aux = proof
-        .stark_aux
-        .as_ref()
-        .ok_or(SegmentLeafError::MissingProverAuxiliaryData)?;
-    let manifest = profile.manifest();
-    let expected_config = manifest.vm_pcs().config();
-    if stark.config != expected_config {
-        return Err(SegmentLeafError::PcsConfigMismatch);
-    }
     if proof.claim.component_log_sizes() != vm_component_log_sizes() {
         return Err(SegmentLeafError::ComponentLogSizeMismatch);
     }
-    validate_proof_topology(profile, proof)?;
-
-    let commitments = stark
-        .commitments
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(index, hash)| proof_digest("trace commitment", index, hash))
-        .collect::<Result<Vec<_>, _>>()?
-        .try_into()
-        .map_err(|values: Vec<Digest8>| count_mismatch("trace commitments", 4, values.len()))?;
-    let claimed_sums = proof
-        .interaction_claim
-        .claimed_sum
-        .component_values()
-        .map(Qm31Wire::from);
-    let sampled_values = stark
-        .sampled_values
-        .iter()
-        .flatten()
-        .flatten()
-        .copied()
-        .map(Qm31Wire::from)
-        .collect::<Vec<_>>()
-        .try_into()
-        .map_err(|values: Vec<Qm31Wire>| {
-            count_mismatch(
-                "sampled values",
-                profile.vm_program().sample_coordinates().len(),
-                values.len(),
-            )
-        })?;
-
-    let raw_queries = &aux.unsorted_query_locations;
-    let sorted_queries = BTreeSet::from_iter(raw_queries.iter().copied())
-        .into_iter()
-        .collect::<Vec<_>>();
-    let queried_values = expand_queried_values(profile, proof, raw_queries, &sorted_queries)?;
-    let trace_paths = expand_trace_paths(profile, proof, raw_queries, &sorted_queries)?;
-    let fri_layers = expand_fri_layers(profile, proof, raw_queries)?;
-    let last_layer_coefficients = stark
-        .fri_proof
-        .last_layer_poly
-        .iter()
-        .copied()
-        .map(Qm31Wire::from)
-        .collect::<Vec<_>>()
-        .try_into()
-        .map_err(|values: Vec<Qm31Wire>| {
-            count_mismatch("last-layer coefficients", 1, values.len())
-        })?;
-
-    Ok(Box::new(VmProofWire {
-        commitments,
-        claimed_sums,
-        sampled_values,
-        queried_values,
-        trace_paths,
-        fri_layers,
-        last_layer_coefficients,
+    StarkOpeningLayout {
+        config: profile.manifest().vm_pcs().config(),
+        program: profile.vm_program(),
+        shape: &profile.manifest().manifest().vm_proof_shape,
+    }
+    .expand(StarkOpeningSource {
+        stark: &proof.stark_proof,
+        aux: proof
+            .stark_aux
+            .as_ref()
+            .ok_or(SegmentLeafError::MissingProverAuxiliaryData)?,
+        interaction_log_sizes: &proof.interaction_claim.log_sizes,
+        claimed_sums: proof
+            .interaction_claim
+            .claimed_sum
+            .component_values()
+            .map(Qm31Wire::from),
         interaction_pow,
-        pcs_pow: stark.proof_of_work,
-    }))
+    })
+    .map_err(|error| SegmentLeafError::Openings {
+        constituent: "VM",
+        error,
+    })
 }
 
 #[inline(never)]
@@ -347,720 +287,28 @@ fn adapt_poseidon2_stark_proof(
     proof: &Poseidon2PrecompileProof<Poseidon2M31MerkleHasher>,
     interaction_pow: u64,
 ) -> Result<Box<Poseidon2ProofWire>, SegmentLeafError> {
-    let stark = &proof.stark_proof;
-    let aux = proof
-        .stark_aux
-        .as_ref()
-        .ok_or(SegmentLeafError::MissingProverAuxiliaryData)?;
-    if stark.config != profile.manifest().vm_pcs().config() {
-        return Err(SegmentLeafError::PcsConfigMismatch);
-    }
     if proof.claim.log_size != POSEIDON2_COMPONENT_LOG_SIZE {
         return Err(SegmentLeafError::ComponentLogSizeMismatch);
     }
-    validate_poseidon2_proof_topology(profile, proof)?;
-
-    let commitments = stark
-        .commitments
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(index, hash)| proof_digest("Poseidon2 trace commitment", index, hash))
-        .collect::<Result<Vec<_>, _>>()?
-        .try_into()
-        .map_err(|values: Vec<Digest8>| count_mismatch("trace commitments", 4, values.len()))?;
-    let claimed_sums = [Qm31Wire::from(proof.interaction_claim.claimed_sum)];
-    let sampled_values = stark
-        .sampled_values
-        .iter()
-        .flatten()
-        .flatten()
-        .copied()
-        .map(Qm31Wire::from)
-        .collect::<Vec<_>>()
-        .try_into()
-        .map_err(|values: Vec<Qm31Wire>| {
-            count_mismatch(
-                "Poseidon2 sampled values",
-                POSEIDON2_SAMPLED_VALUE_COUNT,
-                values.len(),
-            )
-        })?;
-
-    let raw_queries = &aux.unsorted_query_locations;
-    let sorted_queries = BTreeSet::from_iter(raw_queries.iter().copied())
-        .into_iter()
-        .collect::<Vec<_>>();
-    let queried_values = expand_poseidon2_queried_values(proof, raw_queries, &sorted_queries)?;
-    let trace_paths = expand_poseidon2_trace_paths(profile, proof, raw_queries, &sorted_queries)?;
-    let fri_layers = expand_poseidon2_fri_layers(profile, proof, raw_queries)?;
-    let last_layer_coefficients = stark
-        .fri_proof
-        .last_layer_poly
-        .iter()
-        .copied()
-        .map(Qm31Wire::from)
-        .collect::<Vec<_>>()
-        .try_into()
-        .map_err(|values: Vec<Qm31Wire>| {
-            count_mismatch("Poseidon2 last-layer coefficients", 1, values.len())
-        })?;
-
-    Ok(Box::new(Poseidon2ProofWire {
-        commitments,
-        claimed_sums,
-        sampled_values,
-        queried_values,
-        trace_paths,
-        fri_layers,
-        last_layer_coefficients,
+    StarkOpeningLayout {
+        config: profile.manifest().vm_pcs().config(),
+        program: profile.poseidon2_program(),
+        shape: profile.poseidon2_proof_shape(),
+    }
+    .expand(StarkOpeningSource {
+        stark: &proof.stark_proof,
+        aux: proof
+            .stark_aux
+            .as_ref()
+            .ok_or(SegmentLeafError::MissingProverAuxiliaryData)?,
+        interaction_log_sizes: &proof.interaction_claim.log_sizes,
+        claimed_sums: [Qm31Wire::from(proof.interaction_claim.claimed_sum)],
         interaction_pow,
-        pcs_pow: stark.proof_of_work,
-    }))
-}
-
-fn validate_poseidon2_proof_topology(
-    profile: &FrozenProtocolProfile,
-    proof: &Poseidon2PrecompileProof<Poseidon2M31MerkleHasher>,
-) -> Result<(), SegmentLeafError> {
-    let stark = &proof.stark_proof;
-    let aux = proof
-        .stark_aux
-        .as_ref()
-        .ok_or(SegmentLeafError::MissingProverAuxiliaryData)?;
-    validate_count("Poseidon2 trace commitments", 4, stark.commitments.len())?;
-    validate_count(
-        "Poseidon2 trace decommitments",
-        4,
-        stark.decommitments.len(),
-    )?;
-    validate_count(
-        "Poseidon2 trace auxiliary trees",
-        4,
-        aux.trace_decommitment.len(),
-    )?;
-    validate_count(
-        "Poseidon2 queried-value trees",
-        4,
-        stark.queried_values.len(),
-    )?;
-    validate_count(
-        "Poseidon2 sampled-value trees",
-        4,
-        stark.sampled_values.len(),
-    )?;
-    validate_count(
-        "Poseidon2 raw queries",
-        FRI_QUERY_COUNT,
-        aux.unsorted_query_locations.len(),
-    )?;
-    let lifting_log_size = profile.poseidon2_proof_shape().tree_heights[3].as_u32();
-    let query_bound =
-        1_usize
-            .checked_shl(lifting_log_size)
-            .ok_or(SegmentLeafError::ArithmeticOverflow {
-                field: "Poseidon2 query domain size",
-            })?;
-    if let Some((query, raw)) = aux
-        .unsorted_query_locations
-        .iter()
-        .copied()
-        .enumerate()
-        .find(|(_, raw)| *raw >= query_bound)
-    {
-        return Err(SegmentLeafError::RawQueryOutOfRange {
-            query,
-            raw,
-            bound: query_bound,
-        });
-    }
-    let expected_logs = profile.poseidon2_program().column_log_sizes();
-    for tree in 0..expected_logs.len() {
-        validate_count(
-            "Poseidon2 queried-value columns",
-            expected_logs[tree].len(),
-            stark.queried_values[tree].len(),
-        )?;
-        validate_count(
-            "Poseidon2 sampled-value columns",
-            expected_logs[tree].len(),
-            stark.sampled_values[tree].len(),
-        )?;
-    }
-    if proof.interaction_claim.log_sizes != expected_logs[2] {
-        return Err(SegmentLeafError::InteractionLogSizeMismatch);
-    }
-    let expected_sample_counts = expected_poseidon2_sample_counts(profile);
-    for (tree, tree_counts) in expected_sample_counts.iter().enumerate() {
-        for (column, expected) in tree_counts.iter().copied().enumerate() {
-            let actual = stark.sampled_values[tree][column].len();
-            if actual != expected {
-                return Err(SegmentLeafError::SampleTopologyMismatch {
-                    tree,
-                    column,
-                    expected,
-                    actual,
-                });
-            }
-        }
-    }
-    validate_count(
-        "Poseidon2 FRI layers",
-        POSEIDON2_FRI_LAYER_COUNT,
-        1 + stark.fri_proof.inner_layers.len(),
-    )?;
-    validate_count(
-        "Poseidon2 FRI auxiliary layers",
-        POSEIDON2_FRI_LAYER_COUNT,
-        1 + aux.fri.inner_layers.len(),
-    )?;
-    Ok(())
-}
-
-fn expected_poseidon2_sample_counts(profile: &FrozenProtocolProfile) -> Vec<Vec<usize>> {
-    let mut counts = profile
-        .poseidon2_program()
-        .column_log_sizes()
-        .iter()
-        .map(|tree| vec![0; tree.len()])
-        .collect::<Vec<_>>();
-    for coordinate in profile.poseidon2_program().sample_coordinates() {
-        counts[coordinate.tree][coordinate.column] =
-            counts[coordinate.tree][coordinate.column].max(coordinate.point + 1);
-    }
-    counts
-}
-
-fn validate_proof_topology(
-    profile: &FrozenProtocolProfile,
-    proof: &Proof<Poseidon2M31MerkleHasher>,
-) -> Result<(), SegmentLeafError> {
-    let stark = &proof.stark_proof;
-    let aux = proof
-        .stark_aux
-        .as_ref()
-        .ok_or(SegmentLeafError::MissingProverAuxiliaryData)?;
-    validate_count("trace commitments", 4, stark.commitments.len())?;
-    validate_count("trace decommitments", 4, stark.decommitments.len())?;
-    validate_count("trace auxiliary trees", 4, aux.trace_decommitment.len())?;
-    validate_count("queried-value trees", 4, stark.queried_values.len())?;
-    validate_count("sampled-value trees", 4, stark.sampled_values.len())?;
-    validate_count(
-        "raw queries",
-        FRI_QUERY_COUNT,
-        aux.unsorted_query_locations.len(),
-    )?;
-    let query_bound = 1_usize
-        .checked_shl(profile.vm_layout().lifting_log_size())
-        .ok_or(SegmentLeafError::ArithmeticOverflow {
-            field: "query domain size",
-        })?;
-    if let Some((query, raw)) = aux
-        .unsorted_query_locations
-        .iter()
-        .copied()
-        .enumerate()
-        .find(|(_, raw)| *raw >= query_bound)
-    {
-        return Err(SegmentLeafError::RawQueryOutOfRange {
-            query,
-            raw,
-            bound: query_bound,
-        });
-    }
-    let expected_logs = profile.vm_program().column_log_sizes();
-    for tree in 0..expected_logs.len() {
-        validate_count(
-            "queried-value columns",
-            expected_logs[tree].len(),
-            stark.queried_values[tree].len(),
-        )?;
-        validate_count(
-            "sampled-value columns",
-            expected_logs[tree].len(),
-            stark.sampled_values[tree].len(),
-        )?;
-    }
-    let expected_interaction_logs = &expected_logs[2];
-    if proof.interaction_claim.log_sizes != *expected_interaction_logs {
-        return Err(SegmentLeafError::InteractionLogSizeMismatch);
-    }
-    let expected_sample_counts = expected_sample_counts(profile);
-    for (tree, tree_counts) in expected_sample_counts.iter().enumerate() {
-        for (column, expected) in tree_counts.iter().copied().enumerate() {
-            let actual = stark.sampled_values[tree][column].len();
-            if actual != expected {
-                return Err(SegmentLeafError::SampleTopologyMismatch {
-                    tree,
-                    column,
-                    expected,
-                    actual,
-                });
-            }
-        }
-    }
-    validate_count(
-        "FRI layers",
-        VM_FRI_LAYER_COUNT,
-        1 + stark.fri_proof.inner_layers.len(),
-    )?;
-    validate_count(
-        "FRI auxiliary layers",
-        VM_FRI_LAYER_COUNT,
-        1 + aux.fri.inner_layers.len(),
-    )?;
-    Ok(())
-}
-
-fn expected_sample_counts(profile: &FrozenProtocolProfile) -> Vec<Vec<usize>> {
-    let mut counts = profile
-        .vm_program()
-        .column_log_sizes()
-        .iter()
-        .map(|tree| vec![0; tree.len()])
-        .collect::<Vec<_>>();
-    for coordinate in profile.vm_program().sample_coordinates() {
-        counts[coordinate.tree][coordinate.column] =
-            counts[coordinate.tree][coordinate.column].max(coordinate.point + 1);
-    }
-    counts
-}
-
-#[inline(never)]
-fn expand_poseidon2_queried_values(
-    proof: &Poseidon2PrecompileProof<Poseidon2M31MerkleHasher>,
-    raw_queries: &[usize],
-    sorted_queries: &[usize],
-) -> Result<Box<[M31Word; POSEIDON2_QUERY_VALUE_COUNT]>, SegmentLeafError> {
-    let mut values = Vec::with_capacity(POSEIDON2_QUERY_VALUE_COUNT);
-    for tree in 0..proof.stark_proof.queried_values.len() {
-        for column in &proof.stark_proof.queried_values[tree] {
-            validate_count(
-                "Poseidon2 queried values per column",
-                sorted_queries.len(),
-                column.len(),
-            )?;
-            for &raw in raw_queries {
-                let index = sorted_queries.binary_search(&raw).map_err(|_| {
-                    SegmentLeafError::QueryPositionMissing {
-                        phase: "Poseidon2 trace values",
-                        tree_or_layer: tree,
-                        position: raw,
-                    }
-                })?;
-                values.push(M31Word::from(column[index]));
-            }
-        }
-    }
-    values
-        .into_boxed_slice()
-        .try_into()
-        .map_err(|values: Box<[M31Word]>| {
-            count_mismatch(
-                "expanded Poseidon2 queried values",
-                POSEIDON2_QUERY_VALUE_COUNT,
-                values.len(),
-            )
-        })
-}
-
-#[inline(never)]
-fn expand_poseidon2_trace_paths(
-    profile: &FrozenProtocolProfile,
-    proof: &Poseidon2PrecompileProof<Poseidon2M31MerkleHasher>,
-    raw_queries: &[usize],
-    sorted_queries: &[usize],
-) -> Result<
-    Box<[MerklePathWire<POSEIDON2_MAX_MERKLE_DEPTH>; POSEIDON2_TRACE_PATH_COUNT]>,
-    SegmentLeafError,
-> {
-    let aux = proof
-        .stark_aux
-        .as_ref()
-        .ok_or(SegmentLeafError::MissingProverAuxiliaryData)?;
-    let mut paths = Vec::with_capacity(POSEIDON2_TRACE_PATH_COUNT);
-    for tree in 0..aux.trace_decommitment.len() {
-        if profile.poseidon2_proof_shape().tree_heights[tree] == M31Word::ZERO {
-            continue;
-        }
-        for &raw in raw_queries {
-            if sorted_queries.binary_search(&raw).is_err() {
-                return Err(SegmentLeafError::QueryPositionMissing {
-                    phase: "Poseidon2 trace path",
-                    tree_or_layer: tree,
-                    position: raw,
-                });
-            }
-            paths.push(expand_merkle_path(
-                "Poseidon2 trace path",
-                tree,
-                raw,
-                0,
-                &aux.trace_decommitment[tree].all_node_values,
-            )?);
-        }
-    }
-    paths.into_boxed_slice().try_into().map_err(
-        |paths: Box<[MerklePathWire<POSEIDON2_MAX_MERKLE_DEPTH>]>| {
-            count_mismatch(
-                "expanded Poseidon2 trace paths",
-                POSEIDON2_TRACE_PATH_COUNT,
-                paths.len(),
-            )
-        },
-    )
-}
-
-#[inline(never)]
-fn expand_poseidon2_fri_layers(
-    profile: &FrozenProtocolProfile,
-    proof: &Poseidon2PrecompileProof<Poseidon2M31MerkleHasher>,
-    raw_queries: &[usize],
-) -> Result<
-    Box<
-        [FriLayerWire<FRI_QUERY_COUNT, MAX_FRI_FOLD_WIDTH, POSEIDON2_MAX_MERKLE_DEPTH>;
-            POSEIDON2_FRI_LAYER_COUNT],
-    >,
-    SegmentLeafError,
-> {
-    let aux = proof
-        .stark_aux
-        .as_ref()
-        .ok_or(SegmentLeafError::MissingProverAuxiliaryData)?;
-    let shape = profile.poseidon2_proof_shape();
-    let mut layers = Vec::with_capacity(POSEIDON2_FRI_LAYER_COUNT);
-    let mut folded = 0_u32;
-    for layer in 0..POSEIDON2_FRI_LAYER_COUNT {
-        let (layer_proof, layer_aux) = if layer == 0 {
-            (
-                &proof.stark_proof.fri_proof.first_layer,
-                &aux.fri.first_layer,
-            )
-        } else {
-            (
-                &proof.stark_proof.fri_proof.inner_layers[layer - 1],
-                &aux.fri.inner_layers[layer - 1],
-            )
-        };
-        let width = shape.fri_layer_fold_widths[layer].as_u32();
-        let fold_step = width.ilog2();
-        let packed_log_size = if fold_step > 1 {
-            LOG_PACKED_LEAF_SIZE
-        } else {
-            0
-        };
-        let local_subtree_height = fold_step - packed_log_size;
-        let value_map = layer_aux
-            .all_values
-            .first()
-            .ok_or(SegmentLeafError::MissingFriValueMap { layer })?;
-        let queries = raw_queries
-            .iter()
-            .copied()
-            .enumerate()
-            .map(|(query, raw)| {
-                let layer_position = raw >> folded;
-                let subset_start = (layer_position >> fold_step) << fold_step;
-                let mut values = [Qm31Wire::ZERO; MAX_FRI_FOLD_WIDTH];
-                for (offset, value_slot) in values.iter_mut().enumerate().take(width as usize) {
-                    let position = subset_start + offset;
-                    let value = value_map.get(&position).copied().ok_or(
-                        SegmentLeafError::FriValueMissing {
-                            layer,
-                            query,
-                            position,
-                        },
-                    )?;
-                    *value_slot = Qm31Wire::from(value);
-                }
-                let packed_position = subset_start >> packed_log_size;
-                let local_root_position = packed_position >> local_subtree_height;
-                let path = expand_merkle_path(
-                    "Poseidon2 FRI path",
-                    layer,
-                    local_root_position,
-                    local_subtree_height,
-                    &layer_aux.decommitment.all_node_values,
-                )?;
-                Ok(FriQueryWire::new(values, path))
-            })
-            .collect::<Result<Vec<_>, SegmentLeafError>>()?
-            .into_boxed_slice()
-            .try_into()
-            .map_err(
-                |queries: Box<[FriQueryWire<MAX_FRI_FOLD_WIDTH, POSEIDON2_MAX_MERKLE_DEPTH>]>| {
-                    count_mismatch("Poseidon2 FRI queries", FRI_QUERY_COUNT, queries.len())
-                },
-            )?;
-        let commitment = proof_digest("Poseidon2 FRI commitment", layer, layer_proof.commitment)?;
-        layers.push(FriLayerWire::new(width, commitment, queries)?);
-        folded = folded
-            .checked_add(fold_step)
-            .ok_or(SegmentLeafError::ArithmeticOverflow {
-                field: "cumulative Poseidon2 FRI folds",
-            })?;
-    }
-    layers.into_boxed_slice().try_into().map_err(
-        |layers: Box<
-            [FriLayerWire<FRI_QUERY_COUNT, MAX_FRI_FOLD_WIDTH, POSEIDON2_MAX_MERKLE_DEPTH>],
-        >| {
-            count_mismatch(
-                "expanded Poseidon2 FRI layers",
-                POSEIDON2_FRI_LAYER_COUNT,
-                layers.len(),
-            )
-        },
-    )
-}
-
-#[inline(never)]
-fn expand_queried_values(
-    profile: &FrozenProtocolProfile,
-    proof: &Proof<Poseidon2M31MerkleHasher>,
-    raw_queries: &[usize],
-    sorted_queries: &[usize],
-) -> Result<Box<[M31Word; crate::profile::VM_QUERY_VALUE_COUNT]>, SegmentLeafError> {
-    let mut values = Vec::with_capacity(crate::profile::VM_QUERY_VALUE_COUNT);
-    for tree in 0..proof.stark_proof.queried_values.len() {
-        let positions = trace_tree_positions(profile, tree, sorted_queries);
-        for column in &proof.stark_proof.queried_values[tree] {
-            validate_count("queried values per column", positions.len(), column.len())?;
-            for &raw in raw_queries {
-                let position = trace_tree_position(profile, tree, raw);
-                let index = positions.binary_search(&position).map_err(|_| {
-                    SegmentLeafError::QueryPositionMissing {
-                        phase: "trace values",
-                        tree_or_layer: tree,
-                        position,
-                    }
-                })?;
-                values.push(M31Word::from(column[index]));
-            }
-        }
-    }
-    values
-        .into_boxed_slice()
-        .try_into()
-        .map_err(|values: Box<[M31Word]>| {
-            count_mismatch(
-                "expanded queried values",
-                crate::profile::VM_QUERY_VALUE_COUNT,
-                values.len(),
-            )
-        })
-}
-
-#[inline(never)]
-fn expand_trace_paths(
-    profile: &FrozenProtocolProfile,
-    proof: &Proof<Poseidon2M31MerkleHasher>,
-    raw_queries: &[usize],
-    sorted_queries: &[usize],
-) -> Result<
-    Box<[MerklePathWire<VM_MAX_MERKLE_DEPTH>; crate::profile::VM_TRACE_PATH_COUNT]>,
-    SegmentLeafError,
-> {
-    let aux = proof
-        .stark_aux
-        .as_ref()
-        .ok_or(SegmentLeafError::MissingProverAuxiliaryData)?;
-    let mut paths = Vec::with_capacity(crate::profile::VM_TRACE_PATH_COUNT);
-    for tree in 0..aux.trace_decommitment.len() {
-        let positions = trace_tree_positions(profile, tree, sorted_queries);
-        for &raw in raw_queries {
-            let position = trace_tree_position(profile, tree, raw);
-            if positions.binary_search(&position).is_err() {
-                return Err(SegmentLeafError::QueryPositionMissing {
-                    phase: "trace path",
-                    tree_or_layer: tree,
-                    position,
-                });
-            }
-            paths.push(expand_merkle_path(
-                "trace path",
-                tree,
-                position,
-                0,
-                &aux.trace_decommitment[tree].all_node_values,
-            )?);
-        }
-    }
-    paths.into_boxed_slice().try_into().map_err(
-        |paths: Box<[MerklePathWire<VM_MAX_MERKLE_DEPTH>]>| {
-            count_mismatch(
-                "expanded trace paths",
-                crate::profile::VM_TRACE_PATH_COUNT,
-                paths.len(),
-            )
-        },
-    )
-}
-
-#[inline(never)]
-fn expand_fri_layers(
-    profile: &FrozenProtocolProfile,
-    proof: &Proof<Poseidon2M31MerkleHasher>,
-    raw_queries: &[usize],
-) -> Result<
-    Box<
-        [FriLayerWire<FRI_QUERY_COUNT, MAX_FRI_FOLD_WIDTH, VM_MAX_MERKLE_DEPTH>;
-            VM_FRI_LAYER_COUNT],
-    >,
-    SegmentLeafError,
-> {
-    let aux = proof
-        .stark_aux
-        .as_ref()
-        .ok_or(SegmentLeafError::MissingProverAuxiliaryData)?;
-    let shape = &profile.manifest().manifest().vm_proof_shape;
-    let mut layers = Vec::with_capacity(VM_FRI_LAYER_COUNT);
-    let mut folded = 0_u32;
-    for layer in 0..VM_FRI_LAYER_COUNT {
-        let (layer_proof, layer_aux) = if layer == 0 {
-            (
-                &proof.stark_proof.fri_proof.first_layer,
-                &aux.fri.first_layer,
-            )
-        } else {
-            (
-                &proof.stark_proof.fri_proof.inner_layers[layer - 1],
-                &aux.fri.inner_layers[layer - 1],
-            )
-        };
-        let width = shape.fri_layer_fold_widths[layer].as_u32();
-        let fold_step = width.ilog2();
-        let packed_log_size = if fold_step > 1 {
-            LOG_PACKED_LEAF_SIZE
-        } else {
-            0
-        };
-        let local_subtree_height = fold_step - packed_log_size;
-        let value_map = layer_aux
-            .all_values
-            .first()
-            .ok_or(SegmentLeafError::MissingFriValueMap { layer })?;
-        let queries = raw_queries
-            .iter()
-            .copied()
-            .enumerate()
-            .map(|(query, raw)| {
-                let layer_position = raw >> folded;
-                let subset_start = (layer_position >> fold_step) << fold_step;
-                let mut values = [Qm31Wire::ZERO; MAX_FRI_FOLD_WIDTH];
-                for (offset, value_slot) in values.iter_mut().enumerate().take(width as usize) {
-                    let position = subset_start + offset;
-                    let value = value_map.get(&position).copied().ok_or(
-                        SegmentLeafError::FriValueMissing {
-                            layer,
-                            query,
-                            position,
-                        },
-                    )?;
-                    *value_slot = Qm31Wire::from(value);
-                }
-                let packed_position = subset_start >> packed_log_size;
-                let local_root_position = packed_position >> local_subtree_height;
-                let path = expand_merkle_path(
-                    "FRI path",
-                    layer,
-                    local_root_position,
-                    local_subtree_height,
-                    &layer_aux.decommitment.all_node_values,
-                )?;
-                Ok(FriQueryWire::new(values, path))
-            })
-            .collect::<Result<Vec<_>, SegmentLeafError>>()?
-            .into_boxed_slice()
-            .try_into()
-            .map_err(
-                |queries: Box<[FriQueryWire<MAX_FRI_FOLD_WIDTH, VM_MAX_MERKLE_DEPTH>]>| {
-                    count_mismatch("FRI queries", FRI_QUERY_COUNT, queries.len())
-                },
-            )?;
-        let commitment = proof_digest("FRI commitment", layer, layer_proof.commitment)?;
-        layers.push(FriLayerWire::new(width, commitment, queries)?);
-        folded = folded
-            .checked_add(fold_step)
-            .ok_or(SegmentLeafError::ArithmeticOverflow {
-                field: "cumulative FRI folds",
-            })?;
-    }
-    layers.into_boxed_slice().try_into().map_err(
-        |layers: Box<[FriLayerWire<FRI_QUERY_COUNT, MAX_FRI_FOLD_WIDTH, VM_MAX_MERKLE_DEPTH>]>| {
-            count_mismatch("expanded FRI layers", VM_FRI_LAYER_COUNT, layers.len())
-        },
-    )
-}
-
-fn expand_merkle_path<const MAX_DEPTH: usize>(
-    phase: &'static str,
-    tree_or_layer: usize,
-    mut position: usize,
-    skip_layers: u32,
-    node_maps: &[hashbrown::HashMap<usize, Poseidon2M31Hash>],
-) -> Result<MerklePathWire<MAX_DEPTH>, SegmentLeafError> {
-    let skip = usize::try_from(skip_layers).map_err(|_| SegmentLeafError::ArithmeticOverflow {
-        field: "Merkle local subtree height",
-    })?;
-    if skip > node_maps.len() {
-        return Err(SegmentLeafError::MerkleLayerMissing {
-            phase,
-            tree_or_layer,
-            layer: skip,
-        });
-    }
-    let active_depth = node_maps.len() - skip;
-    if active_depth > MAX_DEPTH {
-        return Err(SegmentLeafError::CountMismatch {
-            field: "Merkle path depth",
-            expected: MAX_DEPTH,
-            actual: active_depth,
-        });
-    }
-    let mut siblings = [Digest8::ZERO; MAX_DEPTH];
-    for (wire_level, map) in node_maps.iter().enumerate().skip(skip) {
-        let sibling_position = position ^ 1;
-        let sibling =
-            map.get(&sibling_position)
-                .copied()
-                .ok_or(SegmentLeafError::MerkleSiblingMissing {
-                    phase,
-                    tree_or_layer,
-                    layer: wire_level,
-                    position: sibling_position,
-                })?;
-        siblings[wire_level - skip] = proof_digest(phase, wire_level, sibling)?;
-        position >>= 1;
-    }
-    Ok(MerklePathWire::new(active_depth as u32, siblings)?)
-}
-
-fn trace_tree_positions(
-    profile: &FrozenProtocolProfile,
-    tree: usize,
-    sorted_queries: &[usize],
-) -> Vec<usize> {
-    if tree == 0 {
-        prepare_preprocessed_query_positions(
-            sorted_queries,
-            profile.vm_layout().lifting_log_size(),
-            profile.vm_layout().tree_heights()[0],
-        )
-    } else {
-        sorted_queries.to_vec()
-    }
-}
-
-fn trace_tree_position(profile: &FrozenProtocolProfile, tree: usize, raw: usize) -> usize {
-    if tree == 0 {
-        prepare_preprocessed_query_positions(
-            &[raw],
-            profile.vm_layout().lifting_log_size(),
-            profile.vm_layout().tree_heights()[0],
-        )[0]
-    } else {
-        raw
-    }
+    })
+    .map_err(|error| SegmentLeafError::Openings {
+        constituent: "Poseidon2",
+        error,
+    })
 }
 
 fn validate_runner_metadata(
@@ -1154,52 +402,22 @@ fn required_root(field: &'static str, root: Option<[u32; 8]>) -> Result<Digest8,
     })
 }
 
-fn proof_digest(
-    field: &'static str,
-    index: usize,
-    hash: Poseidon2M31Hash,
-) -> Result<Digest8, SegmentLeafError> {
-    Digest8::try_from(hash.0).map_err(|error| SegmentLeafError::NonCanonicalProofDigest {
-        field,
-        index,
-        value: error.value(),
-    })
-}
-
-fn validate_count(
-    field: &'static str,
-    expected: usize,
-    actual: usize,
-) -> Result<(), SegmentLeafError> {
-    if expected == actual {
-        Ok(())
-    } else {
-        Err(count_mismatch(field, expected, actual))
-    }
-}
-
-const fn count_mismatch(field: &'static str, expected: usize, actual: usize) -> SegmentLeafError {
-    SegmentLeafError::CountMismatch {
-        field,
-        expected,
-        actual,
-    }
-}
-
 /// A proof, auxiliary expansion, runner boundary, or job is not one fixed leaf.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum SegmentLeafError {
     RunClaimError(RunClaimError),
     PublicClaim(VmPublicClaimError),
     Statement(crate::statement::StatementError),
-    Wire(WireError),
+    /// One constituent proof does not fill its fixed openings.
+    Openings {
+        constituent: &'static str,
+        error: StarkOpeningError,
+    },
     MissingProverAuxiliaryData,
-    PcsConfigMismatch,
     PreprocessedRootMismatch {
         constituent: &'static str,
     },
     ComponentLogSizeMismatch,
-    InteractionLogSizeMismatch,
     SharedRelationMismatch,
     ProtocolMismatch,
     ProgramMismatch,
@@ -1208,11 +426,6 @@ pub enum SegmentLeafError {
     },
     NonCanonicalRoot {
         field: &'static str,
-        value: u32,
-    },
-    NonCanonicalProofDigest {
-        field: &'static str,
-        index: usize,
         value: u32,
     },
     RunnerMetadataMismatch {
@@ -1233,44 +446,6 @@ pub enum SegmentLeafError {
         expected: usize,
         actual: usize,
     },
-    SampleTopologyMismatch {
-        tree: usize,
-        column: usize,
-        expected: usize,
-        actual: usize,
-    },
-    RawQueryOutOfRange {
-        query: usize,
-        raw: usize,
-        bound: usize,
-    },
-    QueryPositionMissing {
-        phase: &'static str,
-        tree_or_layer: usize,
-        position: usize,
-    },
-    MissingFriValueMap {
-        layer: usize,
-    },
-    FriValueMissing {
-        layer: usize,
-        query: usize,
-        position: usize,
-    },
-    MerkleLayerMissing {
-        phase: &'static str,
-        tree_or_layer: usize,
-        layer: usize,
-    },
-    MerkleSiblingMissing {
-        phase: &'static str,
-        tree_or_layer: usize,
-        layer: usize,
-        position: usize,
-    },
-    ArithmeticOverflow {
-        field: &'static str,
-    },
 }
 
 impl fmt::Display for SegmentLeafError {
@@ -1279,12 +454,11 @@ impl fmt::Display for SegmentLeafError {
             Self::RunClaimError(error) => error.fmt(formatter),
             Self::PublicClaim(error) => error.fmt(formatter),
             Self::Statement(error) => error.fmt(formatter),
-            Self::Wire(error) => error.fmt(formatter),
+            Self::Openings { constituent, error } => {
+                write!(formatter, "{constituent} proof: {error}")
+            }
             Self::MissingProverAuxiliaryData => {
                 formatter.write_str("VM proof has no prover auxiliary expansion data")
-            }
-            Self::PcsConfigMismatch => {
-                formatter.write_str("VM proof PCS configuration differs from the frozen profile")
             }
             Self::PreprocessedRootMismatch { constituent } => write!(
                 formatter,
@@ -1292,9 +466,6 @@ impl fmt::Display for SegmentLeafError {
             ),
             Self::ComponentLogSizeMismatch => {
                 formatter.write_str("VM proof component log sizes differ from the frozen profile")
-            }
-            Self::InteractionLogSizeMismatch => {
-                formatter.write_str("proof interaction log sizes differ from the frozen profile")
             }
             Self::SharedRelationMismatch => {
                 formatter.write_str("VM and Poseidon2 shared relation sums do not cancel")
@@ -1309,14 +480,6 @@ impl fmt::Display for SegmentLeafError {
             Self::NonCanonicalRoot { field, value } => write!(
                 formatter,
                 "VM proof {field} contains non-canonical limb 0x{value:08x}"
-            ),
-            Self::NonCanonicalProofDigest {
-                field,
-                index,
-                value,
-            } => write!(
-                formatter,
-                "VM proof {field} {index} contains non-canonical limb 0x{value:08x}"
             ),
             Self::RunnerMetadataMismatch { field } => write!(
                 formatter,
@@ -1345,58 +508,6 @@ impl fmt::Display for SegmentLeafError {
                 formatter,
                 "VM proof has {actual} {field}, expected {expected}"
             ),
-            Self::SampleTopologyMismatch {
-                tree,
-                column,
-                expected,
-                actual,
-            } => write!(
-                formatter,
-                "VM sample tree {tree} column {column} has {actual} points, expected {expected}"
-            ),
-            Self::RawQueryOutOfRange { query, raw, bound } => write!(
-                formatter,
-                "raw query {query} is {raw}, outside domain bound {bound}"
-            ),
-            Self::QueryPositionMissing {
-                phase,
-                tree_or_layer,
-                position,
-            } => write!(
-                formatter,
-                "{phase} {tree_or_layer} lacks query position {position}"
-            ),
-            Self::MissingFriValueMap { layer } => {
-                write!(formatter, "FRI layer {layer} has no value expansion map")
-            }
-            Self::FriValueMissing {
-                layer,
-                query,
-                position,
-            } => write!(
-                formatter,
-                "FRI layer {layer} query {query} lacks position {position}"
-            ),
-            Self::MerkleLayerMissing {
-                phase,
-                tree_or_layer,
-                layer,
-            } => write!(
-                formatter,
-                "{phase} {tree_or_layer} lacks Merkle layer {layer}"
-            ),
-            Self::MerkleSiblingMissing {
-                phase,
-                tree_or_layer,
-                layer,
-                position,
-            } => write!(
-                formatter,
-                "{phase} {tree_or_layer} layer {layer} lacks sibling {position}"
-            ),
-            Self::ArithmeticOverflow { field } => {
-                write!(formatter, "{field} overflows its host representation")
-            }
         }
     }
 }
@@ -1412,12 +523,6 @@ impl From<VmPublicClaimError> for SegmentLeafError {
 impl From<crate::statement::StatementError> for SegmentLeafError {
     fn from(error: crate::statement::StatementError) -> Self {
         Self::Statement(error)
-    }
-}
-
-impl From<WireError> for SegmentLeafError {
-    fn from(error: WireError) -> Self {
-        Self::Wire(error)
     }
 }
 
@@ -1442,6 +547,7 @@ pub(crate) mod tests {
     use stwo_constraint_framework::TraceLocationAllocator;
 
     use super::*;
+    use crate::wire::{FriLayerWire, FriQueryWire, MerklePathWire};
 
     pub(crate) struct RealFixture {
         pub(crate) profile: FrozenProtocolProfile,

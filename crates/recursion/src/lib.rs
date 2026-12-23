@@ -50,6 +50,7 @@ pub mod root;
 pub mod root_execution;
 pub mod roster;
 pub mod segment_leaf;
+pub mod stark_openings;
 pub mod statement;
 pub mod statement_input_air;
 pub mod statement_semantics_circuit;
