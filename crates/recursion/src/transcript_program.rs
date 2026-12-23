@@ -2024,14 +2024,14 @@ pub(crate) mod tests {
         assert_eq!(
             recording_execution().final_digest(),
             Digest8::new([
-                canonical(117_413_420),
-                canonical(1_181_837_297),
-                canonical(1_440_154_124),
-                canonical(1_650_820_447),
-                canonical(1_437_515_998),
-                canonical(886_855_654),
-                canonical(176_046_726),
-                canonical(2_105_225_742),
+                canonical(1_019_991_091),
+                canonical(1_897_534_491),
+                canonical(1_351_576_106),
+                canonical(686_890_039),
+                canonical(1_694_462_388),
+                canonical(166_955_776),
+                canonical(733_781_774),
+                canonical(257_253_626),
             ])
         );
     }

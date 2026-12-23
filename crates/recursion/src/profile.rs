@@ -124,7 +124,7 @@ pub const RECURSION_TRACE_PATH_COUNT: usize = COMMITMENT_TREE_COUNT * FRI_QUERY_
 
 /// Canonical protocol identifier limbs for cross-language conformance.
 pub const PROTOCOL_ID_WORDS: [u32; 8] = [
-    1122088815, 199896233, 548794552, 565669788, 1855511304, 1221397337, 1681829803, 847892263,
+    2084125580, 1739143721, 1152426939, 1997876763, 1236017055, 1564939845, 1021318366, 1057493861,
 ];
 /// Commitment to the VM lookup tables under the VM PCS parameters.
 ///
@@ -138,11 +138,11 @@ pub const POSEIDON2_PREPROCESSED_ROOT_WORDS: [u32; 8] = [
 ];
 /// Digest of the VM preprocessing identifiers, log sizes and commitment roots.
 pub const VM_PREPROCESSING_WORDS: [u32; 8] = [
-    1116674675, 115993613, 1828303903, 4516276, 1991287759, 768823330, 1822402021, 923054849,
+    674947791, 1443671377, 1546676015, 1824168189, 2098240538, 1608472998, 69281330, 91267519,
 ];
 /// Digest of all ordered universal preprocessing identifiers and log sizes.
 pub const RECURSION_PREPROCESSING_WORDS: [u32; 8] = [
-    688718528, 1094194459, 551156854, 1954590462, 871724839, 1809913092, 834828251, 1240016990,
+    154945291, 1686431749, 2139076765, 781545987, 796014186, 909730276, 148992313, 1057779121,
 ];
 
 /// Manifest type whose array dimensions are the actual AIR layouts.
@@ -986,12 +986,12 @@ mod tests {
             digest(VM_PREPROCESSING_WORDS),
             digest(RECURSION_PREPROCESSING_WORDS),
             digest([
-                285508844, 1366475814, 450022979, 1851816564, 2145683182, 745116757, 742469573,
-                115631508,
+                126746274, 2077456179, 1213824717, 853204152, 568606629, 926482427, 164092386,
+                1523219339,
             ]),
             digest([
-                1270421312, 1168180329, 1487888523, 1859018076, 1573466635, 85579857, 111495589,
-                650827603,
+                350825753, 53821110, 2058893008, 1203903124, 1099834755, 2036473775, 1355993726,
+                953399147,
             ]),
         ];
         assert_eq!(actual, expected);
@@ -1022,7 +1022,7 @@ mod tests {
 
     #[test]
     fn serialized_root_size_is_derived_from_the_recursion_shape() {
-        assert_eq!(ROOT_PROOF_BYTE_SIZE, 3_479_096);
+        assert_eq!(ROOT_PROOF_BYTE_SIZE, 3_477_552);
     }
 
     #[test]

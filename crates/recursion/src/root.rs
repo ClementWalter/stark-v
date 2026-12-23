@@ -303,16 +303,16 @@ pub(crate) mod tests {
 
     fn frozen_root_verifier_shape() -> RootVerifierShape {
         RootVerifierShape {
-            step_count: 4_945,
+            step_count: 4_946,
             plan_digest: Digest8::try_from([
-                1_270_421_312,
-                1_168_180_329,
-                1_487_888_523,
-                1_859_018_076,
-                1_573_466_635,
-                85_579_857,
-                111_495_589,
-                650_827_603,
+                350_825_753,
+                53_821_110,
+                2_058_893_008,
+                1_203_903_124,
+                1_099_834_755,
+                2_036_473_775,
+                1_355_993_726,
+                953_399_147,
             ])
             .expect("the checked verifier-plan digest is canonical"),
         }

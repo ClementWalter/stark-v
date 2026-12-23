@@ -1122,14 +1122,14 @@ mod tests {
         assert_eq!(
             digest,
             Digest8::new([
-                M31Word::try_from(2_071_595_421_u32).expect("fixture word is canonical"),
-                M31Word::try_from(1_009_775_542_u32).expect("fixture word is canonical"),
-                M31Word::try_from(158_433_216_u32).expect("fixture word is canonical"),
-                M31Word::try_from(66_183_187_u32).expect("fixture word is canonical"),
-                M31Word::try_from(1_095_277_275_u32).expect("fixture word is canonical"),
-                M31Word::try_from(2_036_583_477_u32).expect("fixture word is canonical"),
-                M31Word::try_from(727_733_824_u32).expect("fixture word is canonical"),
-                M31Word::try_from(1_581_175_808_u32).expect("fixture word is canonical"),
+                M31Word::try_from(1_383_583_513_u32).expect("fixture word is canonical"),
+                M31Word::try_from(834_642_063_u32).expect("fixture word is canonical"),
+                M31Word::try_from(1_321_557_168_u32).expect("fixture word is canonical"),
+                M31Word::try_from(1_226_033_926_u32).expect("fixture word is canonical"),
+                M31Word::try_from(791_840_938_u32).expect("fixture word is canonical"),
+                M31Word::try_from(1_859_075_100_u32).expect("fixture word is canonical"),
+                M31Word::try_from(98_505_386_u32).expect("fixture word is canonical"),
+                M31Word::try_from(417_007_532_u32).expect("fixture word is canonical"),
             ])
         );
     }

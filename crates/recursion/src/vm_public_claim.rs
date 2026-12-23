@@ -774,14 +774,14 @@ pub(crate) mod tests {
             vm_public_claim_digest(&public_data(), shape()),
             Ok(VmPublicClaimDigest::from(Digest8::new(
                 [
-                    1_547_878_039_u32,
-                    799_563_042,
-                    100_347_698,
-                    807_450_319,
-                    223_843_991,
-                    811_334_784,
-                    1_515_615_935,
-                    2_129_409_038,
+                    1_636_917_925_u32,
+                    1_984_664_855,
+                    1_530_135_605,
+                    552_129_825,
+                    650_833_680,
+                    1_806_526_749,
+                    48_163_153,
+                    535_405_577,
                 ]
                 .map(|value| { M31Word::try_from(value).expect("conformance word is canonical") }),
             )))

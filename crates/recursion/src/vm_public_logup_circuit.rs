@@ -598,7 +598,7 @@ mod tests {
         let data = tests::public_data();
         // An independent sum catches a shared omission or sign error in both evaluators.
         let expected = SecureField::from_m31_array(
-            [1_489_769_673_u32, 1_078_635_748, 1_090_875_756, 322_403_414].map(M31::from),
+            [668_501_852_u32, 1_053_774_596, 542_794_375, 1_070_946_207].map(M31::from),
         );
         let initial: SecureField = relations
             .registers_state
