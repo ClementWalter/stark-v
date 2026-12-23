@@ -897,6 +897,9 @@ pub(crate) mod tests {
         canonical_vm_public_claim_words, public_input_digest, public_output_digest,
     };
     use air::trace::access_timestamp;
+    use prover::PublicData;
+    use prover::public_checks::check_public_data;
+    use stwo::core::fields::m31::P as M31_MODULUS;
 
     pub(crate) fn valid_words() -> (Vec<M31Word>, StatementWords) {
         let shape = shape();
@@ -1101,6 +1104,69 @@ pub(crate) mod tests {
             [statement_state + statement_layout::MACHINE_STATE_REGISTERS_START_OFFSET + limb] =
             M31Word::from(1);
         assert_ne!(circuit(&claim, &statement).nonzero_output_count(), 0);
+    }
+
+    /// Verdicts of this circuit, then of the native verifier. Only the zero
+    /// padding of the last input word is a native rule alone.
+    #[rstest]
+    #[case::honest(|_: &mut PublicData| {}, (true, true))]
+    #[case::late_register(
+        |data: &mut PublicData| data.reg_last_clock[2] = access_timestamp(data.clock + 1, 0),
+        (false, false)
+    )]
+    #[case::late_output(
+        |data: &mut PublicData| {
+            data.io_entries.output_words[1].clock = access_timestamp(data.clock + 1, 0);
+        },
+        (false, false)
+    )]
+    #[case::journal_count_alias(
+        |data: &mut PublicData| data.journal_count = M31_MODULUS,
+        (false, false)
+    )]
+    #[case::journal_clock_alias(
+        |data: &mut PublicData| data.journal_last_clock = M31_MODULUS,
+        (false, false)
+    )]
+    #[case::input_length(|data: &mut PublicData| data.io_entries.input_len = 6, (false, false))]
+    #[case::output_length(|data: &mut PublicData| data.io_entries.output_len = 8, (false, false))]
+    #[case::misaligned_input(
+        |data: &mut PublicData| data.io_entries.input_len_addr += 2,
+        (false, false)
+    )]
+    #[case::output_inside_the_input(
+        |data: &mut PublicData| {
+            data.io_entries.input_len_addr = data.io_entries.output_len_addr - 4;
+        },
+        (false, false)
+    )]
+    #[case::gap_before_the_output_data(
+        |data: &mut PublicData| {
+            data.io_entries.output_data_addr += 4;
+            data.io_entries.output_words[1].addr += 4;
+        },
+        (false, false)
+    )]
+    #[case::nonzero_input_padding(
+        |data: &mut PublicData| data.io_entries.input_words[2] |= 1 << 31,
+        (true, false)
+    )]
+    fn the_native_verifier_has_the_same_public_rules(
+        #[case] change: fn(&mut PublicData),
+        #[case] verdicts: (bool, bool),
+    ) {
+        let (_, statement) = valid_words();
+        let mut data = public_data();
+        change(&mut data);
+        let claim =
+            canonical_vm_public_claim_words(&data, shape()).expect("fixture claim is canonical");
+        assert_eq!(
+            (
+                circuit(&claim, &statement).nonzero_output_count() == 0,
+                check_public_data(&data).is_ok()
+            ),
+            verdicts
+        );
     }
 
     /// The fixture claims three input words and two output words.
