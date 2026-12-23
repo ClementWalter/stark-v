@@ -29,5 +29,11 @@ jobs:
           targets: riscv32im-unknown-none-elf
           components: clippy, rustfmt
 
+      # Trunk lints crates in parallel, and concurrent rustup auto-installs of
+      # one toolchain corrupt each other.
+      - name: Setup the leanVM Rust toolchain
+        working-directory: leanvm
+        run: rustup toolchain install
+
       - name: Trunk
         uses: trunk-io/trunk-action@v1
