@@ -93,6 +93,29 @@ table jump = 4 from trace.jump as Op::Jump { oc, od, of } {
 - Every coordinate is a polynomial of degree at most 2 in the table's columns. A
   higher degree is a compile error.
 
+## Conditions on a program
+
+Write program conditions immediately after the table's `columns` block, before
+the first row statement. For example, DEREF uses two one-bit operands to select
+at most one mode.
+
+```text
+program ones(f_pc[1..64], f_fp[1..64]) in 0..=0;
+program ones(f_pc[0], f_fp[0]) in 0..=1;
+```
+
+The verifier counts the selected one bits of each instruction when it admits the
+program. The bounds on the total are inclusive. Bit zero is the low bit. `a[i]`
+selects one bit and `a[i..j]` selects bits from `i` up to but excluding `j`.
+Indices can use declared integer constants.
+
+The boundary carrying `program` identifies the relation. The table must fetch it
+exactly once. Each selected name must be a scalar column occurring once as a
+bare operand after the relation's named fields. The compiler rejects empty or
+overlapping selections, bits outside a 64-bit word, reversed or impossible
+bounds and conditions that accept every word. Separate conditions may use the
+same bit. All must hold.
+
 ## Columns
 
 | Form                            | Meaning                                   |

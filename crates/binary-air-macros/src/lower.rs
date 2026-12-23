@@ -227,6 +227,7 @@ fn bind_names(scope: &mut Scope, names: &[Ident], value: Value) -> syn::Result<(
 struct Globals<'a> {
     bus_width: usize,
     relations: &'a [Relation],
+    program: Option<&'a Relation>,
     constraint_separator: u64,
     functions: Functions,
     scope: Scope,
@@ -298,6 +299,7 @@ pub fn lower(machine: &ast::Machine) -> syn::Result<Machine> {
     let mut globals = Globals {
         bus_width: machine.bus_width,
         relations: &machine.relations,
+        program: None,
         constraint_separator: field::generator_power(machine.constraint_separator),
         functions: HashMap::new(),
         scope: Scope::from([(
@@ -334,11 +336,26 @@ pub fn lower(machine: &ast::Machine) -> syn::Result<Machine> {
     }
 
     let shared = lower_shared(machine, &globals)?;
-    let boundaries = machine
+    let boundaries: Vec<_> = machine
         .boundaries
         .iter()
         .map(|boundary| lower_boundary(boundary, &shared, &globals))
         .collect::<syn::Result<_>>()?;
+    for boundary in &boundaries {
+        if boundary.push.contains(&Coordinate::Program) {
+            let relation = machine
+                .relations
+                .iter()
+                .find(|relation| {
+                    boundary.push[0]
+                        == Coordinate::Constant(field::generator_power(relation.separator))
+                })
+                .expect("a lowered boundary names a declared relation");
+            if globals.program.replace(relation).is_some() {
+                return error(&boundary.extent, "only one boundary carries the program");
+            }
+        }
+    }
 
     let mut tables = Vec::new();
     for group in &machine.tables {
@@ -768,7 +785,13 @@ fn condition(
     fills: &[Fill],
     table: &Lowerer,
 ) -> syn::Result<Condition> {
-    let mut fetches = table.pull.iter().filter(|(name, _)| name == "bytecode");
+    let Some(program) = table.globals.program else {
+        return error(
+            &head.name,
+            "a program condition needs a boundary carrying `program`",
+        );
+    };
+    let mut fetches = table.pull.iter().filter(|(name, _)| *name == program.name);
     let (Some((_, tuple)), None) = (fetches.next(), fetches.next()) else {
         return error(
             &head.name,
@@ -781,11 +804,11 @@ fn condition(
         let Some(fill) = fills.iter().find(|f| f.name == *name && f.size.is_none()) else {
             return error(name, "expected a scalar column");
         };
-        // Separator, address, count and opcode precede the operands.
+        // The operand tail follows the separator and the relation's named fields.
         let mut slots = tuple
             .iter()
             .enumerate()
-            .skip(4)
+            .skip(1 + program.fields.len())
             .filter(|(_, form)| form.as_column() == Some(fill.first));
         let (Some((slot, _)), None) = (slots.next(), slots.next()) else {
             return error(name, "expected one bare operand of the bytecode fetch");
@@ -1048,13 +1071,13 @@ mod tests {
     #[case::tautology("a[0]", "0..=1", "nontrivial range")]
     #[case::top_bit("a[63]", "1..=1", "accepted")]
     fn program_condition(#[case] bits: &str, #[case] bounds: &str, #[case] expected: &str) {
-        let source = table(
-            "pc = p; c: count = p; a = p;",
-            &format!("program ones({bits}) in {bounds}; access(c) bytecode(pc, tag, a);"),
-        )
-        .replace(
-            "relation other(pc) = 4;",
-            "relation bytecode(pc, count, opcode, ..) = 2;",
+        let source = format!(
+            "bus 8; relation code(pc, count, opcode, ..) = 2; constraints = 3;
+             boundary bytecode {{ emit code(index, 1, program); consume code(index, 1, program); }}
+             table t = 0 from trace.t as Op::T {{ .. }} {{
+                 columns {{ pc = p; c: count = p; a = p; }}
+                 program ones({bits}) in {bounds}; access(c) code(pc, tag, a);
+             }}"
         );
         assert!(message(&source).contains(expected));
     }
