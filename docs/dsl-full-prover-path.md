@@ -60,7 +60,7 @@ and challenge positions come from the AIR schema. Both `PublicData::logup_sum`
 and the VM public LogUp circuit supply a `BoundaryClaim` and consume the same
 tuples. The host can skip missing roots and batch inversions. The circuit uses
 fixed-capacity slots, constrained limbs and presence masks.
-`public_boundary_guard` checks both call sites.
+`public_boundary_guard` scans every crate for a VM tuple built elsewhere.
 
 `PublicData` and `mix_into` remain explicit Rust. The serialized claim includes
 machine words, optional roots and variable-length I/O. Its transcript has
@@ -113,3 +113,40 @@ A second opcode list in the AIR would need the decoder's variants and the same
 flag choices. Rust already checks match coverage, and the runner tests exercise
 decoding choices against the generated execution. Keep dispatch with the decoder
 and use the generated fill as the interface to the AIR.
+
+## Facts still written more than once
+
+These facts have no single declaration. "Fails closed" means that a mismatch
+makes honest runs or proofs fail. It does not mean that a test names the cause.
+
+- **Rules on public values.** `check_public_data` and the VM claim circuit state
+  the same rules, one on integers and one with constraints. Only the native side
+  checks the [padding of the last input word](airs.md#public-values). The host
+  can branch and the circuit cannot, so they share no code. A test in
+  `vm_public_claim_semantics_circuit.rs` gives both the same changed claims and
+  compares the verdicts. It covers the listed cases only: a new rule needs a new
+  case. The bound on the cycle count is in `verifier.rs` and is not one of them.
+- **Address spaces.** Registers are space 0 and memory is space 1. The numbers
+  appear in the VM schema, the access macros, the clock tables and
+  `visit_public_terms`. If one place changes the space of a tuple that a run
+  emits or consumes, `memory_access` no longer balances and the run fails
+  closed.
+- **Tree roles.** `crates/air/src/trees.rs` names them. The schema also relies
+  on the values of the program, initial and final roles: the program leaves
+  write 0, and the memory constraints use 1 and -1 as signs. Another value for
+  one of these three constants alone fails closed.
+- **COMMIT hash input.** The runner fills the sixteen words that the `commit`
+  table declares. They share the domain word and the register numbers, not the
+  word order. If one side changes a word, `poseidon2_io` no longer balances and
+  a run that executes COMMIT fails closed.
+- **Guest ABI.** `guest-lib` does not depend on the AIR crate. It repeats the
+  COMMIT identifier and names `a7` and `a0` in assembly. The runner refuses an
+  unknown identifier.
+- **Table size bounds.** Most recursion tables define their own `MIN_LOG_SIZE`
+  and `MAX_LOG_SIZE`, with the same values. The frozen profile fixes the real
+  sizes. A bound that is too tight makes the witness builder refuse them.
+- **Guest addresses.** `linker.ld` defines them and the runner reads its
+  symbols. The table in the README repeats the numbers for readers, unchecked.
+- **Proving order.** The native prover and verifier each write the transcript
+  prefix, as stage 4 explains. A mismatch gives different challenges and fails
+  closed.

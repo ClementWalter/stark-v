@@ -134,6 +134,26 @@ returns a `ProofShapeError` before STWO reads the proof:
 - Every field word is below the field order. This includes the words of a
   Poseidon2 hash.
 
+## Security profiles
+
+`secure_pcs_config` in `crates/prover/src/security.rs` holds the PCS parameters
+of proofs that need security: 193 FRI queries, 16 bits of proof of work, a
+blowup of 2, a fold step of 4, a constant last polynomial and no minimum lifting
+size. A verifier refuses a proof whose configuration differs from its own.
+
+| Entry point                                            | Configuration                              |
+| ------------------------------------------------------ | ------------------------------------------ |
+| Recursion profile, all proofs                          | `secure_pcs_config`                        |
+| `stark-v-bench recursion`                              | The recursion profile                      |
+| SDK `StarkV::new` and `with_config`                    | The caller's; the SDK exports the function |
+| `prove_rv32im`, `verify_rv32im`, all of `continuation` | The caller's                               |
+| `stark-v-bench prove` and `bench`                      | `PcsConfig::default()`                     |
+| Fibonacci benchmark in `crates/prover/benches`         | 70 queries, 24 bits of proof of work       |
+
+`PcsConfig::default()` is STWO's default: 3 queries, 10 bits of proof of work, a
+blowup of 2 and a fold step of 1. Use it for tests only. Its times and proof
+sizes do not describe a proof with the parameters above.
+
 ## Limits of the address space
 
 - For `jalr`, the runner requires both the base and the target to be below
