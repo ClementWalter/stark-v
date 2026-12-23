@@ -77,20 +77,7 @@ impl PreprocessedTable for Table {
     }
 
     fn column_ids() -> Vec<PreProcessedColumnId> {
-        vec![
-            PreProcessedColumnId {
-                id: "bitwise_limb_0".into(),
-            },
-            PreProcessedColumnId {
-                id: "bitwise_limb_1".into(),
-            },
-            PreProcessedColumnId {
-                id: "bitwise_result".into(),
-            },
-            PreProcessedColumnId {
-                id: "bitwise_id".into(),
-            },
-        ]
+        crate::relations::relation_types::bitwise::column_ids()
     }
 }
 

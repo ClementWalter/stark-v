@@ -17,10 +17,14 @@ stwo_macros::define_air! {
         journal: step, clock, state0, state1, state2, state3, state4, state5, state6, state7;
     }
     preprocessed: {
-        bitwise: a, b, result, op_id;
+        bitwise: limb_0, limb_1, result, id;
+        #[cartesian(20)]
         range_check_20: value;
+        #[cartesian(8, 11)]
         range_check_8_11: limb_0, limb_1;
+        #[cartesian(8, 8, 4)]
         range_check_8_8_4: limb_0, limb_1, limb_2;
+        #[cartesian(8, 8)]
         range_check_8_8: limb_0, limb_1;
         range_check_m31: lsl, msl;
     }

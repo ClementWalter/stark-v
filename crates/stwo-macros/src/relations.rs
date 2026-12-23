@@ -85,6 +85,78 @@ impl Parse for RelationsInput {
     }
 }
 
+/// Row numbers concatenate limbs in tuple order, least significant first.
+fn cartesian_table(prep: &RelationDef) -> syn::Result<proc_macro2::TokenStream> {
+    let mut declarations = prep
+        .attrs
+        .iter()
+        .filter(|attr| attr.path().is_ident("cartesian"));
+    let Some(attr) = declarations.next() else {
+        return Ok(quote! {});
+    };
+    if let Some(duplicate) = declarations.next() {
+        return Err(syn::Error::new_spanned(
+            duplicate,
+            "duplicate cartesian domain",
+        ));
+    }
+    let widths = attr.parse_args_with(Punctuated::<syn::LitInt, Token![,]>::parse_terminated)?;
+    if widths.len() != prep.fields.len() {
+        return Err(syn::Error::new_spanned(
+            attr,
+            "expected one bit width per lookup field",
+        ));
+    }
+    let name = &prep.name;
+    let mut shifts = Vec::new();
+    let mut masks = Vec::new();
+    let mut log_size = 0u32;
+    for width in widths {
+        let bits = width.base10_parse::<u32>()?;
+        if bits == 0 || bits > 30 - log_size {
+            return Err(syn::Error::new_spanned(
+                width,
+                "positive widths must total at most 30 bits",
+            ));
+        }
+        shifts.push(log_size);
+        masks.push((1u32 << bits) - 1);
+        log_size += bits;
+    }
+    let indices = 0..shifts.len();
+    let fields: Vec<_> = (0..shifts.len())
+        .map(|i| quote::format_ident!("limb_{i}"))
+        .collect();
+    Ok(quote! {
+        const _: () = assert!(#log_size >= stwo::prover::backend::simd::m31::LOG_N_LANES);
+        impl PreprocessedTable for crate::preprocessed::#name::Table {
+            const LOG_SIZE: u32 = #log_size;
+
+            #[inline]
+            fn index(values: &[PackedM31]) -> [u32; 16] {
+                #(let #fields = values[#indices].to_array();)*
+                std::array::from_fn(|lane| 0 #(+ (#fields[lane].0 << #shifts))*)
+            }
+
+            fn gen_columns() -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
+                let domain = CanonicCoset::new(Self::LOG_SIZE).circle_domain();
+                let size = 1usize << Self::LOG_SIZE;
+                vec![#({
+                    let mut column = simd::aligned_vec![0u32; size];
+                    for (row, value) in column.iter_mut().enumerate() {
+                        *value = ((row as u32) >> #shifts) & #masks;
+                    }
+                    CircleEvaluation::new(domain, BaseColumn::from(column))
+                }),*]
+            }
+
+            fn column_ids() -> Vec<PreProcessedColumnId> {
+                relation_types::#name::column_ids()
+            }
+        }
+    })
+}
+
 pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenStream {
     let RelationsInput {
         relations,
@@ -137,7 +209,11 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
 
     let preprocessed_wrapper_types = preprocessed.iter().map(|prep| {
         let name = &prep.name;
-        let attrs = &prep.attrs;
+        let attrs = prep
+            .attrs
+            .iter()
+            .filter(|attr| !attr.path().is_ident("cartesian"));
+        let fields = &prep.fields;
         let col_count = prep.fields.len();
         quote! {
             #(#attrs)*
@@ -149,6 +225,12 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
             impl #name {
                 /// Width shared by the lookup table and its callers.
                 pub const ARITY: usize = #col_count;
+
+                pub fn column_ids() -> Vec<super::PreProcessedColumnId> {
+                    vec![#(super::PreProcessedColumnId {
+                        id: concat!(stringify!(#name), "_", stringify!(#fields)).into(),
+                    }),*]
+                }
 
                 pub fn dummy() -> Self {
                     Self(stwo_constraint_framework::logup::LookupElements::dummy())
@@ -341,6 +423,10 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
     });
     let relation_count = relations.len() + preprocessed.len();
 
+    let cartesian_tables = preprocessed
+        .iter()
+        .map(|prep| cartesian_table(prep).unwrap_or_else(|error| error.into_compile_error()));
+
     // Generate PreProcessedTrace extensions
     let preprocessed_trace_extends = preprocessed.iter().map(|prep| {
         let name = &prep.name;
@@ -490,6 +576,8 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
             fn gen_columns() -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>;
             fn column_ids() -> Vec<PreProcessedColumnId>;
         }
+
+        #(#cartesian_tables)*
 
         /// Generic counter for tracking multiplicities.
         pub struct Counter<T: PreprocessedTable> {
@@ -642,4 +730,22 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
 pub fn relations(input: TokenStream) -> TokenStream {
     let input = syn::parse_macro_input!(input as RelationsInput);
     generate_relations(&input).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use rstest::rstest;
+
+    use super::*;
+
+    #[rstest]
+    #[case::two_limbs("#[cartesian(8, 11)] pair: low, high", true)]
+    #[case::missing_width("#[cartesian(8)] pair: low, high", false)]
+    #[case::zero_width("#[cartesian(8, 0)] pair: low, high", false)]
+    #[case::oversized("#[cartesian(16, 15)] pair: low, high", false)]
+    #[case::duplicate("#[cartesian(8)] #[cartesian(8)] byte: value", false)]
+    fn cartesian_domain_matches_the_tuple(#[case] source: &str, #[case] accepted: bool) {
+        let declaration = syn::parse_str::<RelationDef>(source).expect("valid relation syntax");
+        assert_eq!(cartesian_table(&declaration).is_ok(), accepted);
+    }
 }
