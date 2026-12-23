@@ -3,6 +3,8 @@
 //! Provides utilities to build and run guest-bin binaries (both high-level programs
 //! and opcode tests) and validate AIR constraints.
 
+use std::fs::{self, File};
+use std::io::{Read, Seek, Write};
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::Once;
@@ -12,31 +14,74 @@ use runner::run;
 static BUILD_GUEST: Once = Once::new();
 
 /// Build all guest-bin binaries once (includes opcode tests + high-level programs).
+///
+/// Cargo can replace every ELF even when nothing changed, so the processes of one
+/// nextest run share a single build: a second one could remove a file that
+/// another test is about to read.
 pub fn ensure_guest_built() {
     BUILD_GUEST.call_once(|| {
-        let guest_bin_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("..")
-            .join("guest")
-            .join("guest-bin");
+        let target_dir = guest_crate_dir().join("target");
+        fs::create_dir_all(&target_dir).expect("Failed to create the guest target directory");
+        let stamp = File::options()
+            .read(true)
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(target_dir.join("nextest-run-id"))
+            .expect("Failed to open the guest build stamp");
+        // Closing the file releases the lock, also after a failed build.
+        stamp.lock().expect("Failed to lock the guest build stamp");
 
-        let status = Command::new("cargo")
-            .args(["build", "--release"])
-            .current_dir(&guest_bin_dir)
-            .status()
-            .expect("Failed to execute cargo build for guest-bin");
-
-        assert!(status.success(), "Failed to build guest binaries");
+        let run_id = std::env::var("NEXTEST_RUN_ID").ok();
+        build_once_per_run(&stamp, run_id.as_deref(), build_guest);
     });
 }
 
-/// Path to compiled guest binaries.
-pub fn guest_bin_dir() -> PathBuf {
+/// Calls `build` unless `stamp` names this run, then stamps the run.
+///
+/// The caller holds the lock on `stamp`. The stamp is empty during a build, so
+/// it only ever names a run whose build succeeded and is still in place.
+fn build_once_per_run(mut stamp: &File, run_id: Option<&str>, build: impl FnOnce()) {
+    let run_id = run_id.unwrap_or_default();
+    let mut built_run = String::new();
+    stamp.rewind().expect("Failed to rewind the build stamp");
+    stamp
+        .read_to_string(&mut built_run)
+        .expect("Failed to read the build stamp");
+    if !run_id.is_empty() && built_run == run_id {
+        return;
+    }
+
+    stamp.set_len(0).expect("Failed to clear the build stamp");
+    build();
+
+    stamp.rewind().expect("Failed to rewind the build stamp");
+    stamp
+        .write_all(run_id.as_bytes())
+        .expect("Failed to write the build stamp");
+}
+
+fn build_guest() {
+    let status = Command::new("cargo")
+        .args(["build", "--release"])
+        .current_dir(guest_crate_dir())
+        .status()
+        .expect("Failed to execute cargo build for guest-bin");
+
+    assert!(status.success(), "Failed to build guest binaries");
+}
+
+fn guest_crate_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")
         .join("..")
         .join("guest")
         .join("guest-bin")
+}
+
+/// Path to compiled guest binaries.
+pub fn guest_bin_dir() -> PathBuf {
+    guest_crate_dir()
         .join("target")
         .join("riscv32im-unknown-none-elf")
         .join("release")
@@ -368,4 +413,68 @@ pub fn without_halt_flag_store(elf: &[u8]) -> Vec<u8> {
     let mut patched = elf.to_vec();
     patched[offset..offset + 4].copy_from_slice(&JUMP_TO_SELF.to_le_bytes());
     patched
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+    use std::panic::{AssertUnwindSafe, catch_unwind};
+
+    use rstest::rstest;
+
+    use super::*;
+
+    /// An empty stamp file that no other test can open.
+    fn empty_stamp(test: &str) -> File {
+        let path = std::env::temp_dir().join(format!("guest-stamp-{}-{test}", std::process::id()));
+        let stamp = File::options()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .expect("stamp opens");
+        fs::remove_file(path).expect("stamp path is removed");
+        stamp
+    }
+
+    #[rstest]
+    #[case::same_run("same", Some("run-1"), Some("run-1"), 1)]
+    #[case::next_run("next", Some("run-1"), Some("run-2"), 2)]
+    #[case::outside_nextest("outside", None, None, 2)]
+    #[case::empty_run_id("empty", Some(""), Some(""), 2)]
+    fn the_guest_is_built_once_per_run(
+        #[case] name: &str,
+        #[case] first: Option<&str>,
+        #[case] second: Option<&str>,
+        #[case] expected: u32,
+    ) {
+        let stamp = empty_stamp(name);
+        let builds = Cell::new(0);
+        build_once_per_run(&stamp, first, || builds.set(builds.get() + 1));
+        build_once_per_run(&stamp, second, || builds.set(builds.get() + 1));
+        assert_eq!(builds.get(), expected);
+    }
+
+    #[rstest]
+    #[case::in_the_next_run("failed-next", Some("run-2"))]
+    #[case::outside_nextest("failed-outside", None)]
+    fn a_failed_build_clears_the_stamp(#[case] name: &str, #[case] run_id: Option<&str>) {
+        let stamp = empty_stamp(name);
+        build_once_per_run(&stamp, Some("run-1"), || ());
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            build_once_per_run(&stamp, run_id, || panic!("the build fails"));
+        }));
+        assert_eq!(stamp.metadata().expect("stamp has metadata").len(), 0);
+    }
+
+    #[test]
+    fn a_failed_build_is_tried_again() {
+        let stamp = empty_stamp("failed");
+        let _ = catch_unwind(AssertUnwindSafe(|| {
+            build_once_per_run(&stamp, Some("run-1"), || panic!("the build fails"));
+        }));
+        let rebuilt = Cell::new(false);
+        build_once_per_run(&stamp, Some("run-1"), || rebuilt.set(true));
+        assert!(rebuilt.get());
+    }
 }
