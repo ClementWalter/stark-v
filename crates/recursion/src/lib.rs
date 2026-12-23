@@ -17,6 +17,7 @@ pub mod air_relation_parameters;
 pub mod circuit;
 pub mod control_air;
 mod dynamic_logup;
+mod fixed_circuits;
 pub mod fixed_columns;
 pub mod fri_merkle_air;
 pub mod fri_verifier_circuit;

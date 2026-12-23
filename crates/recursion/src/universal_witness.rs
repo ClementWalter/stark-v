@@ -32,6 +32,7 @@ use crate::control_air::{
     ControlPreprocessed, LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID,
     RIGHT_RECURSION_VERIFIER_ID, SEGMENT_VERIFIER_ID,
 };
+use crate::fixed_circuits::{FixedCircuit, FixedCircuits};
 use crate::fri_merkle_air::{
     FriMerkleOpeningSet, FriMerklePreprocessed, UniversalFriMerkleWitness,
 };
@@ -42,7 +43,7 @@ use crate::fri_verifier_circuit::{
 use crate::fri_verifier_control_air::{
     FriVerifierControlLane, FriVerifierControlPreprocessed, FriVerifierQueryLane,
 };
-use crate::fri_verifier_input_air::{FriVerifierCircuitLane, FriVerifierInputPreprocessed};
+use crate::fri_verifier_input_air::FriVerifierInputPreprocessed;
 use crate::kernel::{VerifierControlPlan, VerifierStep};
 use crate::merkle_path;
 use crate::merkle_root_air::MerkleRootPreprocessed;
@@ -50,7 +51,7 @@ use crate::pcs_deep_circuit::{
     PcsDeepCircuit, PcsDeepProfile, PcsDeepWitness, build_pcs_deep_circuit,
     build_pcs_deep_reference,
 };
-use crate::pcs_deep_input_air::{PcsDeepCircuitLane, PcsDeepInputPreprocessed};
+use crate::pcs_deep_input_air::PcsDeepInputPreprocessed;
 use crate::pow::PowKind;
 use crate::profile::{
     FrozenProtocolProfile, POSEIDON2_COMPONENT_LOG_SIZE, RECURSION_MAX_MERKLE_DEPTH, RootProofWire,
@@ -71,9 +72,7 @@ use crate::roster::{
 };
 use crate::segment_leaf::VmSegmentLeafWire;
 use crate::statement::{SPAN_STATEMENT_CANONICAL_WORDS, SpanStatement};
-use crate::statement_input_air::{
-    LEFT_STATEMENT_SCOPE, RIGHT_STATEMENT_SCOPE, StatementInputPreprocessed, StatementInputWitness,
-};
+use crate::statement_input_air::{StatementInputPreprocessed, StatementInputWitness};
 use crate::statement_semantics_circuit::{
     StatementSemanticsCircuit, StatementSemanticsCircuitWitness, StatementWords,
     build_statement_semantics_circuit,
@@ -100,10 +99,7 @@ use crate::vm_air_composition_circuit::{
     build_vm_air_composition_reference,
 };
 use crate::vm_air_composition_control_air::VmAirCompositionControlPreprocessed;
-use crate::vm_air_composition_input_air::{
-    CircuitAnchorLane, CircuitAnchorMode, RecursionCompositionInputLane,
-    SegmentCompositionInputLane, VmAirCompositionInputPreprocessed,
-};
+use crate::vm_air_composition_input_air::VmAirCompositionInputPreprocessed;
 use crate::vm_public_claim::{
     public_input_digest_from_claim, public_output_digest_from_claim,
     vm_public_claim_digest_from_words,
@@ -725,8 +721,6 @@ pub(crate) fn prepare_binary_node(
         preprocessing,
         left,
         LEFT_RECURSION_VERIFIER_ID,
-        LEFT_RECURSION_COMPOSITION_CIRCUIT_ID,
-        LEFT_STATEMENT_SCOPE,
         "left recursion child",
     )?;
     let right_child = prepare_recursion_child(
@@ -734,8 +728,6 @@ pub(crate) fn prepare_binary_node(
         preprocessing,
         right,
         RIGHT_RECURSION_VERIFIER_ID,
-        RIGHT_RECURSION_COMPOSITION_CIRCUIT_ID,
-        RIGHT_STATEMENT_SCOPE,
         "right recursion child",
     )?;
     assemble_universal_components(
@@ -755,9 +747,6 @@ pub(crate) fn prepare_binary_node(
 }
 
 struct PreparedRecursionChild {
-    verifier_id: u32,
-    circuit_id: u32,
-    statement_scope: u32,
     transcript: VerifierTranscriptExecution<RecordingTranscriptBackend>,
     raw_queries: Vec<M31Word>,
     fri_opening: FriMerkleOpeningSet,
@@ -766,25 +755,11 @@ struct PreparedRecursionChild {
     fri_circuit: FriVerifierCircuit,
 }
 
-impl PreparedRecursionChild {
-    fn composition_lane(&self) -> RecursionCompositionInputLane<'_> {
-        RecursionCompositionInputLane {
-            verifier_id: self.verifier_id,
-            circuit_id: self.circuit_id,
-            statement_scope: self.statement_scope,
-            circuit: &self.composition_circuit,
-        }
-    }
-}
-
-#[allow(clippy::too_many_arguments)]
 fn prepare_recursion_child(
     profile: &FrozenProtocolProfile,
     preprocessing: &UniversalPreprocessing,
     child: &RootProofWire,
     verifier_id: u32,
-    circuit_id: u32,
-    statement_scope: u32,
     stage_name: &'static str,
 ) -> Result<PreparedRecursionChild, UniversalWitnessError> {
     if child.statement().job().complete().protocol() != profile.manifest().protocol_id() {
@@ -947,9 +922,6 @@ fn prepare_recursion_child(
         fri_circuit.nonzero_output_count(),
     )?;
     Ok(PreparedRecursionChild {
-        verifier_id,
-        circuit_id,
-        statement_scope,
         transcript,
         raw_queries,
         fri_opening,
@@ -972,8 +944,6 @@ pub(crate) fn validate_recursion_child_for_test(
         preprocessing,
         child,
         LEFT_RECURSION_VERIFIER_ID,
-        LEFT_RECURSION_COMPOSITION_CIRCUIT_ID,
-        LEFT_STATEMENT_SCOPE,
         "recursion child mutation",
     )
     .map(drop)
@@ -1152,17 +1122,58 @@ impl UniversalAssemblyBranch<'_> {
         }
     }
 
-    fn statement_circuit(&self) -> &StatementSemanticsCircuit {
+    /// The proof's own circuits; circuits of other proof kinds stay references.
+    fn circuits<'a>(&'a self, references: FixedCircuits<'a>) -> FixedCircuits<'a> {
         match self {
             Self::Segment {
-                statement_circuit, ..
-            }
-            | Self::Binary {
-                statement_circuit, ..
-            }
-            | Self::Empty {
-                statement_circuit, ..
-            } => statement_circuit.as_ref(),
+                statement_circuit,
+                vm_claim_circuit,
+                vm_public_logup_circuit,
+                vm_composition_circuit,
+                poseidon2_composition_circuit,
+                pcs_circuit,
+                poseidon2_pcs_circuit,
+                fri_circuit,
+                poseidon2_fri_circuit,
+                ..
+            } => FixedCircuits {
+                statement: statement_circuit,
+                vm_claim: vm_claim_circuit,
+                vm_public_logup: vm_public_logup_circuit,
+                vm_composition: vm_composition_circuit,
+                poseidon2_composition: poseidon2_composition_circuit,
+                vm_pcs: pcs_circuit,
+                poseidon2_pcs: poseidon2_pcs_circuit,
+                vm_fri: fri_circuit,
+                poseidon2_fri: poseidon2_fri_circuit,
+                ..references
+            },
+            Self::Binary {
+                statement_circuit,
+                vm_public_logup_circuit,
+                left_child,
+                right_child,
+                ..
+            } => FixedCircuits {
+                statement: statement_circuit,
+                vm_public_logup: vm_public_logup_circuit,
+                left_composition: &left_child.composition_circuit,
+                right_composition: &right_child.composition_circuit,
+                left_pcs: &left_child.pcs_circuit,
+                right_pcs: &right_child.pcs_circuit,
+                left_fri: &left_child.fri_circuit,
+                right_fri: &right_child.fri_circuit,
+                ..references
+            },
+            Self::Empty {
+                statement_circuit,
+                vm_public_logup_circuit,
+                ..
+            } => FixedCircuits {
+                statement: statement_circuit,
+                vm_public_logup: vm_public_logup_circuit,
+                ..references
+            },
         }
     }
 }
@@ -1455,91 +1466,20 @@ fn push_pow_checks(
     Ok(())
 }
 
-#[allow(clippy::too_many_arguments)]
-fn lower_all_fixed_circuits(
+fn lower_fixed_circuits(
     traces: &mut CircuitTraces,
+    references: &FixedCircuits<'_>,
+    witnesses: &FixedCircuits<'_>,
     proof_kind: ProofKind,
-    statement: &StatementSemanticsCircuit,
-    vm_claim: &VmPublicClaimSemanticsCircuit,
-    vm_public_logup: &VmPublicLogupCircuit,
-    segment_composition: [SegmentCompositionInputLane<'_>; 2],
-    recursion_composition: [RecursionCompositionInputLane<'_>; 2],
-    pcs: [PcsDeepCircuitLane<'_>; 4],
-    fri: [FriVerifierCircuitLane<'_>; 4],
-    stage_name: &'static str,
 ) -> Result<(), UniversalWitnessError> {
-    crate::statement_semantics_lowering::lower_statement_semantics_circuit(
-        traces,
-        STATEMENT_CIRCUIT_ID,
-        statement,
-        statement,
-    )
-    .map_err(|error| stage(stage_name, error))?;
-    if proof_kind == ProofKind::SegmentLeaf {
-        crate::vm_public_claim_semantics_lowering::lower_vm_public_claim_semantics_circuit(
-            traces,
-            VM_CLAIM_CIRCUIT_ID,
-            vm_claim,
-            vm_claim,
-        )
-        .map_err(|error| stage(stage_name, error))?;
-        crate::vm_public_logup_lowering::lower_vm_public_logup_circuit(
-            traces,
-            VM_PUBLIC_LOGUP_CIRCUIT_ID,
-            vm_public_logup,
-            vm_public_logup,
-        )
-        .map_err(|error| stage(stage_name, error))?;
-        for lane in segment_composition {
-            crate::vm_air_composition_lowering::lower_vm_air_composition_circuit(
-                traces,
-                lane.circuit_id,
-                lane.circuit,
-                lane.circuit,
+    references
+        .lower(traces, witnesses, proof_kind)
+        .map_err(|(circuit, error)| {
+            stage(
+                "fixed circuit lowering",
+                format_args!("{circuit:?}: {error}"),
             )
-            .map_err(|error| stage(stage_name, error))?;
-        }
-    }
-    if proof_kind == ProofKind::BinaryNode {
-        for lane in recursion_composition {
-            crate::recursion_air_composition_lowering::lower_recursion_air_composition_circuit(
-                traces,
-                lane.circuit_id,
-                lane.circuit,
-                lane.circuit,
-            )
-            .map_err(|error| stage(stage_name, error))?;
-        }
-    }
-    let active_pcs = match proof_kind {
-        ProofKind::SegmentLeaf => &pcs[..2],
-        ProofKind::BinaryNode => &pcs[2..],
-        ProofKind::EmptyLeaf => &pcs[..0],
-    };
-    for lane in active_pcs {
-        crate::pcs_deep_lowering::lower_pcs_deep_circuit(
-            traces,
-            lane.circuit_id,
-            lane.circuit,
-            lane.circuit,
-        )
-        .map_err(|error| stage(stage_name, error))?;
-    }
-    let active_fri = match proof_kind {
-        ProofKind::SegmentLeaf => &fri[..2],
-        ProofKind::BinaryNode => &fri[2..],
-        ProofKind::EmptyLeaf => &fri[..0],
-    };
-    for lane in active_fri {
-        crate::fri_verifier_lowering::lower_fri_verifier_circuit(
-            traces,
-            lane.circuit_id,
-            lane.circuit,
-            lane.circuit,
-        )
-        .map_err(|error| stage(stage_name, error))?;
-    }
-    Ok(())
+        })
 }
 
 fn table_trace(
@@ -1740,7 +1680,8 @@ fn assemble_universal_components(
 ) -> Result<UniversalMainWitness, UniversalWitnessError> {
     let proof_kind = branch.proof_kind();
     let statement = branch.statement();
-    let statement_circuit = branch.statement_circuit();
+    let references = preprocessing.references.circuits();
+    let witnesses = branch.circuits(references);
     let transcript_witness = match &branch {
         UniversalAssemblyBranch::Segment {
             vm_transcript,
@@ -1882,7 +1823,7 @@ fn assemble_universal_components(
     crate::statement_semantics_input_air::push_statement_semantics_inputs(
         &mut statement_semantics_table,
         &preprocessing.statement_semantics,
-        statement_circuit,
+        witnesses.statement,
         proof_kind,
     )
     .map_err(|error| stage("statement-semantic inputs", error))?;
@@ -1925,15 +1866,8 @@ fn assemble_universal_components(
     crate::vm_public_claim_semantics_input_air::push_vm_public_claim_semantics_inputs(
         &mut claim_semantics_table,
         &preprocessing.vm_claim_semantics,
-        &preprocessing.vm_claim_reference,
-        match &branch {
-            UniversalAssemblyBranch::Segment {
-                vm_claim_circuit, ..
-            } => vm_claim_circuit,
-            UniversalAssemblyBranch::Binary { .. } | UniversalAssemblyBranch::Empty { .. } => {
-                &preprocessing.vm_claim_reference
-            }
-        },
+        references.vm_claim,
+        witnesses.vm_claim,
         proof_kind,
     )
     .map_err(|error| stage("VM claim-semantic inputs", error))?;
@@ -1941,21 +1875,8 @@ fn assemble_universal_components(
     crate::vm_public_logup_input_air::push_vm_public_logup_inputs(
         &mut public_logup_table,
         &preprocessing.vm_public_logup_input,
-        &preprocessing.vm_public_logup_reference,
-        match &branch {
-            UniversalAssemblyBranch::Segment {
-                vm_public_logup_circuit,
-                ..
-            } => vm_public_logup_circuit,
-            UniversalAssemblyBranch::Binary {
-                vm_public_logup_circuit,
-                ..
-            } => vm_public_logup_circuit,
-            UniversalAssemblyBranch::Empty {
-                vm_public_logup_circuit,
-                ..
-            } => vm_public_logup_circuit,
-        },
+        references.vm_public_logup,
+        witnesses.vm_public_logup,
         proof_kind,
     )
     .map_err(|error| stage("VM public-LogUp inputs", error))?;
@@ -1985,60 +1906,13 @@ fn assemble_universal_components(
     .map_err(|error| stage("public-LogUp control and segment binding", error))?;
     let mut composition_table =
         crate::vm_air_composition_input_air::VmAirCompositionInputTable::new();
-    let recursion_references = preprocessing.recursion_composition_references.lanes();
-    let recursion_witnesses = match &branch {
-        UniversalAssemblyBranch::Binary {
-            left_child,
-            right_child,
-            ..
-        } => [
-            left_child.composition_lane(),
-            right_child.composition_lane(),
-        ],
-        UniversalAssemblyBranch::Segment { .. } | UniversalAssemblyBranch::Empty { .. } => {
-            recursion_references
-        }
-    };
-    let segment_references = [
-        SegmentCompositionInputLane {
-            verifier_id: SEGMENT_VERIFIER_ID,
-            circuit_id: VM_COMPOSITION_CIRCUIT_ID,
-            circuit: &preprocessing.vm_composition_reference,
-        },
-        SegmentCompositionInputLane {
-            verifier_id: POSEIDON2_VERIFIER_ID,
-            circuit_id: POSEIDON2_COMPOSITION_CIRCUIT_ID,
-            circuit: &preprocessing.poseidon2_composition_reference,
-        },
-    ];
-    let segment_witnesses = match &branch {
-        UniversalAssemblyBranch::Segment {
-            vm_composition_circuit,
-            poseidon2_composition_circuit,
-            ..
-        } => [
-            SegmentCompositionInputLane {
-                verifier_id: SEGMENT_VERIFIER_ID,
-                circuit_id: VM_COMPOSITION_CIRCUIT_ID,
-                circuit: vm_composition_circuit,
-            },
-            SegmentCompositionInputLane {
-                verifier_id: POSEIDON2_VERIFIER_ID,
-                circuit_id: POSEIDON2_COMPOSITION_CIRCUIT_ID,
-                circuit: poseidon2_composition_circuit,
-            },
-        ],
-        UniversalAssemblyBranch::Binary { .. } | UniversalAssemblyBranch::Empty { .. } => {
-            segment_references
-        }
-    };
     crate::vm_air_composition_input_air::push_segment_air_composition_inputs(
         &mut composition_table,
         &preprocessing.vm_composition_input,
-        &segment_references,
-        &segment_witnesses,
-        &recursion_references,
-        &recursion_witnesses,
+        &references.segment_composition_lanes(),
+        &witnesses.segment_composition_lanes(),
+        &references.recursion_composition_lanes(),
+        &witnesses.recursion_composition_lanes(),
         proof_kind,
     )
     .map_err(|error| stage("segment AIR-composition inputs", error))?;
@@ -2241,52 +2115,12 @@ fn assemble_universal_components(
     )
     .map_err(|error| stage("trace Merkle paths", error))?;
 
-    let pcs_references = preprocessing.pcs_references.lanes();
-    let pcs_witnesses = match &branch {
-        UniversalAssemblyBranch::Segment {
-            pcs_circuit,
-            poseidon2_pcs_circuit,
-            ..
-        } => [
-            PcsDeepCircuitLane {
-                verifier_id: SEGMENT_VERIFIER_ID,
-                circuit_id: PCS_CIRCUIT_IDS[0],
-                circuit: pcs_circuit,
-            },
-            PcsDeepCircuitLane {
-                verifier_id: POSEIDON2_VERIFIER_ID,
-                circuit_id: PCS_CIRCUIT_IDS[1],
-                circuit: poseidon2_pcs_circuit,
-            },
-            pcs_references[2],
-            pcs_references[3],
-        ],
-        UniversalAssemblyBranch::Binary {
-            left_child,
-            right_child,
-            ..
-        } => [
-            pcs_references[0],
-            pcs_references[1],
-            PcsDeepCircuitLane {
-                verifier_id: LEFT_RECURSION_VERIFIER_ID,
-                circuit_id: PCS_CIRCUIT_IDS[2],
-                circuit: &left_child.pcs_circuit,
-            },
-            PcsDeepCircuitLane {
-                verifier_id: RIGHT_RECURSION_VERIFIER_ID,
-                circuit_id: PCS_CIRCUIT_IDS[3],
-                circuit: &right_child.pcs_circuit,
-            },
-        ],
-        UniversalAssemblyBranch::Empty { .. } => pcs_references,
-    };
     let mut pcs_input_table = crate::pcs_deep_input_air::PcsDeepInputTable::new();
     crate::pcs_deep_input_air::push_pcs_deep_inputs(
         &mut pcs_input_table,
         &preprocessing.pcs_input,
-        pcs_references,
-        pcs_witnesses,
+        references.pcs_lanes(),
+        witnesses.pcs_lanes(),
         proof_kind,
     )
     .map_err(|error| stage("PCS DEEP inputs", error))?;
@@ -2376,157 +2210,18 @@ fn assemble_universal_components(
         proof_kind,
     )
     .map_err(|error| stage("FRI verifier control", error))?;
-    let fri_references = preprocessing.fri_references.lanes();
-    let fri_witnesses = match &branch {
-        UniversalAssemblyBranch::Segment {
-            fri_circuit,
-            poseidon2_fri_circuit,
-            ..
-        } => [
-            FriVerifierCircuitLane {
-                verifier_id: SEGMENT_VERIFIER_ID,
-                circuit_id: FRI_CIRCUIT_IDS[0],
-                circuit: fri_circuit,
-            },
-            FriVerifierCircuitLane {
-                verifier_id: POSEIDON2_VERIFIER_ID,
-                circuit_id: FRI_CIRCUIT_IDS[1],
-                circuit: poseidon2_fri_circuit,
-            },
-            fri_references[2],
-            fri_references[3],
-        ],
-        UniversalAssemblyBranch::Binary {
-            left_child,
-            right_child,
-            ..
-        } => [
-            fri_references[0],
-            fri_references[1],
-            FriVerifierCircuitLane {
-                verifier_id: LEFT_RECURSION_VERIFIER_ID,
-                circuit_id: FRI_CIRCUIT_IDS[2],
-                circuit: &left_child.fri_circuit,
-            },
-            FriVerifierCircuitLane {
-                verifier_id: RIGHT_RECURSION_VERIFIER_ID,
-                circuit_id: FRI_CIRCUIT_IDS[3],
-                circuit: &right_child.fri_circuit,
-            },
-        ],
-        UniversalAssemblyBranch::Empty { .. } => fri_references,
-    };
     let mut fri_input_table = crate::fri_verifier_input_air::FriVerifierInputTable::new();
     crate::fri_verifier_input_air::push_fri_verifier_inputs(
         &mut fri_input_table,
         &preprocessing.fri_input,
-        fri_references,
-        fri_witnesses,
+        references.fri_lanes(),
+        witnesses.fri_lanes(),
         proof_kind,
     )
     .map_err(|error| stage("FRI verifier inputs", error))?;
 
     let mut circuit_traces = CircuitTraces::default();
-    crate::statement_semantics_lowering::lower_statement_semantics_circuit(
-        &mut circuit_traces,
-        STATEMENT_CIRCUIT_ID,
-        &preprocessing.statement_reference,
-        statement_circuit,
-    )
-    .map_err(|error| stage("statement circuit lowering", error))?;
-    if let UniversalAssemblyBranch::Segment {
-        vm_claim_circuit,
-        vm_public_logup_circuit,
-        vm_composition_circuit,
-        poseidon2_composition_circuit,
-        ..
-    } = &branch
-    {
-        crate::vm_public_claim_semantics_lowering::lower_vm_public_claim_semantics_circuit(
-            &mut circuit_traces,
-            VM_CLAIM_CIRCUIT_ID,
-            &preprocessing.vm_claim_reference,
-            vm_claim_circuit,
-        )
-        .map_err(|error| stage("VM claim circuit lowering", error))?;
-        crate::vm_public_logup_lowering::lower_vm_public_logup_circuit(
-            &mut circuit_traces,
-            VM_PUBLIC_LOGUP_CIRCUIT_ID,
-            &preprocessing.vm_public_logup_reference,
-            vm_public_logup_circuit,
-        )
-        .map_err(|error| stage("VM public-LogUp circuit lowering", error))?;
-        crate::vm_air_composition_lowering::lower_vm_air_composition_circuit(
-            &mut circuit_traces,
-            VM_COMPOSITION_CIRCUIT_ID,
-            &preprocessing.vm_composition_reference,
-            vm_composition_circuit,
-        )
-        .map_err(|error| stage("VM AIR-composition circuit lowering", error))?;
-        crate::vm_air_composition_lowering::lower_vm_air_composition_circuit(
-            &mut circuit_traces,
-            POSEIDON2_COMPOSITION_CIRCUIT_ID,
-            &preprocessing.poseidon2_composition_reference,
-            poseidon2_composition_circuit,
-        )
-        .map_err(|error| stage("Poseidon2 AIR-composition circuit lowering", error))?;
-    }
-    if let UniversalAssemblyBranch::Binary {
-        left_child,
-        right_child,
-        ..
-    } = &branch
-    {
-        for (reference, witness) in preprocessing
-            .recursion_composition_references
-            .lanes()
-            .into_iter()
-            .zip([
-                left_child.composition_lane(),
-                right_child.composition_lane(),
-            ])
-        {
-            crate::recursion_air_composition_lowering::lower_recursion_air_composition_circuit(
-                &mut circuit_traces,
-                reference.circuit_id,
-                reference.circuit,
-                witness.circuit,
-            )
-            .map_err(|error| stage("recursion AIR-composition circuit lowering", error))?;
-        }
-    }
-    let active_pcs = match proof_kind {
-        ProofKind::SegmentLeaf => 0..2,
-        ProofKind::BinaryNode => 2..4,
-        ProofKind::EmptyLeaf => 0..0,
-    };
-    for lane in active_pcs {
-        let reference = pcs_references[lane];
-        let witness = pcs_witnesses[lane];
-        crate::pcs_deep_lowering::lower_pcs_deep_circuit(
-            &mut circuit_traces,
-            reference.circuit_id,
-            reference.circuit,
-            witness.circuit,
-        )
-        .map_err(|error| stage("PCS DEEP circuit lowering", error))?;
-    }
-    let active_fri = match proof_kind {
-        ProofKind::SegmentLeaf => 0..2,
-        ProofKind::BinaryNode => 2..4,
-        ProofKind::EmptyLeaf => 0..0,
-    };
-    for lane in active_fri {
-        let reference = fri_references[lane];
-        let witness = fri_witnesses[lane];
-        crate::fri_verifier_lowering::lower_fri_verifier_circuit(
-            &mut circuit_traces,
-            reference.circuit_id,
-            reference.circuit,
-            witness.circuit,
-        )
-        .map_err(|error| stage("FRI verifier circuit lowering", error))?;
-    }
+    lower_fixed_circuits(&mut circuit_traces, &references, &witnesses, proof_kind)?;
 
     original_components.transcript_air = table_trace(
         transcript_table.into_witness_with_log_size(component_log_sizes.transcript_air),
@@ -2702,105 +2397,44 @@ fn assemble_universal_components(
     })
 }
 
-const STATEMENT_CIRCUIT_ID: u32 = 1;
-const VM_CLAIM_CIRCUIT_ID: u32 = 2;
-const VM_PUBLIC_LOGUP_CIRCUIT_ID: u32 = 3;
-const VM_COMPOSITION_CIRCUIT_ID: u32 = 4;
-const POSEIDON2_COMPOSITION_CIRCUIT_ID: u32 = 5;
-const LEFT_RECURSION_COMPOSITION_CIRCUIT_ID: u32 = 6;
-const RIGHT_RECURSION_COMPOSITION_CIRCUIT_ID: u32 = 7;
-const PCS_CIRCUIT_IDS: [u32; 4] = [10, 11, 12, 13];
-const FRI_CIRCUIT_IDS: [u32; 4] = [20, 21, 22, 23];
-
-struct PcsCircuitSet {
-    vm: PcsDeepCircuit,
-    poseidon2: PcsDeepCircuit,
-    left: PcsDeepCircuit,
-    right: PcsDeepCircuit,
+/// Inactive graphs that fix the structure of every circuit.
+struct ReferenceCircuits {
+    statement: StatementSemanticsCircuit,
+    vm_claim: VmPublicClaimSemanticsCircuit,
+    vm_public_logup: VmPublicLogupCircuit,
+    vm_composition: VmAirCompositionCircuit,
+    poseidon2_composition: VmAirCompositionCircuit,
+    left_composition: RecursionAirCompositionCircuit,
+    right_composition: RecursionAirCompositionCircuit,
+    vm_pcs: PcsDeepCircuit,
+    poseidon2_pcs: PcsDeepCircuit,
+    left_pcs: PcsDeepCircuit,
+    right_pcs: PcsDeepCircuit,
+    vm_fri: FriVerifierCircuit,
+    poseidon2_fri: FriVerifierCircuit,
+    left_fri: FriVerifierCircuit,
+    right_fri: FriVerifierCircuit,
 }
 
-struct RecursionCompositionCircuitSet {
-    left: RecursionAirCompositionCircuit,
-    right: RecursionAirCompositionCircuit,
-}
-
-impl RecursionCompositionCircuitSet {
-    fn lanes(&self) -> [RecursionCompositionInputLane<'_>; 2] {
-        [
-            RecursionCompositionInputLane {
-                verifier_id: LEFT_RECURSION_VERIFIER_ID,
-                circuit_id: LEFT_RECURSION_COMPOSITION_CIRCUIT_ID,
-                statement_scope: LEFT_STATEMENT_SCOPE,
-                circuit: &self.left,
-            },
-            RecursionCompositionInputLane {
-                verifier_id: RIGHT_RECURSION_VERIFIER_ID,
-                circuit_id: RIGHT_RECURSION_COMPOSITION_CIRCUIT_ID,
-                statement_scope: RIGHT_STATEMENT_SCOPE,
-                circuit: &self.right,
-            },
-        ]
-    }
-}
-
-impl PcsCircuitSet {
-    fn lanes(&self) -> [PcsDeepCircuitLane<'_>; 4] {
-        [
-            PcsDeepCircuitLane {
-                verifier_id: SEGMENT_VERIFIER_ID,
-                circuit_id: PCS_CIRCUIT_IDS[0],
-                circuit: &self.vm,
-            },
-            PcsDeepCircuitLane {
-                verifier_id: POSEIDON2_VERIFIER_ID,
-                circuit_id: PCS_CIRCUIT_IDS[1],
-                circuit: &self.poseidon2,
-            },
-            PcsDeepCircuitLane {
-                verifier_id: LEFT_RECURSION_VERIFIER_ID,
-                circuit_id: PCS_CIRCUIT_IDS[2],
-                circuit: &self.left,
-            },
-            PcsDeepCircuitLane {
-                verifier_id: RIGHT_RECURSION_VERIFIER_ID,
-                circuit_id: PCS_CIRCUIT_IDS[3],
-                circuit: &self.right,
-            },
-        ]
-    }
-}
-
-struct FriCircuitSet {
-    vm: FriVerifierCircuit,
-    poseidon2: FriVerifierCircuit,
-    left: FriVerifierCircuit,
-    right: FriVerifierCircuit,
-}
-
-impl FriCircuitSet {
-    fn lanes(&self) -> [FriVerifierCircuitLane<'_>; 4] {
-        [
-            FriVerifierCircuitLane {
-                verifier_id: SEGMENT_VERIFIER_ID,
-                circuit_id: FRI_CIRCUIT_IDS[0],
-                circuit: &self.vm,
-            },
-            FriVerifierCircuitLane {
-                verifier_id: POSEIDON2_VERIFIER_ID,
-                circuit_id: FRI_CIRCUIT_IDS[1],
-                circuit: &self.poseidon2,
-            },
-            FriVerifierCircuitLane {
-                verifier_id: LEFT_RECURSION_VERIFIER_ID,
-                circuit_id: FRI_CIRCUIT_IDS[2],
-                circuit: &self.left,
-            },
-            FriVerifierCircuitLane {
-                verifier_id: RIGHT_RECURSION_VERIFIER_ID,
-                circuit_id: FRI_CIRCUIT_IDS[3],
-                circuit: &self.right,
-            },
-        ]
+impl ReferenceCircuits {
+    const fn circuits(&self) -> FixedCircuits<'_> {
+        FixedCircuits {
+            statement: &self.statement,
+            vm_claim: &self.vm_claim,
+            vm_public_logup: &self.vm_public_logup,
+            vm_composition: &self.vm_composition,
+            poseidon2_composition: &self.poseidon2_composition,
+            left_composition: &self.left_composition,
+            right_composition: &self.right_composition,
+            vm_pcs: &self.vm_pcs,
+            poseidon2_pcs: &self.poseidon2_pcs,
+            left_pcs: &self.left_pcs,
+            right_pcs: &self.right_pcs,
+            vm_fri: &self.vm_fri,
+            poseidon2_fri: &self.poseidon2_fri,
+            left_fri: &self.left_fri,
+            right_fri: &self.right_fri,
+        }
     }
 }
 
@@ -2814,30 +2448,23 @@ pub(crate) struct UniversalPreprocessing {
     relation_challenge: RelationChallengePreprocessed,
     verifier_randomness: VerifierRandomnessPreprocessed,
     statement_input: StatementInputPreprocessed,
-    statement_reference: StatementSemanticsCircuit,
     statement_semantics: StatementSemanticsInputPreprocessed,
     vm_claim_input: VmPublicClaimInputPreprocessed,
     vm_claim_hash: VmPublicClaimHashPreprocessed,
     vm_io_hash: VmPublicIoHashPreprocessed,
-    vm_claim_reference: VmPublicClaimSemanticsCircuit,
     vm_claim_semantics: VmPublicClaimSemanticsInputPreprocessed,
-    vm_public_logup_reference: VmPublicLogupCircuit,
     vm_public_logup_input: VmPublicLogupInputPreprocessed,
     vm_public_logup_control: VmPublicLogupControlPreprocessed,
-    vm_composition_reference: VmAirCompositionCircuit,
-    poseidon2_composition_reference: VmAirCompositionCircuit,
-    recursion_composition_references: RecursionCompositionCircuitSet,
+    references: ReferenceCircuits,
     vm_composition_input: VmAirCompositionInputPreprocessed,
     vm_composition_control: VmAirCompositionControlPreprocessed,
     query_position: QueryPositionPreprocessed,
     merkle_root: MerkleRootPreprocessed,
     trace_merkle: TraceMerklePreprocessed,
     pcs_profiles: [PcsDeepProfile; 3],
-    pcs_references: PcsCircuitSet,
     pcs_input: PcsDeepInputPreprocessed,
     fri_merkle: FriMerklePreprocessed,
     fri_profiles: [FriVerifierProfile; 3],
-    fri_references: FriCircuitSet,
     fri_control: FriVerifierControlPreprocessed,
     fri_input: FriVerifierInputPreprocessed,
     qm31_mul_schedule: crate::qm31_mul::Qm31MulPreprocessed,
@@ -2894,9 +2521,11 @@ impl UniversalPreprocessing {
                 right: &zero_statement,
                 parent: &zero_statement,
             });
-        let statement_semantics =
-            StatementSemanticsInputPreprocessed::new(&statement_reference, STATEMENT_CIRCUIT_ID)
-                .map_err(|error| stage("statement-semantics preprocessing", error))?;
+        let statement_semantics = StatementSemanticsInputPreprocessed::new(
+            &statement_reference,
+            FixedCircuit::Statement.id(),
+        )
+        .map_err(|error| stage("statement-semantics preprocessing", error))?;
 
         let claim_shape = profile.public_claim_shape();
         let vm_claim_input = VmPublicClaimInputPreprocessed::new(claim_shape)
@@ -2918,9 +2547,11 @@ impl UniversalPreprocessing {
             },
         )
         .map_err(|error| stage("VM-claim semantic reference", error))?;
-        let vm_claim_semantics =
-            VmPublicClaimSemanticsInputPreprocessed::new(&vm_claim_reference, VM_CLAIM_CIRCUIT_ID)
-                .map_err(|error| stage("VM-claim semantic preprocessing", error))?;
+        let vm_claim_semantics = VmPublicClaimSemanticsInputPreprocessed::new(
+            &vm_claim_reference,
+            FixedCircuit::VmClaim.id(),
+        )
+        .map_err(|error| stage("VM-claim semantic preprocessing", error))?;
 
         let claimed_sum_count =
             u32::try_from(COMPONENT_COUNT).map_err(|error| stage("VM component count", error))?;
@@ -2929,7 +2560,7 @@ impl UniversalPreprocessing {
                 .map_err(|error| stage("VM public-LogUp reference", error))?;
         let vm_public_logup_input = VmPublicLogupInputPreprocessed::new(
             &vm_public_logup_reference,
-            VM_PUBLIC_LOGUP_CIRCUIT_ID,
+            FixedCircuit::VmPublicLogup.id(),
         )
         .map_err(|error| stage("VM public-LogUp input preprocessing", error))?;
         let vm_public_logup_control = VmPublicLogupControlPreprocessed::new(
@@ -2946,18 +2577,16 @@ impl UniversalPreprocessing {
         let poseidon2_composition_reference =
             build_poseidon2_air_composition_reference(POSEIDON2_COMPONENT_LOG_SIZE)
                 .map_err(|error| stage("Poseidon2 composition reference", error))?;
-        let recursion_composition_references = RecursionCompositionCircuitSet {
-            left: build_recursion_air_composition_reference(
-                recursion_component_log_sizes(),
-                &recursion_preprocessed_column_ids(),
-            )
-            .map_err(|error| stage("left recursion composition reference", error))?,
-            right: build_recursion_air_composition_reference(
-                recursion_component_log_sizes(),
-                &recursion_preprocessed_column_ids(),
-            )
-            .map_err(|error| stage("right recursion composition reference", error))?,
-        };
+        let left_composition = build_recursion_air_composition_reference(
+            recursion_component_log_sizes(),
+            &recursion_preprocessed_column_ids(),
+        )
+        .map_err(|error| stage("left recursion composition reference", error))?;
+        let right_composition = build_recursion_air_composition_reference(
+            recursion_component_log_sizes(),
+            &recursion_preprocessed_column_ids(),
+        )
+        .map_err(|error| stage("right recursion composition reference", error))?;
         let recursion_air_instruction_count =
             u32::try_from(profile.recursion_program().air_instruction_count())
                 .map_err(|error| stage("recursion AIR instruction count", error))?;
@@ -3014,18 +2643,14 @@ impl UniversalPreprocessing {
         )
         .map_err(|error| stage("Poseidon2 PCS circuit profile", error))?;
         let recursion_pcs_profile = recursion_pcs_profile(profile)?;
-        let pcs_references = PcsCircuitSet {
-            vm: build_pcs_deep_reference(&vm_pcs_profile)
-                .map_err(|error| stage("VM PCS reference", error))?,
-            poseidon2: build_pcs_deep_reference(&poseidon2_pcs_profile)
-                .map_err(|error| stage("Poseidon2 PCS reference", error))?,
-            left: build_pcs_deep_reference(&recursion_pcs_profile)
-                .map_err(|error| stage("left PCS reference", error))?,
-            right: build_pcs_deep_reference(&recursion_pcs_profile)
-                .map_err(|error| stage("right PCS reference", error))?,
-        };
-        let pcs_input = PcsDeepInputPreprocessed::new(pcs_references.lanes())
-            .map_err(|error| stage("PCS input preprocessing", error))?;
+        let vm_pcs = build_pcs_deep_reference(&vm_pcs_profile)
+            .map_err(|error| stage("VM PCS reference", error))?;
+        let poseidon2_pcs = build_pcs_deep_reference(&poseidon2_pcs_profile)
+            .map_err(|error| stage("Poseidon2 PCS reference", error))?;
+        let left_pcs = build_pcs_deep_reference(&recursion_pcs_profile)
+            .map_err(|error| stage("left PCS reference", error))?;
+        let right_pcs = build_pcs_deep_reference(&recursion_pcs_profile)
+            .map_err(|error| stage("right PCS reference", error))?;
 
         let fri_merkle = FriMerklePreprocessed::new(
             vm_plan,
@@ -3047,16 +2672,14 @@ impl UniversalPreprocessing {
             &raw_manifest.recursion_proof_shape,
         )
         .map_err(|error| stage("recursion FRI profile", error))?;
-        let fri_references = FriCircuitSet {
-            vm: build_fri_verifier_reference(&vm_fri_profile)
-                .map_err(|error| stage("VM FRI reference", error))?,
-            poseidon2: build_fri_verifier_reference(&poseidon2_fri_profile)
-                .map_err(|error| stage("Poseidon2 FRI reference", error))?,
-            left: build_fri_verifier_reference(&recursion_fri_profile)
-                .map_err(|error| stage("left FRI reference", error))?,
-            right: build_fri_verifier_reference(&recursion_fri_profile)
-                .map_err(|error| stage("right FRI reference", error))?,
-        };
+        let vm_fri = build_fri_verifier_reference(&vm_fri_profile)
+            .map_err(|error| stage("VM FRI reference", error))?;
+        let poseidon2_fri = build_fri_verifier_reference(&poseidon2_fri_profile)
+            .map_err(|error| stage("Poseidon2 FRI reference", error))?;
+        let left_fri = build_fri_verifier_reference(&recursion_fri_profile)
+            .map_err(|error| stage("left FRI reference", error))?;
+        let right_fri = build_fri_verifier_reference(&recursion_fri_profile)
+            .map_err(|error| stage("right FRI reference", error))?;
         let fri_control = FriVerifierControlPreprocessed::new([
             FriVerifierControlLane {
                 verifier_id: SEGMENT_VERIFIER_ID,
@@ -3080,91 +2703,33 @@ impl UniversalPreprocessing {
             },
         ])
         .map_err(|error| stage("FRI control preprocessing", error))?;
-        let fri_input = FriVerifierInputPreprocessed::new(fri_references.lanes())
+        let references = ReferenceCircuits {
+            statement: statement_reference,
+            vm_claim: vm_claim_reference,
+            vm_public_logup: vm_public_logup_reference,
+            vm_composition: vm_composition_reference,
+            poseidon2_composition: poseidon2_composition_reference,
+            left_composition,
+            right_composition,
+            vm_pcs,
+            poseidon2_pcs,
+            left_pcs,
+            right_pcs,
+            vm_fri,
+            poseidon2_fri,
+            left_fri,
+            right_fri,
+        };
+        let circuits = references.circuits();
+        let pcs_input = PcsDeepInputPreprocessed::new(circuits.pcs_lanes())
+            .map_err(|error| stage("PCS input preprocessing", error))?;
+        let fri_input = FriVerifierInputPreprocessed::new(circuits.fri_lanes())
             .map_err(|error| stage("FRI input preprocessing", error))?;
-
         let vm_composition_input =
             VmAirCompositionInputPreprocessed::new_with_segment_and_recursion_inputs(
-                &[
-                    SegmentCompositionInputLane {
-                        verifier_id: SEGMENT_VERIFIER_ID,
-                        circuit_id: VM_COMPOSITION_CIRCUIT_ID,
-                        circuit: &vm_composition_reference,
-                    },
-                    SegmentCompositionInputLane {
-                        verifier_id: POSEIDON2_VERIFIER_ID,
-                        circuit_id: POSEIDON2_COMPOSITION_CIRCUIT_ID,
-                        circuit: &poseidon2_composition_reference,
-                    },
-                ],
-                &recursion_composition_references.lanes(),
-                &[
-                    CircuitAnchorLane {
-                        circuit_id: STATEMENT_CIRCUIT_ID,
-                        circuit: statement_reference.circuit(),
-                        active_in: CircuitAnchorMode::ALL,
-                    },
-                    CircuitAnchorLane {
-                        circuit_id: VM_CLAIM_CIRCUIT_ID,
-                        circuit: vm_claim_reference.circuit(),
-                        active_in: CircuitAnchorMode::SEGMENT,
-                    },
-                    CircuitAnchorLane {
-                        circuit_id: VM_PUBLIC_LOGUP_CIRCUIT_ID,
-                        circuit: vm_public_logup_reference.circuit(),
-                        active_in: CircuitAnchorMode::SEGMENT,
-                    },
-                    CircuitAnchorLane {
-                        circuit_id: LEFT_RECURSION_COMPOSITION_CIRCUIT_ID,
-                        circuit: recursion_composition_references.left.circuit(),
-                        active_in: CircuitAnchorMode::BINARY,
-                    },
-                    CircuitAnchorLane {
-                        circuit_id: RIGHT_RECURSION_COMPOSITION_CIRCUIT_ID,
-                        circuit: recursion_composition_references.right.circuit(),
-                        active_in: CircuitAnchorMode::BINARY,
-                    },
-                    CircuitAnchorLane {
-                        circuit_id: PCS_CIRCUIT_IDS[0],
-                        circuit: pcs_references.vm.circuit(),
-                        active_in: CircuitAnchorMode::SEGMENT,
-                    },
-                    CircuitAnchorLane {
-                        circuit_id: PCS_CIRCUIT_IDS[1],
-                        circuit: pcs_references.poseidon2.circuit(),
-                        active_in: CircuitAnchorMode::SEGMENT,
-                    },
-                    CircuitAnchorLane {
-                        circuit_id: PCS_CIRCUIT_IDS[2],
-                        circuit: pcs_references.left.circuit(),
-                        active_in: CircuitAnchorMode::BINARY,
-                    },
-                    CircuitAnchorLane {
-                        circuit_id: PCS_CIRCUIT_IDS[3],
-                        circuit: pcs_references.right.circuit(),
-                        active_in: CircuitAnchorMode::BINARY,
-                    },
-                    CircuitAnchorLane {
-                        circuit_id: FRI_CIRCUIT_IDS[0],
-                        circuit: fri_references.vm.circuit(),
-                        active_in: CircuitAnchorMode::SEGMENT,
-                    },
-                    CircuitAnchorLane {
-                        circuit_id: FRI_CIRCUIT_IDS[1],
-                        circuit: fri_references.poseidon2.circuit(),
-                        active_in: CircuitAnchorMode::SEGMENT,
-                    },
-                    CircuitAnchorLane {
-                        circuit_id: FRI_CIRCUIT_IDS[2],
-                        circuit: fri_references.left.circuit(),
-                        active_in: CircuitAnchorMode::BINARY,
-                    },
-                    CircuitAnchorLane {
-                        circuit_id: FRI_CIRCUIT_IDS[3],
-                        circuit: fri_references.right.circuit(),
-                        active_in: CircuitAnchorMode::BINARY,
-                    },
-                ],
+                &circuits.segment_composition_lanes(),
+                &circuits.recursion_composition_lanes(),
+                &circuits.anchors(),
             )
             .map_err(|error| stage("circuit-anchor preprocessing", error))?;
 
@@ -3176,29 +2741,7 @@ impl UniversalPreprocessing {
             (ProofKind::BinaryNode, &mut binary_operations),
             (ProofKind::EmptyLeaf, &mut empty_operations),
         ] {
-            lower_all_fixed_circuits(
-                operations,
-                proof_kind,
-                &statement_reference,
-                &vm_claim_reference,
-                &vm_public_logup_reference,
-                [
-                    SegmentCompositionInputLane {
-                        verifier_id: SEGMENT_VERIFIER_ID,
-                        circuit_id: VM_COMPOSITION_CIRCUIT_ID,
-                        circuit: &vm_composition_reference,
-                    },
-                    SegmentCompositionInputLane {
-                        verifier_id: POSEIDON2_VERIFIER_ID,
-                        circuit_id: POSEIDON2_COMPOSITION_CIRCUIT_ID,
-                        circuit: &poseidon2_composition_reference,
-                    },
-                ],
-                recursion_composition_references.lanes(),
-                pcs_references.lanes(),
-                fri_references.lanes(),
-                "reference circuit schedule",
-            )?;
+            lower_fixed_circuits(operations, &circuits, &circuits, proof_kind)?;
         }
         let capacities = recursion_component_log_sizes();
         let qm31_mul_schedule = crate::qm31_mul::Qm31MulPreprocessed::new_for_modes(
@@ -3238,30 +2781,23 @@ impl UniversalPreprocessing {
             relation_challenge,
             verifier_randomness,
             statement_input,
-            statement_reference,
             statement_semantics,
             vm_claim_input,
             vm_claim_hash,
             vm_io_hash,
-            vm_claim_reference,
             vm_claim_semantics,
-            vm_public_logup_reference,
             vm_public_logup_input,
             vm_public_logup_control,
-            vm_composition_reference,
-            poseidon2_composition_reference,
-            recursion_composition_references,
+            references,
             vm_composition_input,
             vm_composition_control,
             query_position,
             merkle_root,
             trace_merkle,
             pcs_profiles: [vm_pcs_profile, poseidon2_pcs_profile, recursion_pcs_profile],
-            pcs_references,
             pcs_input,
             fri_merkle,
             fri_profiles: [vm_fri_profile, poseidon2_fri_profile, recursion_fri_profile],
-            fri_references,
             fri_control,
             fri_input,
             qm31_mul_schedule,
@@ -3416,84 +2952,8 @@ impl UniversalPreprocessing {
         proof_kind: ProofKind,
     ) -> Result<[u32; 3], UniversalWitnessError> {
         let mut traces = CircuitTraces::default();
-        crate::statement_semantics_lowering::lower_statement_semantics_circuit(
-            &mut traces,
-            STATEMENT_CIRCUIT_ID,
-            &self.statement_reference,
-            &self.statement_reference,
-        )
-        .map_err(|error| stage("statement reference lowering", error))?;
-        if proof_kind == ProofKind::SegmentLeaf {
-            crate::vm_public_claim_semantics_lowering::lower_vm_public_claim_semantics_circuit(
-                &mut traces,
-                VM_CLAIM_CIRCUIT_ID,
-                &self.vm_claim_reference,
-                &self.vm_claim_reference,
-            )
-            .map_err(|error| stage("VM claim reference lowering", error))?;
-            crate::vm_public_logup_lowering::lower_vm_public_logup_circuit(
-                &mut traces,
-                VM_PUBLIC_LOGUP_CIRCUIT_ID,
-                &self.vm_public_logup_reference,
-                &self.vm_public_logup_reference,
-            )
-            .map_err(|error| stage("VM public-LogUp reference lowering", error))?;
-            crate::vm_air_composition_lowering::lower_vm_air_composition_circuit(
-                &mut traces,
-                VM_COMPOSITION_CIRCUIT_ID,
-                &self.vm_composition_reference,
-                &self.vm_composition_reference,
-            )
-            .map_err(|error| stage("VM composition reference lowering", error))?;
-            crate::vm_air_composition_lowering::lower_vm_air_composition_circuit(
-                &mut traces,
-                POSEIDON2_COMPOSITION_CIRCUIT_ID,
-                &self.poseidon2_composition_reference,
-                &self.poseidon2_composition_reference,
-            )
-            .map_err(|error| stage("Poseidon2 composition reference lowering", error))?;
-        }
-        if proof_kind == ProofKind::BinaryNode {
-            for lane in self.recursion_composition_references.lanes() {
-                crate::recursion_air_composition_lowering::lower_recursion_air_composition_circuit(
-                    &mut traces,
-                    lane.circuit_id,
-                    lane.circuit,
-                    lane.circuit,
-                )
-                .map_err(|error| stage("recursion composition reference lowering", error))?;
-            }
-        }
-        let pcs_lanes = self.pcs_references.lanes();
-        let pcs_lanes = if proof_kind == ProofKind::SegmentLeaf {
-            &pcs_lanes[..2]
-        } else {
-            &pcs_lanes[2..]
-        };
-        for lane in pcs_lanes {
-            crate::pcs_deep_lowering::lower_pcs_deep_circuit(
-                &mut traces,
-                lane.circuit_id,
-                lane.circuit,
-                lane.circuit,
-            )
-            .map_err(|error| stage("PCS reference lowering", error))?;
-        }
-        let fri_lanes = self.fri_references.lanes();
-        let fri_lanes = if proof_kind == ProofKind::SegmentLeaf {
-            &fri_lanes[..2]
-        } else {
-            &fri_lanes[2..]
-        };
-        for lane in fri_lanes {
-            crate::fri_verifier_lowering::lower_fri_verifier_circuit(
-                &mut traces,
-                lane.circuit_id,
-                lane.circuit,
-                lane.circuit,
-            )
-            .map_err(|error| stage("FRI reference lowering", error))?;
-        }
+        let circuits = self.references.circuits();
+        lower_fixed_circuits(&mut traces, &circuits, &circuits, proof_kind)?;
         Ok([
             natural_log_size(traces.qm31_mul.len()),
             natural_log_size(traces.qm31_inv.len()),

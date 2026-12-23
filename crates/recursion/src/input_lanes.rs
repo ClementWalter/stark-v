@@ -21,6 +21,15 @@ const LANES: [u32; 4] = [
     RIGHT_RECURSION_VERIFIER_ID,
 ];
 
+/// The proof kind whose predicate verifies the lane's proof.
+pub(crate) const fn lane_proof_kind(verifier_id: u32) -> Option<ProofKind> {
+    match verifier_id {
+        SEGMENT_VERIFIER_ID | POSEIDON2_VERIFIER_ID => Some(ProofKind::SegmentLeaf),
+        LEFT_RECURSION_VERIFIER_ID | RIGHT_RECURSION_VERIFIER_ID => Some(ProofKind::BinaryNode),
+        _ => None,
+    }
+}
+
 pub struct Lane<'a, C> {
     pub verifier_id: u32,
     pub circuit_id: u32,
@@ -173,13 +182,7 @@ pub(crate) fn push_inputs<S: LaneSource<P>, P: PartialEq>(
         circuit,
     } in witnesses
     {
-        let active = match verifier_id {
-            SEGMENT_VERIFIER_ID | POSEIDON2_VERIFIER_ID => kind == ProofKind::SegmentLeaf,
-            LEFT_RECURSION_VERIFIER_ID | RIGHT_RECURSION_VERIFIER_ID => {
-                kind == ProofKind::BinaryNode
-            }
-            _ => return Err(UnknownVerifierId { verifier_id }),
-        };
+        let active = lane_proof_kind(verifier_id).ok_or(UnknownVerifierId { verifier_id })? == kind;
         let arena = circuit.circuit().arena();
         let uses = use_counts_for_outputs(&arena, circuit.circuit().outputs());
         for binding in circuit.input_bindings() {

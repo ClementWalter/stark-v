@@ -74,6 +74,14 @@ fn modules_using(names: &[&str]) -> Vec<String> {
     &["all_node_values", "all_values", "trace_decommitment", "unsorted_query_locations"],
     &["stark_openings.rs"]
 )]
+#[case::verifier_lanes(
+    &["FriVerifierCircuitLane", "PcsDeepCircuitLane", "RecursionCompositionInputLane"],
+    &["fixed_circuits.rs"]
+)]
+#[case::segment_composition_lanes(
+    &["CircuitAnchorLane", "SegmentCompositionInputLane"],
+    &["fixed_circuits.rs", "vm_air_composition_input_air.rs"]
+)]
 fn only_the_owners_use(#[case] names: &[&str], #[case] owners: &[&str]) {
     assert_eq!(modules_using(names), owners);
 }
