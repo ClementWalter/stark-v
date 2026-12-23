@@ -30,9 +30,9 @@ The main workspace boundaries are:
 - `recursion`: the universal recursive-verifier AIR plus manifest-bound outer
   proving and verification for segment leaves, empty leaves, and two-child
   binary parents, with a level-ordered driver that reduces a segmented run to
-  one root statement and proof and an application verifier that binds that sole
-  proof to the expected complete execution; the frozen profile encodes each
-  produced root in an exact 3,479,096-byte wire with one verifier schedule;
+  one root statement and proof. The application verifier checks that proof
+  against the expected complete execution. The frozen profile fixes the root
+  proof at 3,477,552 bytes and uses one verifier schedule for every tree.
 - `sdk` and `guest-lib`: host and guest interfaces.
 
 ### Memory Layout

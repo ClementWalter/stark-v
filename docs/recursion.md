@@ -23,17 +23,15 @@ segment leaves, canonical empty leaves, and binary parents that verify two
 recursion proofs. Its level-ordered tree driver proves finalized VM segments,
 adds canonical padding, and returns only one root statement and root proof. The
 application root verifier binds that proof to a caller-supplied complete
-execution. Every successfully produced canonical root proof encodes through the
-frozen 3,479,096-byte proof wire and uses the same profile-owned 4,945-step
-verifier plan.
+execution. Every canonical root proof encodes to 3,477,552 bytes and uses the
+same 4,946-step verifier plan, regardless of the number of segments.
 
 The implemented foundation includes:
 
 - a canonical protocol manifest and fixed-width proof wire;
 - one frozen protocol profile without a version suffix, derived from the VM,
-  detached Poseidon2, and universal generated AIR programs, with 193 FRI
-  queries, 4 KiB public-input and public-output capacities, and an exact
-  3,479,096-byte universal proof wire;
+  detached Poseidon2, and universal generated AIR programs, with 193 FRI queries
+  and 4 KiB each for public input and output;
 - fixed segment trace generation that pads ordinary VM instruction and access
   tables to log size 6, the finalized program, memory, and Merkle tables to log
   size 11, and the detached Poseidon2 table to its independent fixed geometry,
@@ -82,10 +80,10 @@ The implemented foundation includes:
 - component, malformed-witness, relation-closure, and leaf-binding tests.
 
 The supported parallel profile proves at most two independent tree jobs in an
-outer Rayon wave and retains STWO proof-kernel parallelism in the same pool. An
-outer-only active-profile binary root was 20.10% slower and used 0.55 GB more
-peak RSS, so independent-job parallelism does not replace inner parallelism once
-the tree reaches its single root proof.
+outer Rayon wave and retains STWO proof-kernel parallelism in the same pool. On
+the PRE-001 profile, proving a binary root with outer parallelism alone took
+20.10% longer and used 0.55 GB more peak RSS than proving it with the shared
+pool.
 
 Segment, empty, and binary witnesses produce recursion proofs that bind the
 expected protocol, statement, component claims, interaction claims, and STWO
@@ -93,18 +91,17 @@ proof. A real recursion proof can be encoded and verified as either binary
 child. Swapped, duplicated, gapped, overlapping, and job-mismatched child pairs
 are rejected at the unique fold boundary. The earlier integrated-Poseidon
 profile produced and verified roots for runs with 1, 2, 3, 4, and 8 executed
-segments. The active split-proof profile has revalidated real one-segment,
-binary, and padded roots. These cover the leaf, exact binary, and non-power-of-
-two padding boundaries; larger exact powers repeat the binary reduction shape.
+segments. The August 2026 split-proof profile verified real one-segment, binary
+and padded roots. These cover the leaf, exact binary and padding cases. Larger
+powers of two repeat the binary reduction.
 
 `root::verify_recursive_root` accepts a segmentation-free
 `CompleteExecutionStatement` and exactly one `RecursionProof`. It requires the
 proof statement to be the canonical complete root, compares the expected
 protocol, program, initial and final machine states, public input, public
 output, and total cycles, then runs the manifest-bound recursion verifier. The
-active split-proof profile encodes and verifies actual segment-leaf, binary, and
-padded roots. Its fixed wire type and verifier-plan digest are independent of
-the executed segment count by construction.
+fixed wire type and verifier-plan digest are independent of the executed segment
+count.
 
 In `roster.rs`, `universal_roster!` orders 36 components for commitments,
 interactions, claimed sums and composition. The declaration generates named

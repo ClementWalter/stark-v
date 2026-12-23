@@ -179,8 +179,8 @@ set.
   - The generated VM, detached Poseidon2, and universal AIR programs derive
     their fixed proof geometries, verifier plans, preprocessing registries,
     exact wire types, and the protocol identifier from one profile constructor.
-  - The profile fixes 193 FRI queries, 4 KiB public-input and public-output
-    capacities, and a 3,479,096-byte universal proof wire.
+  - The current profile fixes 193 FRI queries, 4 KiB each for public input and
+    output, and a universal proof wire of 3,477,552 bytes.
   - Evidence: commit `b0a3f2ae`; focused profile, manifest mutation, macro,
     recursion, full release workspace, and repository hook suites passed.
 - `[done] REC-001` Adapt a real segment proof to the recursive leaf wire.
@@ -299,18 +299,16 @@ set.
     recursion and direct-DSL suites passed, release checks and clippy passed,
     and repository hooks passed.
 - `[done] REC-010` Demonstrate constant root-proof size.
-  - Every successfully produced canonical root encodes as the profile-owned
-    3,479,096-byte `RootProofBytes` type and uses the same 4,945-step verifier
-    plan with one checked digest.
-  - The earlier integrated-Poseidon profile produced real segment-leaf, binary,
-    padded-binary, 4-segment, and 8-segment roots through the same fixed wire
-    and verifier plan. The active split-proof profile has revalidated real
-    segment-leaf, binary, and padded roots through the same fixed interface.
+  - The current profile fixes `RootProofBytes` at 3,477,552 bytes. Every
+    canonical root uses the same 4,946-step verifier plan and digest.
+  - The integrated-Poseidon profile used one encoding and verifier plan for
+    segment-leaf, binary, padded-binary, 4-segment and 8-segment roots. PRE-001
+    verified segment-leaf, binary and padded roots on the later split-proof
+    profile.
   - Evidence: real 1-, 2-, and 3-segment roots encoded and verified under the
     prior profile, fixed wire and verifier-shape vectors passed, and outer-only
     proof parallelism was measured and rejected as slower than the retained
-    shared-pool strategy. The active PRE-001 evidence records the split-profile
-    root.
+    shared-pool strategy. PRE-001 records the split-profile results.
 - `[done] PRE-001` Prepare the hash-precompile proof split for production.
   - Completed slice: prototype square emit, square consume, and Poseidon host
     binding components derive their tables, constraints, evaluators, and
@@ -360,19 +358,19 @@ set.
     clippy with warnings denied passed.
   - Binary-closure slice: commit `ba793a61` pushed to
     `origin/chore/scratchpad-cleanups`.
-  - Completed slice: the real active-profile binary root encoded to the frozen
-    wire size, matched the frozen verifier plan, and passed the application
-    verifier in 949.04 seconds with 34.62 GB peak RSS and zero swaps.
-  - Completed slice: the real active-profile padded three-segment root encoded
-    to the same frozen wire size, matched the same verifier plan, and passed in
-    2,095.59 seconds with 35.56 GB peak RSS and zero swaps.
+  - Completed slice: the PRE-001 binary root encoded to the frozen wire size,
+    matched the frozen verifier plan, and passed the application verifier in
+    949.04 seconds with 34.62 GB peak RSS and zero swaps.
+  - Completed slice: the PRE-001 padded three-segment root encoded to the same
+    frozen wire size, matched the same verifier plan, and passed in 2,095.59
+    seconds with 35.56 GB peak RSS and zero swaps.
   - Completed slice: compared with the integrated profile, the split is 16.90%
     faster for a segment-leaf root, 0.95% slower for a binary root, and 0.21%
     slower for a padded root. It is a modularity boundary with a leaf benefit,
     not a blanket speedup.
-  - Completed slice: the active binary root is 20.10% faster and uses 0.55 GB
-    less peak RSS with the checked-in capped-outer plus STWO-inner scheduler
-    than with outer Rayon alone.
+  - On PRE-001, proving the binary root with outer Rayon alone took 20.10%
+    longer and used 0.55 GB more peak RSS than the shared scheduler with capped
+    outer waves and STWO inner parallelism.
   - Completion slice: step 8 evidence is recorded below; PRE-001 is complete.
 - `[done] SYS-001` Implement proof-bound syscalls and output journal.
   - Completed slice: canonical `ecall` decoding, canonical program tuples, and
@@ -394,13 +392,12 @@ set.
   - Adversarial one-chunk tests reject changed words, public-state changes,
     dropped rows, inserted endpoint counts, last-clock changes, and backward
     clock links. Four-cycle segment tests preserve adjacent digest boundaries.
-  - The measured VM profile is now 1,385 tables, 1,493 sampled values, and 515
-    AIR instructions. The protocol identifier is
-    `[845272597, 933819972, 383440221, 543106310, 36774074, 98392354, 1154621472, 1552689827]`,
-    while the universal root wire remains 3,479,096 bytes.
-  - Completed slice: a real COMMIT-bearing VM chunk assembled into the universal
-    leaf, encoded as the 3,479,096-byte root, matched the 4,945-step verifier
-    plan, and passed native application verification.
+  - At the SYS-001 checkpoint, the VM profile had 1,385 tables, 1,493 sampled
+    values and 515 AIR instructions. Its protocol identifier was
+    `[845272597, 933819972, 383440221, 543106310, 36774074, 98392354, 1154621472, 1552689827]`.
+  - Under that profile, a real COMMIT-bearing VM chunk assembled into a
+    universal leaf, encoded as a 3,479,096-byte root, matched the 4,945-step
+    verifier plan and passed native application verification.
   - Completed slice: `guest_lib::commit(u32)` exposes the proved ABI without a
     new macro. The SDK-backed one- and two-COMMIT fixtures pass the unit,
     runner, ordered-journal, segmented-boundary, VM-proof, and application-root
@@ -428,13 +425,14 @@ set.
     magnitude, exceptional cases, and range relations. Batched LogUp arguments
     with nonlinear expressions are materialized by the compiler so generated
     constraints stay within the declared cubic degree.
-  - The final release profile has 1,821 VM tables, 1,929 sampled values, and 764
-    VM AIR instructions. Its protocol identifier is
-    `[1122088815, 199896233, 548794552, 565669788, 1855511304, 1221397337, 1681829803, 847892263]`.
+  - The current VM profile has 1,806 tables, 1,914 sampled values and 772 AIR
+    instructions. Detached Poseidon2 has 461 tables, 465 sampled values and 432
+    AIR instructions. Universal recursion has 2,219 tables, 2,363 sampled values
+    and 1,320 AIR instructions. The protocol identifier is
+    `[2084125580, 1739143721, 1152426939, 1997876763, 1236017055, 1564939845, 1021318366, 1057493861]`.
   - Fast boundary, component, and malformed-relation tests precede one
-    sequential single-chunk VM proof per migrated family. One segment-leaf root
-    plus the binary and padded-root constructions pass under the final protocol
-    identity.
+    sequential single-chunk VM proof per migrated family. REL-001 records the
+    segment-leaf, binary and padded-root results for the August profile.
 - `[done] FELT-003` Recover shared-output encoding efficiency in the felt
   compiler.
   - Preserve the compiler's existing opcode activity invariant: the synthesized
@@ -447,14 +445,14 @@ set.
     the protocol and run the one-, two-, and padded-root conformance proofs
     once.
 - `[done] REL-001` Harden and measure the completed system.
-  - The adversarial matrix, the complete 1,523-test release workspace suite
-    under the checked-in heavy-proofs serialization, and all repository hooks
-    pass with only the five audited root-conformance repetitions ignored.
-  - Measured on the frozen profile: the root proof is a constant 3,479,096 bytes
-    across one-, two-, and padded-three-segment executions; root verification
-    takes ~0.18 seconds; one segment leaf proves in ~390–420 seconds and one
-    binary node in ~364 seconds (~387 seconds for a two-node parallel wave);
-    peak proving memory stays at 17.9–33.9 GiB.
+  - At the REL-001 checkpoint, the adversarial matrix, the complete 1,523-test
+    release workspace suite with serialized heavy proofs and all repository
+    hooks passed. Only five audited root-conformance repetitions were ignored.
+  - On 2026-08-08, the one-, two- and padded three-segment runs each produced a
+    3,479,096-byte root proof. Root verification took about 0.18 seconds.
+    Proving took about 390–420 seconds per segment leaf and 364 seconds per
+    binary node (387 seconds for a two-node parallel wave). Peak proving memory
+    ranged from 17.9 to 33.9 GiB.
   - Evidence: commits `dde3d8bf` and the REL-001 evidence entry below.
 
 ## Shared AIR declarations for the VM and binary recursion
@@ -1439,14 +1437,14 @@ the recorded command without committing a machine-specific path.
 - `prek run --files <changed-files>` and repository commit hooks passed.
 - Commit `ba793a61` pushed to `origin/chore/scratchpad-cleanups`.
 - `/usr/bin/time -l cargo test --release -p recursion --features parallel --lib tree::tests::capacity_segmented_guest_produces_a_two_leaf_root -- --ignored --exact --nocapture --test-threads=1`:
-  the active-profile binary root encoded to the 3,479,096-byte wire, matched the
+  the PRE-001 binary root encoded to the 3,479,096-byte wire, matched the
   pre-journal 4,943-step verifier plan, and passed the application verifier. The
   test took 949.04 seconds; the command took 1,002.32 seconds including
   compilation, with 34.62 GB maximum RSS and zero swaps.
 - `/usr/bin/time -l cargo test --release -p recursion --features parallel --lib tree::tests::cycle_segmented_guest_produces_the_expected_root::case_1_three -- --ignored --exact --nocapture --test-threads=1`:
-  the active-profile three-segment run padded to four leaves, encoded to the
-  same fixed wire, matched the same verifier plan, and passed the application
-  verifier in 2,095.59 seconds with 35.56 GB maximum RSS and zero swaps.
+  the PRE-001 three-segment run padded to four leaves, encoded to the same fixed
+  wire, matched the same verifier plan, and passed the application verifier in
+  2,095.59 seconds with 35.56 GB maximum RSS and zero swaps.
 - PRE-001 step 7 is complete. The one-, two-, and padded three-segment roots
   cover every distinct tree construction without repeating the same binary shape
   at larger exact powers.
@@ -1532,7 +1530,7 @@ the recorded command without committing a machine-specific path.
   passed in 11.62 seconds with 0.76 GB maximum RSS and zero swaps. All 5
   direct-DSL guards and the changed-file repository hooks passed.
 - The first root attempt exposed the stale pre-journal verifier-plan fixture
-  before native verification. Its focused conformance test now pins the
+  before native verification. The SYS-001 conformance test then pinned the
   4,945-step plan and recursion AIR digest
   `[1270421312, 1168180329, 1487888523, 1859018076, 1573466635, 85579857, 111495589, 650827603]`.
 - At commit `978886e1`, SYS-001 step 6 was complete and the guest SDK plus its
@@ -1999,11 +1997,11 @@ the recorded command without committing a machine-specific path.
   materialize sibling add/sub/and/or/xor result columns; the shift families use
   gated direction-specific relations over derived expressions, so this
   binary-output facility does not apply to them.
-- The generated VM profile is now 1,821 tables, 1,929 sampled values, and 764
-  AIR instructions, down by 84 tables, 84 samples, and 23 instructions from the
-  migration checkpoint. The protocol identifier is
-  `[1122088815, 199896233, 548794552, 565669788, 1855511304, 1221397337, 1681829803, 847892263]`;
-  the VM AIR digest is
+- At the FELT-003 checkpoint, the generated VM profile had 1,821 tables, 1,929
+  sampled values and 764 AIR instructions, down by 84 tables, 84 samples and 23
+  instructions from the migration checkpoint. The protocol identifier was
+  `[1122088815, 199896233, 548794552, 565669788, 1855511304, 1221397337, 1681829803, 847892263]`.
+  The VM AIR digest was
   `[285508844, 1366475814, 450022979, 1851816564, 2145683182, 745116757, 742469573, 115631508]`.
 - Nine release runner boundary cases and 23 focused component, lookup, activity,
   padding, malformed-output, and geometry cases passed. All 85 release compiler
@@ -2127,9 +2125,9 @@ the recorded command without committing a machine-specific path.
 - On the pushed refactor checkpoint `d71e89f`, the release workspace CI profile
   passed all 1,495 tests. Release Clippy on all targets, doctests and
   `prek run --all-files` passed.
-- The CI profile excludes the heavy recursive proof tests. The 3,479,096-byte
-  size in REL-001 is the earlier measurement. The final gate requires fresh
-  one-, two- and three-segment root proofs on the release head.
+- The CI profile excludes the heavy recursive proof tests. REL-001 measured
+  3,479,096 bytes per root on the August profile. The release gate requires
+  fresh one-, two- and three-segment root proofs on the final head.
 
 The same counter ran on both Git trees with
 `rust_dsl_loc.py --rev 50bd93e --rev d71e89f crates`. It counts Rust code lines

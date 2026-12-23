@@ -5,10 +5,10 @@
 > carries the VM proof, standalone Poseidon2 proof, and joint interaction nonce.
 > Host verification, continuation, and the recursive segment leaf replay both
 > constituent transcripts and require exact cancellation of their shared
-> `poseidon2_io` relation sum. The active profile passes real segment-leaf,
-> binary, and padded-root conformance. Production tests reject missing and extra
-> tuples at the host binder, re-paired outputs in the generated Poseidon2 AIR,
-> and mutations across every recursive Poseidon2 proof region.
+> `poseidon2_io` relation sum. Real segment-leaf, binary and padded roots passed
+> on the August 2026 profile (REL-001). Production tests reject missing and
+> extra tuples at the host binder, re-paired outputs in the generated Poseidon2
+> AIR, and mutations across every recursive Poseidon2 proof region.
 
 The implemented split takes the Poseidon2 table out of the RV32IM STWO instance
 and proves it in its own instance, binding the two proofs through their shared
@@ -109,17 +109,19 @@ before deriving the segment statement.
 
 ## Measured profile
 
+The PRE-001 runs on 2026-08-06 compared these end-to-end test times.
+
 | Root construction | Integrated Poseidon2 | Split Poseidon2 | Split delta |
 | ----------------- | -------------------- | --------------- | ----------- |
 | Segment leaf      | 666.93 s             | 554.23 s        | -16.90%     |
 | Binary            | 940.10 s             | 949.04 s        | +0.95%      |
 | Padded binary     | 2,091.22 s           | 2,095.59 s      | +0.21%      |
 
-The checked-in shared scheduler completes the active binary root in 949.04
-seconds with 34.62 GB peak RSS. The same source with only outer Rayon takes
-1,139.75 seconds with 35.17 GB peak RSS: 20.10% slower and 0.55 GB larger. The
-supported profile therefore retains the capped outer waves and STWO inner
-parallelism in one Rayon pool.
+On that profile the shared scheduler proved a binary root in 949.04 seconds with
+34.62 GB peak RSS. With outer Rayon alone, the same source took 1,139.75 seconds
+and used 35.17 GB peak RSS. That was 20.10% longer and 0.55 GB more memory. The
+scheduler retains the capped outer waves and STWO inner parallelism in one Rayon
+pool.
 
 Reordering complete tuples is valid because LogUp authenticates a multiset;
 changing how inputs and outputs are paired is not.
