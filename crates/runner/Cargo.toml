@@ -10,6 +10,7 @@ debug-utils.workspace = true
 goblin.workspace = true
 itertools.workspace = true
 rustc-hash.workspace = true
+serde.workspace = true
 simd.workspace = true
 stwo-constraint-framework.workspace = true
 stwo.workspace = true
@@ -22,4 +23,4 @@ stwo-macros.workspace = true
 guest-lib = { path = "../../guest/guest-lib" }
 postcard.workspace = true
 prover = { path = "../prover" }
-serde.workspace = true
+rstest.workspace = true

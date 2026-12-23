@@ -1,0 +1,389 @@
+//! AIR ownership for VM claim-to-statement arithmetic circuit inputs.
+//!
+//! Claim and statement inputs consume their separately scoped transcript-bound
+//! words only in segment mode. Private decomposition bits are zero outside that
+//! mode, the public selector equals the proof kind, and every input emits its
+//! exact circuit-wire use count under verifier-owned preprocessing.
+
+use core::fmt;
+
+use air::digest::M31Word;
+use stwo::core::ColumnVec;
+use stwo::core::fields::m31::BaseField;
+use stwo::prover::backend::simd::SimdBackend;
+use stwo::prover::poly::BitReversedOrder;
+use stwo::prover::poly::circle::CircleEvaluation;
+use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
+
+use crate::circuit::use_counts_for_outputs;
+use crate::verifier_circuit::InputSource;
+
+use super::fixed_columns::fixed_columns;
+use super::statement_input_air::VM_CLAIM_STATEMENT_SCOPE;
+use super::vm_public_claim_input_air::VM_CLAIM_SEMANTICS_SCOPE;
+use super::vm_public_claim_semantics_circuit::VmPublicClaimSemanticsCircuit;
+use super::wire::ProofKind;
+
+const MIN_LOG_SIZE: u32 = 4;
+const MAX_LOG_SIZE: u32 = 30;
+
+/// Trusted input-node ownership for one fixed semantic circuit id.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VmPublicClaimSemanticsInputPreprocessed {
+    log_size: u32,
+    rows: Vec<VmPublicClaimSemanticsInputFixedRow>,
+}
+
+impl VmPublicClaimSemanticsInputPreprocessed {
+    pub fn new(
+        reference: &VmPublicClaimSemanticsCircuit,
+        circuit_id: u32,
+    ) -> Result<Self, VmPublicClaimSemanticsInputError> {
+        M31Word::try_from(circuit_id)
+            .map_err(|_| VmPublicClaimSemanticsInputError::CircuitIdNotCanonical { circuit_id })?;
+        let arena = reference.circuit().arena();
+        let uses = use_counts_for_outputs(&arena, reference.circuit().outputs());
+        let mut rows = Vec::with_capacity(reference.input_bindings().len());
+        for binding in reference.input_bindings() {
+            let node_id = usize::try_from(binding.node_id).map_err(|_| {
+                VmPublicClaimSemanticsInputError::NodeIdDoesNotFitUsize {
+                    node_id: binding.node_id,
+                }
+            })?;
+            let use_count =
+                *uses
+                    .get(node_id)
+                    .ok_or(VmPublicClaimSemanticsInputError::NodeMissing {
+                        node_id: binding.node_id,
+                    })?;
+            M31Word::try_from(use_count).map_err(|_| {
+                VmPublicClaimSemanticsInputError::UseCountNotCanonical {
+                    node_id: binding.node_id,
+                    use_count,
+                }
+            })?;
+            rows.push(VmPublicClaimSemanticsInputFixedRow {
+                circuit_id,
+                node_id: binding.node_id,
+                use_count,
+                ..checked_input(binding.source)?
+            });
+        }
+        drop(arena);
+        let padded_rows = rows
+            .len()
+            .checked_next_power_of_two()
+            .ok_or(VmPublicClaimSemanticsInputError::RowCountOverflow)?
+            .max(1 << MIN_LOG_SIZE);
+        let log_size = padded_rows.ilog2();
+        if log_size > MAX_LOG_SIZE {
+            return Err(VmPublicClaimSemanticsInputError::LogSizeOutOfRange { log_size });
+        }
+        Ok(Self { log_size, rows })
+    }
+
+    pub const fn log_size(&self) -> u32 {
+        self.log_size
+    }
+
+    pub fn input_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn column_ids() -> Vec<PreProcessedColumnId> {
+        preprocessed_column_ids()
+    }
+
+    pub fn gen_columns(
+        &self,
+    ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
+        fixed_columns(self.rows.iter().copied(), self.log_size)
+    }
+}
+
+stwo_macros::define_air_fns! {
+    max_degree: 3,
+    embedded: [],
+    embedded_component: true,
+    embedded_enabler_boolean: false,
+    embedded_relations: crate::universal_relations::UniversalRelations,
+    logup_batch: 2,
+    embedded_preprocessed: {
+        row_mask: "recursion_vm_claim_semantics_input_row_mask",
+        claim_mask: "recursion_vm_claim_semantics_input_claim_mask",
+        statement_mask: "recursion_vm_claim_semantics_input_statement_mask",
+        selector_mask: "recursion_vm_claim_semantics_input_selector_mask",
+        private_mask: "recursion_vm_claim_semantics_input_private_mask",
+        io_digest_mask: "recursion_vm_claim_semantics_input_io_digest_mask",
+        io_kind: "recursion_vm_claim_semantics_input_io_kind",
+        circuit_id: "recursion_vm_claim_semantics_input_circuit_id",
+        node_id: "recursion_vm_claim_semantics_input_node_id",
+        use_count: "recursion_vm_claim_semantics_input_use_count",
+        word_index: "recursion_vm_claim_semantics_input_word_index",
+    },
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        claim_scope: VM_CLAIM_SEMANTICS_SCOPE,
+        statement_scope: VM_CLAIM_STATEMENT_SCOPE,
+    },
+
+    relation vm_public_claim_word(3);
+    relation statement_word(3);
+    relation vm_public_io_digest(3);
+    relation wire(6);
+
+    fn vm_public_claim_semantics_input(
+        value,
+        row_mask, claim_mask, statement_mask, selector_mask, private_mask,
+        io_digest_mask, io_kind, circuit_id, node_id, use_count, word_index,
+        segment_active, claim_scope, statement_scope,
+    ) {
+        let witness_mask = claim_mask + statement_mask
+            + private_input!(private_mask, VmClaimCircuitInputSource::PrivateWitness)
+            + io_digest_mask;
+
+        constrain enabler - row_mask;
+        constrain witness_mask * (1 - segment_active) * value;
+        constrain selector!(selector_mask, VmClaimCircuitInputSource::SegmentSelector) * (value - segment_active);
+
+        consume(segment_active * input!(claim_mask,
+            VmClaimCircuitInputSource::ClaimWord { index: u32 } => { word_index: index }
+        )) vm_public_claim_word(claim_scope, word_index, value);
+        consume(segment_active * input!(statement_mask,
+            VmClaimCircuitInputSource::StatementWord { index: u32 } => { word_index: index }
+        )) statement_word(
+            statement_scope, word_index, value,
+        );
+        consume(segment_active * input!(io_digest_mask,
+            VmClaimCircuitInputSource::IoDigestWord { io_kind: u32, limb: u32 }
+            => { io_kind, word_index: limb }
+        )) vm_public_io_digest(io_kind, word_index, value);
+        emit(segment_active * row_mask * use_count) wire(
+            circuit_id, node_id, value, 0, 0, 0,
+        );
+
+        return value;
+    }
+}
+
+pub use component::air::{Component, Eval};
+
+/// Materializes input-node values after verifying the reference structure.
+pub fn push_vm_public_claim_semantics_inputs(
+    table: &mut VmPublicClaimSemanticsInputTable,
+    preprocessed: &VmPublicClaimSemanticsInputPreprocessed,
+    reference: &VmPublicClaimSemanticsCircuit,
+    witness: &VmPublicClaimSemanticsCircuit,
+    proof_kind: ProofKind,
+) -> Result<(), VmPublicClaimSemanticsInputError> {
+    if reference.input_bindings() != witness.input_bindings() {
+        return Err(VmPublicClaimSemanticsInputError::InputLayoutMismatch);
+    }
+    if reference.input_bindings().len() != preprocessed.rows.len() {
+        return Err(VmPublicClaimSemanticsInputError::InputCountMismatch {
+            expected: preprocessed.rows.len(),
+            actual: reference.input_bindings().len(),
+        });
+    }
+    let arena = witness.circuit().arena();
+    for (row, binding) in preprocessed.rows.iter().zip(witness.input_bindings()) {
+        let expected = VmPublicClaimSemanticsInputFixedRow {
+            circuit_id: row.circuit_id,
+            node_id: binding.node_id,
+            use_count: row.use_count,
+            ..checked_input(binding.source)?
+        };
+        if *row != expected {
+            return Err(VmPublicClaimSemanticsInputError::InputCoordinateMismatch {
+                node_id: binding.node_id,
+            });
+        }
+        let node_id = usize::try_from(binding.node_id).map_err(|_| {
+            VmPublicClaimSemanticsInputError::NodeIdDoesNotFitUsize {
+                node_id: binding.node_id,
+            }
+        })?;
+        let value = arena
+            .nodes
+            .get(node_id)
+            .ok_or(VmPublicClaimSemanticsInputError::NodeMissing {
+                node_id: binding.node_id,
+            })?
+            .value
+            .to_m31_array();
+        if value[1..].iter().any(|limb| limb.0 != 0) {
+            return Err(VmPublicClaimSemanticsInputError::InputIsNotBaseField {
+                node_id: binding.node_id,
+            });
+        }
+        let active = proof_kind == ProofKind::SegmentLeaf;
+        let expected = if row.selector_mask == 1 {
+            u32::from(active)
+        } else if active {
+            value[0].0
+        } else {
+            0
+        };
+        if value[0].0 != expected {
+            return Err(VmPublicClaimSemanticsInputError::InactiveInputIsNonZero {
+                node_id: binding.node_id,
+            });
+        }
+        table.push(expected);
+    }
+    Ok(())
+}
+
+fn checked_input(
+    source: VmClaimCircuitInputSource,
+) -> Result<VmPublicClaimSemanticsInputFixedRow, VmPublicClaimSemanticsInputError> {
+    if let VmClaimCircuitInputSource::IoDigestWord { io_kind, limb } = source {
+        if io_kind > 1 {
+            return Err(VmPublicClaimSemanticsInputError::UnknownIoKind { io_kind });
+        }
+        if limb >= 8 {
+            return Err(VmPublicClaimSemanticsInputError::IoDigestLimbOutOfRange { limb });
+        }
+    }
+    Ok(VmPublicClaimSemanticsInputFixedRow {
+        row_mask: 1,
+        ..source.source_row()
+    })
+}
+
+/// Invalid fixed input layout or witness value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VmPublicClaimSemanticsInputError {
+    CircuitIdNotCanonical { circuit_id: u32 },
+    RowCountOverflow,
+    LogSizeOutOfRange { log_size: u32 },
+    NodeIdDoesNotFitUsize { node_id: u32 },
+    NodeMissing { node_id: u32 },
+    UseCountNotCanonical { node_id: u32, use_count: u32 },
+    InputCountMismatch { expected: usize, actual: usize },
+    InputLayoutMismatch,
+    InputCoordinateMismatch { node_id: u32 },
+    InputIsNotBaseField { node_id: u32 },
+    InactiveInputIsNonZero { node_id: u32 },
+    UnknownIoKind { io_kind: u32 },
+    IoDigestLimbOutOfRange { limb: u32 },
+}
+
+impl fmt::Display for VmPublicClaimSemanticsInputError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{self:?}")
+    }
+}
+
+impl std::error::Error for VmPublicClaimSemanticsInputError {}
+
+#[cfg(test)]
+mod tests {
+    use crate::universal_relations::UniversalRelations;
+    use rstest::rstest;
+    use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
+    use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
+
+    use super::*;
+    use crate::statement::SPAN_STATEMENT_CANONICAL_WORDS;
+    use crate::statement_semantics_circuit::StatementWords;
+    use crate::vm_public_claim::tests::shape;
+    use crate::vm_public_claim_semantics_circuit::tests::{valid_digests, valid_words};
+    use crate::vm_public_claim_semantics_circuit::{
+        VmPublicClaimSemanticsWitness, build_vm_public_claim_semantics_circuit,
+    };
+
+    fn circuits(kind: ProofKind) -> (VmPublicClaimSemanticsCircuit, VmPublicClaimSemanticsCircuit) {
+        let shape = shape();
+        let (claim, statement) = valid_words();
+        let zero_claim = vec![M31Word::ZERO; claim.len()];
+        let zero_statement: StatementWords = [M31Word::ZERO; SPAN_STATEMENT_CANONICAL_WORDS];
+        let zero_digest = [M31Word::ZERO; 8];
+        let (input_digest, output_digest) = valid_digests();
+        let reference = build_vm_public_claim_semantics_circuit(
+            shape,
+            VmPublicClaimSemanticsWitness {
+                segment_selector: false,
+                claim_words: &zero_claim,
+                statement_words: &zero_statement,
+                input_digest: &zero_digest,
+                output_digest: &zero_digest,
+            },
+        )
+        .expect("fixture reference widths are fixed");
+        let active = kind == ProofKind::SegmentLeaf;
+        let witness = build_vm_public_claim_semantics_circuit(
+            shape,
+            VmPublicClaimSemanticsWitness {
+                segment_selector: active,
+                claim_words: if active { &claim } else { &zero_claim },
+                statement_words: if active { &statement } else { &zero_statement },
+                input_digest: if active { &input_digest } else { &zero_digest },
+                output_digest: if active { &output_digest } else { &zero_digest },
+            },
+        )
+        .expect("fixture witness widths are fixed");
+        (reference, witness)
+    }
+
+    fn assert_constraints(kind: ProofKind, tamper: bool) {
+        let (reference, witness) = circuits(kind);
+        let preprocessing = VmPublicClaimSemanticsInputPreprocessed::new(&reference, 17)
+            .expect("fixture circuit input layout is canonical");
+        let mut table = VmPublicClaimSemanticsInputTable::new();
+        push_vm_public_claim_semantics_inputs(
+            &mut table,
+            &preprocessing,
+            &reference,
+            &witness,
+            kind,
+        )
+        .expect("fixture semantic inputs materialize");
+        if tamper {
+            table.value[1] += 1;
+        }
+        let relations = UniversalRelations::dummy();
+        let preprocessed = preprocessing.gen_columns();
+        let trace = table.into_witness();
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
+        let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
+        let trace_polys = traces.map_cols(|column| column.interpolate());
+        let eval = eval(preprocessing.log_size(), kind, &relations);
+        assert_constraints_on_polys(
+            &trace_polys,
+            CanonicCoset::new(preprocessing.log_size()),
+            |row| {
+                eval.evaluate(row);
+            },
+            claimed_sum,
+        );
+    }
+
+    #[rstest]
+    #[case::segment(ProofKind::SegmentLeaf)]
+    #[case::binary(ProofKind::BinaryNode)]
+    #[case::empty(ProofKind::EmptyLeaf)]
+    fn every_universal_mode_satisfies_semantic_input_constraints(#[case] kind: ProofKind) {
+        assert_constraints(kind, false);
+    }
+
+    #[rstest]
+    #[should_panic]
+    fn inactive_semantic_input_must_be_zero() {
+        assert_constraints(ProofKind::EmptyLeaf, true);
+    }
+
+    #[rstest]
+    fn preprocessing_owns_every_circuit_input_once() {
+        let (reference, _) = circuits(ProofKind::SegmentLeaf);
+        let preprocessing = VmPublicClaimSemanticsInputPreprocessed::new(&reference, 17)
+            .expect("fixture circuit input layout is canonical");
+        assert_eq!(
+            preprocessing.input_count(),
+            reference.input_bindings().len()
+        );
+    }
+}

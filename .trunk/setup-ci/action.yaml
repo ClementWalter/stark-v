@@ -8,4 +8,4 @@ runs:
       with:
         components: clippy, rustfmt
         targets: riscv32im-unknown-none-elf
-        toolchain: nightly-2025-07-14
+        toolchain: nightly-2026-01-29

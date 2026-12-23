@@ -1,0 +1,853 @@
+//! Typed ownership for non-relation randomness drawn by current protocol verifier transcripts.
+//!
+//! Each verifier operation consumes its complete eight-word transcript draw
+//! atomically, then exports only the words used by that operation under a
+//! verifier, semantic kind, item, and limb coordinate. Secure-field draws use
+//! the first four words; query blocks export every verifier-planned raw query
+//! word. Unused draw words remain constrained by the atomic transcript tuple.
+
+use core::fmt;
+
+use air::digest::M31Word;
+use stwo::core::ColumnVec;
+use stwo::core::fields::m31::BaseField;
+use stwo::prover::backend::simd::SimdBackend;
+use stwo::prover::poly::BitReversedOrder;
+use stwo::prover::poly::circle::CircleEvaluation;
+use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
+
+use super::control_air::{
+    LEFT_RECURSION_VERIFIER_ID, POSEIDON2_VERIFIER_ID, RIGHT_RECURSION_VERIFIER_ID,
+    SEGMENT_VERIFIER_ID,
+};
+use super::fixed_columns::fixed_columns;
+use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
+use super::protocol::SECURE_WORD_COUNT;
+use super::transcript::RecordingTranscriptBackend;
+use super::transcript_binding_air::UniversalTranscriptWitness;
+use super::transcript_program::VerifierTranscriptExecution;
+use super::wire::ProofKind;
+
+const DRAW_WORDS: usize = 8;
+const MIN_LOG_SIZE: u32 = 4;
+const MAX_LOG_SIZE: u32 = 30;
+
+/// Non-interchangeable semantic classes for verifier transcript draws.
+#[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
+#[repr(u32)]
+pub enum VerifierRandomnessKind {
+    CompositionRandomness = 1,
+    OodsPoint = 2,
+    DeepRandomness = 3,
+    FriAlpha = 4,
+    RawQuery = 5,
+    InteractionSeed = 6,
+}
+
+impl VerifierRandomnessKind {
+    pub const fn as_u32(self) -> u32 {
+        self as u32
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DrawDescriptor {
+    kind: VerifierRandomnessKind,
+    item_base: u32,
+    query_items: bool,
+    word_count: u32,
+}
+
+impl DrawDescriptor {
+    const fn semantic_use_count(self) -> u32 {
+        match self.kind {
+            // The AIR-composition and DEEP-quotient circuits independently
+            // consume the same transcript-derived OODS point.
+            VerifierRandomnessKind::OodsPoint => 2,
+            VerifierRandomnessKind::CompositionRandomness
+            | VerifierRandomnessKind::DeepRandomness
+            | VerifierRandomnessKind::FriAlpha
+            | VerifierRandomnessKind::RawQuery
+            | VerifierRandomnessKind::InteractionSeed => 1,
+        }
+    }
+}
+
+/// One transcript draw and the verifier step that must have produced it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct DrawRow {
+    fixed: VerifierRandomnessFixedRow,
+    step: VerifierStep,
+}
+
+/// Trusted non-relation draw operations for all four verifier lanes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VerifierRandomnessPreprocessed {
+    log_size: u32,
+    rows: Vec<DrawRow>,
+    vm_draw_count: u32,
+    poseidon2_draw_count: u32,
+    recursion_draw_count: u32,
+}
+
+impl VerifierRandomnessPreprocessed {
+    pub fn new(
+        vm: &VerifierControlPlan,
+        poseidon2: &VerifierControlPlan,
+        recursion: &VerifierControlPlan,
+    ) -> Result<Self, VerifierRandomnessError> {
+        if vm.schema() != VerifierSchema::Vm {
+            return Err(VerifierRandomnessError::SchemaMismatch {
+                lane: "segment",
+                expected: VerifierSchema::Vm,
+                actual: vm.schema(),
+            });
+        }
+        if poseidon2.schema() != VerifierSchema::Poseidon2 {
+            return Err(VerifierRandomnessError::SchemaMismatch {
+                lane: "Poseidon2 segment",
+                expected: VerifierSchema::Poseidon2,
+                actual: poseidon2.schema(),
+            });
+        }
+        if recursion.schema() != VerifierSchema::Recursion {
+            return Err(VerifierRandomnessError::SchemaMismatch {
+                lane: "binary",
+                expected: VerifierSchema::Recursion,
+                actual: recursion.schema(),
+            });
+        }
+
+        let mut rows = Vec::new();
+        let vm_draw_count = append_plan_rows(&mut rows, vm, SEGMENT_VERIFIER_ID, 1, 0)?;
+        let poseidon2_draw_count =
+            append_plan_rows(&mut rows, poseidon2, POSEIDON2_VERIFIER_ID, 1, 0)?;
+        let recursion_draw_count =
+            append_plan_rows(&mut rows, recursion, LEFT_RECURSION_VERIFIER_ID, 0, 1)?;
+        append_plan_rows(&mut rows, recursion, RIGHT_RECURSION_VERIFIER_ID, 0, 1)?;
+        let padded_rows = rows
+            .len()
+            .checked_next_power_of_two()
+            .ok_or(VerifierRandomnessError::RowCountOverflow)?
+            .max(1 << MIN_LOG_SIZE);
+        let log_size = padded_rows.ilog2();
+        if log_size > MAX_LOG_SIZE {
+            return Err(VerifierRandomnessError::LogSizeOutOfRange { log_size });
+        }
+        Ok(Self {
+            log_size,
+            rows,
+            vm_draw_count,
+            poseidon2_draw_count,
+            recursion_draw_count,
+        })
+    }
+
+    pub const fn log_size(&self) -> u32 {
+        self.log_size
+    }
+
+    pub const fn vm_draw_count(&self) -> u32 {
+        self.vm_draw_count
+    }
+
+    pub const fn poseidon2_draw_count(&self) -> u32 {
+        self.poseidon2_draw_count
+    }
+
+    pub const fn recursion_draw_count(&self) -> u32 {
+        self.recursion_draw_count
+    }
+
+    pub fn column_ids() -> Vec<PreProcessedColumnId> {
+        preprocessed_column_ids()
+    }
+
+    pub fn gen_columns(
+        &self,
+    ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
+        fixed_columns(self.rows.iter().map(|row| row.fixed), self.log_size)
+    }
+}
+
+fn append_plan_rows(
+    rows: &mut Vec<DrawRow>,
+    plan: &VerifierControlPlan,
+    verifier_id: u32,
+    segment_mask: u32,
+    binary_mask: u32,
+) -> Result<u32, VerifierRandomnessError> {
+    let mut draw_count = 0_u32;
+    for (sequence, step) in plan.steps().iter().copied().enumerate() {
+        let Some(descriptor) = draw_descriptor(step)? else {
+            continue;
+        };
+        let sequence = u32::try_from(sequence)
+            .map_err(|_| VerifierRandomnessError::SequenceOutOfRange { sequence })?;
+        let encoded = step.encode();
+        rows.push(DrawRow {
+            fixed: VerifierRandomnessFixedRow {
+                row_mask: 1,
+                segment_mask,
+                binary_mask,
+                verifier_id,
+                sequence,
+                tag: encoded.tag(),
+                arg: encoded.args(),
+                kind: descriptor.kind.as_u32(),
+                item_base: descriptor.item_base,
+                query_items: u32::from(descriptor.query_items),
+                word: core::array::from_fn(|word| VerifierRandomnessFixedWord {
+                    multiplicity: descriptor.semantic_use_count()
+                        * u32::from(word < descriptor.word_count as usize),
+                }),
+            },
+            step,
+        });
+        draw_count = draw_count
+            .checked_add(1)
+            .ok_or(VerifierRandomnessError::DrawCountOverflow)?;
+    }
+    if draw_count == 0 {
+        return Err(VerifierRandomnessError::VerifierRandomnessMissing {
+            schema: plan.schema(),
+        });
+    }
+    Ok(draw_count)
+}
+
+fn draw_descriptor(step: VerifierStep) -> Result<Option<DrawDescriptor>, VerifierRandomnessError> {
+    let secure = |kind, item_base| DrawDescriptor {
+        kind,
+        item_base,
+        query_items: false,
+        word_count: SECURE_WORD_COUNT as u32,
+    };
+    let descriptor = match step {
+        VerifierStep::DrawInteractionSeed => secure(VerifierRandomnessKind::InteractionSeed, 0),
+        VerifierStep::DrawCompositionRandomness => {
+            secure(VerifierRandomnessKind::CompositionRandomness, 0)
+        }
+        VerifierStep::DrawOodsPoint => secure(VerifierRandomnessKind::OodsPoint, 0),
+        VerifierStep::DrawDeepRandomness => secure(VerifierRandomnessKind::DeepRandomness, 0),
+        VerifierStep::DrawFriAlpha { layer } => secure(VerifierRandomnessKind::FriAlpha, layer),
+        VerifierStep::DrawQueryBlock {
+            first_query,
+            query_count,
+            ..
+        } => {
+            if query_count == 0 || query_count > DRAW_WORDS as u32 {
+                return Err(VerifierRandomnessError::QueryBlockWidthOutOfRange { query_count });
+            }
+            first_query
+                .checked_add(query_count)
+                .ok_or(VerifierRandomnessError::QueryIndexOverflow)?;
+            DrawDescriptor {
+                kind: VerifierRandomnessKind::RawQuery,
+                item_base: first_query,
+                query_items: true,
+                word_count: query_count,
+            }
+        }
+        VerifierStep::DrawRelationChallenge { .. }
+        | VerifierStep::BindProtocol
+        | VerifierStep::BindStatement
+        | VerifierStep::BindPcsParameters
+        | VerifierStep::AbsorbTraceCommitment { .. }
+        | VerifierStep::AbsorbPublicClaim
+        | VerifierStep::AbsorbJointInteractionSeeds
+        | VerifierStep::AbsorbJointInteractionNonce { .. }
+        | VerifierStep::VerifyAndAbsorbInteractionPow { .. }
+        | VerifierStep::AccumulatePublicLogupTerm { .. }
+        | VerifierStep::AssertVmSharedRelation
+        | VerifierStep::AssertSegmentSharedRelationZero
+        | VerifierStep::AbsorbSharedRelationSum
+        | VerifierStep::AssertGlobalLogupZero
+        | VerifierStep::AbsorbClaimedSums { .. }
+        | VerifierStep::EvaluateAirInstruction { .. }
+        | VerifierStep::AssertComposition { .. }
+        | VerifierStep::AbsorbSampledValues { .. }
+        | VerifierStep::AbsorbFriCommitment { .. }
+        | VerifierStep::AbsorbLastLayerCoefficients { .. }
+        | VerifierStep::VerifyAndAbsorbPcsPow { .. }
+        | VerifierStep::VerifyTraceMerklePath { .. }
+        | VerifierStep::EvaluateDeepQuotient { .. }
+        | VerifierStep::VerifyFriMerklePath { .. }
+        | VerifierStep::FoldFri { .. }
+        | VerifierStep::VerifyLastLayer { .. }
+        | VerifierStep::CloseRelation { .. }
+        | VerifierStep::Complete => return Ok(None),
+    };
+    Ok(Some(descriptor))
+}
+
+stwo_macros::define_air_fns! {
+    max_degree: 3,
+    embedded: [],
+    embedded_component: true,
+    embedded_enabler_boolean: false,
+    embedded_relations: crate::universal_relations::UniversalRelations,
+    logup_batch: 2,
+    embedded_preprocessed: {
+        row_mask: "recursion_verifier_randomness_row_mask",
+        segment_mask: "recursion_verifier_randomness_segment_mask",
+        binary_mask: "recursion_verifier_randomness_binary_mask",
+        verifier_id: "recursion_verifier_randomness_verifier_id",
+        sequence: "recursion_verifier_randomness_sequence",
+        tag: "recursion_verifier_randomness_tag",
+        arg: ["recursion_verifier_randomness_arg_{}"; 4],
+        kind: "recursion_verifier_randomness_kind",
+        item_base: "recursion_verifier_randomness_item_base",
+        query_items: "recursion_verifier_randomness_query_items",
+        word: [{ multiplicity: "recursion_verifier_randomness_word_{}_multiplicity" }; 8],
+    },
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+    },
+
+    relation transcript_draw_output(15);
+    relation verifier_randomness_word(5);
+
+    fn verifier_randomness(
+        output_0, output_1, output_2, output_3,
+        output_4, output_5, output_6, output_7,
+        row_mask, segment_mask, binary_mask, verifier_id,
+        sequence, tag, arg_0, arg_1, arg_2, arg_3,
+        kind, item_base, query_items,
+        word_0_multiplicity, word_1_multiplicity,
+        word_2_multiplicity, word_3_multiplicity,
+        word_4_multiplicity, word_5_multiplicity,
+        word_6_multiplicity, word_7_multiplicity,
+        segment_active, binary_active,
+    ) {
+        let mode_active =
+            row_mask * (segment_mask * segment_active + binary_mask * binary_active);
+        let inactive = 1 - enabler;
+
+        constrain enabler - mode_active;
+        constrain inactive * output_0;
+        constrain inactive * output_1;
+        constrain inactive * output_2;
+        constrain inactive * output_3;
+        constrain inactive * output_4;
+        constrain inactive * output_5;
+        constrain inactive * output_6;
+        constrain inactive * output_7;
+
+        consume(enabler) transcript_draw_output(
+            verifier_id, sequence, tag, arg_0, arg_1, arg_2, arg_3,
+            output_0, output_1, output_2, output_3,
+            output_4, output_5, output_6, output_7,
+        );
+        emit(enabler * word_0_multiplicity) verifier_randomness_word(
+            verifier_id, kind, item_base, 0, output_0,
+        );
+        emit(enabler * word_1_multiplicity) verifier_randomness_word(
+            verifier_id, kind, item_base + query_items, 1 - query_items, output_1,
+        );
+        emit(enabler * word_2_multiplicity) verifier_randomness_word(
+            verifier_id, kind, item_base + query_items * 2, (1 - query_items) * 2, output_2,
+        );
+        emit(enabler * word_3_multiplicity) verifier_randomness_word(
+            verifier_id, kind, item_base + query_items * 3, (1 - query_items) * 3, output_3,
+        );
+        emit(enabler * word_4_multiplicity) verifier_randomness_word(
+            verifier_id, kind, item_base + query_items * 4, (1 - query_items) * 4, output_4,
+        );
+        emit(enabler * word_5_multiplicity) verifier_randomness_word(
+            verifier_id, kind, item_base + query_items * 5, (1 - query_items) * 5, output_5,
+        );
+        emit(enabler * word_6_multiplicity) verifier_randomness_word(
+            verifier_id, kind, item_base + query_items * 6, (1 - query_items) * 6, output_6,
+        );
+        emit(enabler * word_7_multiplicity) verifier_randomness_word(
+            verifier_id, kind, item_base + query_items * 7, (1 - query_items) * 7, output_7,
+        );
+
+        return output_0;
+    }
+}
+
+pub use component::air::{Component, Eval};
+
+/// Materializes the trusted non-relation draws for the selected verifier lanes.
+pub fn push_verifier_randomness(
+    table: &mut VerifierRandomnessTable,
+    preprocessed: &VerifierRandomnessPreprocessed,
+    witness: UniversalTranscriptWitness<'_>,
+) -> Result<(), VerifierRandomnessError> {
+    let (segment, poseidon2, left, right) = match witness {
+        UniversalTranscriptWitness::Segment { vm, poseidon2 } => {
+            (Some(vm), Some(poseidon2), None, None)
+        }
+        UniversalTranscriptWitness::Binary { left, right } => (None, None, Some(left), Some(right)),
+        UniversalTranscriptWitness::Empty => (None, None, None, None),
+    };
+    for row in &preprocessed.rows {
+        let execution = match row.fixed.verifier_id {
+            SEGMENT_VERIFIER_ID => segment,
+            POSEIDON2_VERIFIER_ID => poseidon2,
+            LEFT_RECURSION_VERIFIER_ID => left,
+            RIGHT_RECURSION_VERIFIER_ID => right,
+            verifier_id => return Err(VerifierRandomnessError::UnknownVerifierId { verifier_id }),
+        };
+        let values = if let Some(execution) = execution {
+            operation_draw(execution, row)?.map(M31Word::as_u32)
+        } else {
+            [0; DRAW_WORDS]
+        };
+        table.push_row_values(execution.is_some(), values);
+    }
+    Ok(())
+}
+
+fn operation_draw(
+    execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
+    row: &DrawRow,
+) -> Result<[M31Word; DRAW_WORDS], VerifierRandomnessError> {
+    let operation = execution
+        .operations()
+        .iter()
+        .find(|operation| operation.sequence() == row.fixed.sequence)
+        .ok_or(VerifierRandomnessError::OperationMissing {
+            verifier_id: row.fixed.verifier_id,
+            sequence: row.fixed.sequence,
+        })?;
+    if operation.step() != row.step {
+        return Err(VerifierRandomnessError::OperationMismatch {
+            verifier_id: row.fixed.verifier_id,
+            sequence: row.fixed.sequence,
+            expected: row.step,
+            actual: operation.step(),
+        });
+    }
+    operation
+        .draw()
+        .ok_or(VerifierRandomnessError::DrawMissing {
+            verifier_id: row.fixed.verifier_id,
+            sequence: row.fixed.sequence,
+        })
+}
+
+impl VerifierRandomnessTable {
+    fn push_row_values(&mut self, active: bool, values: [u32; DRAW_WORDS]) {
+        self.push_row(&[
+            u32::from(active),
+            values[0],
+            values[1],
+            values[2],
+            values[3],
+            values[4],
+            values[5],
+            values[6],
+            values[7],
+        ]);
+    }
+}
+
+/// Invalid trusted randomness layout or transcript witness.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VerifierRandomnessError {
+    SchemaMismatch {
+        lane: &'static str,
+        expected: VerifierSchema,
+        actual: VerifierSchema,
+    },
+    RowCountOverflow,
+    LogSizeOutOfRange {
+        log_size: u32,
+    },
+    SequenceOutOfRange {
+        sequence: usize,
+    },
+    DrawCountOverflow,
+    VerifierRandomnessMissing {
+        schema: VerifierSchema,
+    },
+    QueryBlockWidthOutOfRange {
+        query_count: u32,
+    },
+    QueryIndexOverflow,
+    UnknownVerifierId {
+        verifier_id: u32,
+    },
+    OperationMissing {
+        verifier_id: u32,
+        sequence: u32,
+    },
+    OperationMismatch {
+        verifier_id: u32,
+        sequence: u32,
+        expected: VerifierStep,
+        actual: VerifierStep,
+    },
+    DrawMissing {
+        verifier_id: u32,
+        sequence: u32,
+    },
+}
+
+impl fmt::Display for VerifierRandomnessError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{self:?}")
+    }
+}
+
+impl std::error::Error for VerifierRandomnessError {}
+
+#[cfg(test)]
+mod tests {
+    use crate::universal_relations::UniversalRelations;
+    use num_traits::Zero;
+    use prover::poseidon2_channel::Poseidon2M31Channel;
+    use rstest::rstest;
+    use stwo::core::fields::FieldExpOps;
+    use stwo::core::fields::m31::M31;
+    use stwo::core::fields::qm31::QM31;
+    use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
+    use stwo_constraint_framework::{FrameworkEval, Relation, assert_constraints_on_polys};
+
+    use super::*;
+    use crate::kernel::VerifierProgramSpec;
+    use crate::protocol::{FixedProofShape, OptionalM31Word, PcsParameters};
+    use crate::relation_challenge_air::RelationChallengePreprocessed;
+    use crate::transcript_program::TranscriptEffect;
+    use crate::transcript_program::tests::{plan_for_schema, recording_execution_for};
+
+    fn plans() -> (
+        VerifierControlPlan,
+        VerifierControlPlan,
+        VerifierControlPlan,
+    ) {
+        (
+            plan_for_schema(VerifierSchema::Vm, 1),
+            plan_for_schema(VerifierSchema::Poseidon2, 1),
+            plan_for_schema(VerifierSchema::Recursion, 1),
+        )
+    }
+
+    fn plan_with_nine_queries(schema: VerifierSchema) -> VerifierControlPlan {
+        let word = M31Word::from;
+        let pcs = PcsParameters {
+            interaction_pow_bits: M31Word::ZERO,
+            pow_bits: M31Word::ZERO,
+            fri_log_blowup_factor: word(1_u16),
+            fri_n_queries: word(9_u16),
+            fri_log_last_layer_degree_bound: M31Word::ZERO,
+            fri_fold_step: word(2_u16),
+            lifting_log_size: OptionalM31Word::Some(word(4_u16)),
+        };
+        let shape = FixedProofShape {
+            claimed_sum_count: word(1_u16),
+            sampled_value_count: word(9_u16),
+            queried_value_count: word(9_u16),
+            trace_path_count: word(36_u16),
+            raw_query_count: word(9_u16),
+            last_layer_coefficient_count: word(1_u16),
+            table_log_sizes: [word(3_u16)],
+            tree_heights: [word(4_u16); 4],
+            fri_layer_fold_widths: [word(4_u16), word(2_u16)],
+            fri_layer_tree_heights: [word(2_u16), word(2_u16)],
+        };
+        let spec = VerifierProgramSpec::new(schema, 1, 1, 1, 1)
+            .expect("fixture program has every verifier phase");
+        VerifierControlPlan::new(spec, pcs, &shape)
+            .expect("nine-query fixture geometry is canonical")
+    }
+
+    fn assert_constraints(kind: ProofKind, tamper_inactive: bool) {
+        let (vm, poseidon2, recursion) = plans();
+        let preprocessing = VerifierRandomnessPreprocessed::new(&vm, &poseidon2, &recursion)
+            .expect("fixture plans have canonical verifier draws");
+        let segment = recording_execution_for(&vm, 1);
+        let poseidon2_segment = recording_execution_for(&poseidon2, 1);
+        let left = recording_execution_for(&recursion, 1);
+        let right = recording_execution_for(&recursion, 2);
+        let witness = match kind {
+            ProofKind::SegmentLeaf => UniversalTranscriptWitness::Segment {
+                vm: &segment,
+                poseidon2: &poseidon2_segment,
+            },
+            ProofKind::BinaryNode => UniversalTranscriptWitness::Binary {
+                left: &left,
+                right: &right,
+            },
+            ProofKind::EmptyLeaf => UniversalTranscriptWitness::Empty,
+        };
+        let mut table = VerifierRandomnessTable::new();
+        push_verifier_randomness(&mut table, &preprocessing, witness)
+            .expect("fixture verifier draws materialize");
+        if tamper_inactive {
+            table.output_0[0] = 1;
+        }
+        let relations = UniversalRelations::dummy();
+        let preprocessed = preprocessing.gen_columns();
+        let trace = table.into_witness();
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
+        let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
+        let trace_polys = traces.map_cols(|column| column.interpolate());
+        let eval = eval(preprocessing.log_size(), kind, &relations);
+        assert_constraints_on_polys(
+            &trace_polys,
+            CanonicCoset::new(preprocessing.log_size()),
+            |row| {
+                eval.evaluate(row);
+            },
+            claimed_sum,
+        );
+    }
+
+    fn bridge_sum(swap_verifier: bool, swap_kind: bool) -> QM31 {
+        let (vm, poseidon2, recursion) = plans();
+        let preprocessing = VerifierRandomnessPreprocessed::new(&vm, &poseidon2, &recursion)
+            .expect("fixture plans have canonical verifier draws");
+        let execution = recording_execution_for(&vm, 1);
+        let poseidon2_execution = recording_execution_for(&poseidon2, 1);
+        let mut table = VerifierRandomnessTable::new();
+        push_verifier_randomness(
+            &mut table,
+            &preprocessing,
+            UniversalTranscriptWitness::Segment {
+                vm: &execution,
+                poseidon2: &poseidon2_execution,
+            },
+        )
+        .expect("fixture verifier draws materialize");
+
+        let mut channel = Poseidon2M31Channel::default();
+        let relations = UniversalRelations::draw(&mut channel);
+        let (_, component_sum) = gen_interaction_trace(
+            &table.into_witness(),
+            &preprocessing.gen_columns(),
+            ProofKind::SegmentLeaf,
+            &relations,
+        );
+        component_sum
+            + transcript_source_terms(&preprocessing, &execution, &poseidon2_execution, &relations)
+            + randomness_consumer_terms(
+                &preprocessing,
+                &execution,
+                &poseidon2_execution,
+                &relations,
+                swap_verifier,
+                swap_kind,
+            )
+    }
+
+    fn transcript_source_terms(
+        preprocessing: &VerifierRandomnessPreprocessed,
+        vm_execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
+        poseidon2_execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
+        relations: &UniversalRelations,
+    ) -> QM31 {
+        preprocessing
+            .rows
+            .iter()
+            .filter(|row| row.fixed.segment_mask == 1)
+            .fold(QM31::zero(), |sum, row| {
+                let execution = if row.fixed.verifier_id == SEGMENT_VERIFIER_ID {
+                    vm_execution
+                } else {
+                    poseidon2_execution
+                };
+                let draw =
+                    operation_draw(execution, row).expect("fixture operation has a verifier draw");
+                let mut tuple = vec![
+                    M31::from(row.fixed.verifier_id),
+                    M31::from(row.fixed.sequence),
+                    M31::from(row.fixed.tag),
+                    M31::from(row.fixed.arg[0]),
+                    M31::from(row.fixed.arg[1]),
+                    M31::from(row.fixed.arg[2]),
+                    M31::from(row.fixed.arg[3]),
+                ];
+                tuple.extend(draw.map(|word| M31::from(word.as_u32())));
+                let denominator: QM31 = relations.transcript_draw_output.combine(&tuple);
+                sum + denominator.inverse()
+            })
+    }
+
+    fn randomness_consumer_terms(
+        preprocessing: &VerifierRandomnessPreprocessed,
+        vm_execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
+        poseidon2_execution: &VerifierTranscriptExecution<RecordingTranscriptBackend>,
+        relations: &UniversalRelations,
+        swap_verifier: bool,
+        swap_kind: bool,
+    ) -> QM31 {
+        preprocessing
+            .rows
+            .iter()
+            .filter(|row| row.fixed.segment_mask == 1)
+            .flat_map(|row| {
+                let execution = if row.fixed.verifier_id == SEGMENT_VERIFIER_ID {
+                    vm_execution
+                } else {
+                    poseidon2_execution
+                };
+                let draw =
+                    operation_draw(execution, row).expect("fixture operation has a verifier draw");
+                let descriptor = draw_descriptor(row.step)
+                    .expect("fixture draw is valid")
+                    .expect("fixture draw exports randomness");
+                draw.into_iter()
+                    .take(descriptor.word_count as usize)
+                    .enumerate()
+                    .map(move |(word_index, word)| {
+                        let verifier_id = if swap_verifier {
+                            LEFT_RECURSION_VERIFIER_ID
+                        } else {
+                            row.fixed.verifier_id
+                        };
+                        let kind = if swap_kind {
+                            match descriptor.kind {
+                                VerifierRandomnessKind::CompositionRandomness => {
+                                    VerifierRandomnessKind::OodsPoint
+                                }
+                                VerifierRandomnessKind::OodsPoint => {
+                                    VerifierRandomnessKind::CompositionRandomness
+                                }
+                                kind => kind,
+                            }
+                        } else {
+                            descriptor.kind
+                        };
+                        let word_index =
+                            u32::try_from(word_index).expect("draw word index fits u32");
+                        let (item, semantic_word) = if descriptor.query_items {
+                            (descriptor.item_base + word_index, 0)
+                        } else {
+                            (descriptor.item_base, word_index)
+                        };
+                        let denominator: QM31 = relations.verifier_randomness_word.combine(&[
+                            M31::from(verifier_id),
+                            M31::from(kind.as_u32()),
+                            M31::from(item),
+                            M31::from(semantic_word),
+                            M31::from(word.as_u32()),
+                        ]);
+                        -QM31::from(M31::from(descriptor.semantic_use_count()))
+                            * denominator.inverse()
+                    })
+            })
+            .fold(QM31::zero(), |sum, term| sum + term)
+    }
+
+    #[rstest]
+    #[case::segment(ProofKind::SegmentLeaf)]
+    #[case::binary(ProofKind::BinaryNode)]
+    #[case::empty(ProofKind::EmptyLeaf)]
+    fn every_universal_mode_satisfies_randomness_constraints(#[case] kind: ProofKind) {
+        assert_constraints(kind, false);
+    }
+
+    #[rstest]
+    #[should_panic]
+    fn inactive_randomness_words_must_be_zero() {
+        assert_constraints(ProofKind::EmptyLeaf, true);
+    }
+
+    #[rstest]
+    fn transcript_draws_close_into_typed_randomness() {
+        assert!(bridge_sum(false, false).is_zero());
+    }
+
+    #[rstest]
+    fn randomness_kinds_cannot_be_swapped() {
+        assert!(!bridge_sum(false, true).is_zero());
+    }
+
+    #[rstest]
+    fn segment_randomness_cannot_move_to_a_recursion_lane() {
+        assert!(!bridge_sum(true, false).is_zero());
+    }
+
+    #[rstest]
+    fn fixture_plans_include_constituent_seeds_outside_relation_draws() {
+        let (vm, poseidon2, recursion) = plans();
+        let preprocessing = VerifierRandomnessPreprocessed::new(&vm, &poseidon2, &recursion)
+            .expect("fixture plans have canonical verifier draws");
+        assert_eq!(
+            (
+                preprocessing.vm_draw_count(),
+                preprocessing.poseidon2_draw_count(),
+                preprocessing.recursion_draw_count()
+            ),
+            (7, 7, 6)
+        );
+    }
+
+    #[test]
+    fn oods_point_feeds_both_composition_and_deep_circuits() {
+        let descriptor = draw_descriptor(VerifierStep::DrawOodsPoint)
+            .expect("OODS draw is a valid verifier step")
+            .expect("OODS draw exports semantic randomness");
+        assert_eq!(descriptor.semantic_use_count(), 2);
+    }
+
+    #[rstest]
+    fn partial_query_block_exports_only_its_single_planned_word() {
+        let vm = plan_with_nine_queries(VerifierSchema::Vm);
+        let poseidon2 = plan_with_nine_queries(VerifierSchema::Poseidon2);
+        let recursion = plan_with_nine_queries(VerifierSchema::Recursion);
+        let preprocessing = VerifierRandomnessPreprocessed::new(&vm, &poseidon2, &recursion)
+            .expect("nine-query plans have canonical verifier draws");
+        let query_rows = preprocessing
+            .rows
+            .iter()
+            .filter(|row| {
+                row.fixed.verifier_id == SEGMENT_VERIFIER_ID
+                    && row.fixed.kind == VerifierRandomnessKind::RawQuery.as_u32()
+            })
+            .map(|row| {
+                (
+                    row.fixed.item_base,
+                    row.fixed
+                        .word
+                        .iter()
+                        .filter(|word| word.multiplicity != 0)
+                        .count(),
+                    row.fixed.query_items,
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(query_rows, vec![(0, 8, 1), (8, 1, 1)]);
+    }
+
+    #[rstest]
+    fn typed_draw_adapters_partition_every_transcript_draw() {
+        let (vm, poseidon2, recursion) = plans();
+        let relation = RelationChallengePreprocessed::new(&vm, &recursion)
+            .expect("fixture relation draws are canonical");
+        let randomness = VerifierRandomnessPreprocessed::new(&vm, &poseidon2, &recursion)
+            .expect("fixture verifier draws are canonical");
+        let vm_draws = vm
+            .steps()
+            .iter()
+            .filter(|step| step.transcript_effect() == Some(TranscriptEffect::Draw))
+            .count();
+        let recursion_draws = recursion
+            .steps()
+            .iter()
+            .filter(|step| step.transcript_effect() == Some(TranscriptEffect::Draw))
+            .count();
+        let poseidon2_draws = poseidon2
+            .steps()
+            .iter()
+            .filter(|step| step.transcript_effect() == Some(TranscriptEffect::Draw))
+            .count();
+        assert_eq!(
+            (
+                relation.vm_challenge_count() as usize + randomness.vm_draw_count() as usize,
+                randomness.poseidon2_draw_count() as usize,
+                relation.recursion_challenge_count() as usize
+                    + randomness.recursion_draw_count() as usize,
+            ),
+            (vm_draws, poseidon2_draws, recursion_draws)
+        );
+    }
+}

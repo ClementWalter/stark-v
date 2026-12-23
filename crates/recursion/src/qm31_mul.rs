@@ -1,184 +1,173 @@
-//! QM31 multiplication component: witness generation and AIR evaluation.
+//! Macro-defined QM31 multiplication component and witness helpers.
 //!
-//! The constraints live in the `define_component_tables!` invocation in
-//! `lib.rs`; this module only wires them into a `FrameworkEval` and fills the
-//! trace table from actual QM31 products, so stwo's field arithmetic is the
-//! oracle the AIR is tested against.
+//! One `define_air_fns!` frame owns the table layout, extension-field limb
+//! constraints, circuit-wire relations, concrete row fill, AIR evaluator, and
+//! interaction trace. Standalone arithmetic rows leave `in_circuit` clear;
+//! circuit-lowering rows bind their operands and result through a fixed
+//! preprocessing schedule and `wire`.
 
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::core::fields::qm31::QM31;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::simd::qm31::PackedQM31;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
-use stwo_constraint_framework::{
-    EvalAtRow, FrameworkComponent, FrameworkEval, LogupTraceGenerator, RelationEntry,
-};
 
-use crate::Qm31MulTable;
-use crate::prover_columns::Qm31MulColumns;
-use crate::relations::{RecursionRelations, op_kind};
+use crate::circuit::Qm31MulScheduleRow;
+use crate::fixed_columns::fixed_columns;
+use crate::wire::ProofKind;
 
-pub type Component = FrameworkComponent<Eval>;
-
-#[derive(Clone)]
-pub struct Eval {
-    pub log_size: u32,
-    pub recursion_relations: RecursionRelations,
+/// Fixed multiplication graph committed by the universal preprocessing tree.
+pub struct Qm31MulPreprocessed {
+    log_size: u32,
+    rows: [Vec<Qm31MulScheduleRow>; 3],
 }
 
-impl FrameworkEval for Eval {
-    fn log_size(&self) -> u32 {
-        self.log_size
+impl Qm31MulPreprocessed {
+    pub fn new(log_size: u32, rows: Vec<Qm31MulScheduleRow>) -> Result<Self, &'static str> {
+        Self::new_for_modes(log_size, [rows.clone(), rows.clone(), rows])
     }
 
-    fn max_constraint_log_degree_bound(&self) -> u32 {
-        self.log_size + 1
-    }
-
-    fn evaluate<E: EvalAtRow>(&self, mut eval: E) -> E {
-        let cols = Qm31MulColumns::from_eval(&mut eval);
-        for constraint in cols.constraints() {
-            eval.add_constraint(constraint);
+    pub fn new_for_modes(
+        log_size: u32,
+        rows: [Vec<Qm31MulScheduleRow>; 3],
+    ) -> Result<Self, &'static str> {
+        if rows
+            .iter()
+            .any(|mode_rows| mode_rows.len() > (1_usize << log_size))
+        {
+            return Err("multiplication schedule exceeds its component capacity");
         }
-        // Circuit wiring: rows with in_circuit set implement one Mul node of
-        // a recorded composition circuit (docs/recursion.md, M5).
-        eval.add_to_relation(RelationEntry::new(
-            &self.recursion_relations.op_def,
-            -E::EF::from(cols.in_circuit.clone()),
-            &[
-                cols.circuit_id.clone(),
-                cols.node_id.clone(),
-                E::F::from(BaseField::from(op_kind::MUL)),
-                cols.lhs_id.clone(),
-                cols.rhs_id.clone(),
-            ],
-        ));
-        eval.add_to_relation(RelationEntry::new(
-            &self.recursion_relations.wire,
-            -E::EF::from(cols.in_circuit.clone()),
-            &[
-                cols.circuit_id.clone(),
-                cols.lhs_id.clone(),
-                cols.a_0.clone(),
-                cols.a_1.clone(),
-                cols.a_2.clone(),
-                cols.a_3.clone(),
-            ],
-        ));
-        eval.add_to_relation(RelationEntry::new(
-            &self.recursion_relations.wire,
-            -E::EF::from(cols.in_circuit.clone()),
-            &[
-                cols.circuit_id.clone(),
-                cols.rhs_id.clone(),
-                cols.b_0.clone(),
-                cols.b_1.clone(),
-                cols.b_2.clone(),
-                cols.b_3.clone(),
-            ],
-        ));
-        eval.add_to_relation(RelationEntry::new(
-            &self.recursion_relations.wire,
-            E::EF::from(cols.uses.clone() * cols.in_circuit.clone()),
-            &[
-                cols.circuit_id.clone(),
-                cols.node_id.clone(),
-                cols.c_0.clone(),
-                cols.c_1.clone(),
-                cols.c_2.clone(),
-                cols.c_3.clone(),
-            ],
-        ));
-        eval.finalize_logup_in_pairs();
-        eval
+        Ok(Self { log_size, rows })
+    }
+
+    pub fn gen_columns(
+        &self,
+    ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
+        fixed_columns(self.fixed_rows(), self.log_size)
+    }
+
+    /// The three mode schedules side by side; shorter modes pad with zeros.
+    fn fixed_rows(&self) -> impl Iterator<Item = Qm31MulFixedRow> + '_ {
+        let len = self.rows.iter().map(Vec::len).max().unwrap_or(0);
+        (0..len).map(|index| {
+            let [segment, binary, empty] = self
+                .rows
+                .each_ref()
+                .map(|rows| rows.get(index).copied().unwrap_or_default());
+            Qm31MulFixedRow {
+                segment_mask: u32::from(index < self.rows[0].len()),
+                segment_circuit_id: segment.circuit_id,
+                segment_node_id: segment.node_id,
+                segment_lhs_id: segment.lhs_id,
+                segment_rhs_id: segment.rhs_id,
+                segment_uses: segment.uses,
+                binary_mask: u32::from(index < self.rows[1].len()),
+                binary_circuit_id: binary.circuit_id,
+                binary_node_id: binary.node_id,
+                binary_lhs_id: binary.lhs_id,
+                binary_rhs_id: binary.rhs_id,
+                binary_uses: binary.uses,
+                empty_mask: u32::from(index < self.rows[2].len()),
+                empty_circuit_id: empty.circuit_id,
+                empty_node_id: empty.node_id,
+                empty_lhs_id: empty.lhs_id,
+                empty_rhs_id: empty.rhs_id,
+                empty_uses: empty.uses,
+            }
+        })
     }
 }
 
-/// Generate the interaction trace and the claimed sum of the wiring entries.
-pub fn gen_interaction_trace(
-    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
-    recursion_relations: &RecursionRelations,
-) -> (
-    ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
-    QM31,
-) {
-    let cols = Qm31MulColumns::from_iter(trace.iter().map(|eval| &eval.values.data));
-    let simd_size = cols.enabler.len();
-    let log_size = trace[0].domain.log_size();
-    let mut logup_gen = LogupTraceGenerator::new(log_size);
+stwo_macros::define_air_fns! {
+    max_degree: 3,
+    embedded: [],
+    embedded_component: true,
+    embedded_relations: crate::universal_relations::UniversalRelations,
+    logup_batch: 2,
+    embedded_dynamic_component: true,
+    embedded_preprocessed: {
+        segment_mask: "recursion_qm31_mul_segment_mask",
+        segment_circuit_id: "recursion_qm31_mul_segment_circuit_id",
+        segment_node_id: "recursion_qm31_mul_segment_node_id",
+        segment_lhs_id: "recursion_qm31_mul_segment_lhs_id",
+        segment_rhs_id: "recursion_qm31_mul_segment_rhs_id",
+        segment_uses: "recursion_qm31_mul_segment_uses",
+        binary_mask: "recursion_qm31_mul_binary_mask",
+        binary_circuit_id: "recursion_qm31_mul_binary_circuit_id",
+        binary_node_id: "recursion_qm31_mul_binary_node_id",
+        binary_lhs_id: "recursion_qm31_mul_binary_lhs_id",
+        binary_rhs_id: "recursion_qm31_mul_binary_rhs_id",
+        binary_uses: "recursion_qm31_mul_binary_uses",
+        empty_mask: "recursion_qm31_mul_empty_mask",
+        empty_circuit_id: "recursion_qm31_mul_empty_circuit_id",
+        empty_node_id: "recursion_qm31_mul_empty_node_id",
+        empty_lhs_id: "recursion_qm31_mul_empty_lhs_id",
+        empty_rhs_id: "recursion_qm31_mul_empty_rhs_id",
+        empty_uses: "recursion_qm31_mul_empty_uses",
+    },
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
+        empty_active: u32::from(proof_kind == ProofKind::EmptyLeaf),
+    },
 
-    let neg_in_circuit: Vec<PackedQM31> = (0..simd_size)
-        .map(|i| -PackedQM31::from(cols.in_circuit[i]))
-        .collect();
-    let pos_uses: Vec<PackedQM31> = (0..simd_size)
-        .map(|i| PackedQM31::from(cols.uses[i] * cols.in_circuit[i]))
-        .collect();
-    let mul_kind =
-        stwo::prover::backend::simd::m31::PackedM31::broadcast(BaseField::from(op_kind::MUL));
-    let kind: Vec<_> = (0..simd_size).map(|_| mul_kind).collect();
+    relation wire(6);
 
-    let def_denom = combine!(
-        recursion_relations.op_def,
-        [
-            cols.circuit_id,
-            cols.node_id,
-            &kind,
-            cols.lhs_id,
-            cols.rhs_id
-        ]
-    );
-    let lhs_denom = combine!(
-        recursion_relations.wire,
-        [
-            cols.circuit_id,
-            cols.lhs_id,
-            cols.a_0,
-            cols.a_1,
-            cols.a_2,
-            cols.a_3
-        ]
-    );
-    let rhs_denom = combine!(
-        recursion_relations.wire,
-        [
-            cols.circuit_id,
-            cols.rhs_id,
-            cols.b_0,
-            cols.b_1,
-            cols.b_2,
-            cols.b_3
-        ]
-    );
-    let out_denom = combine!(
-        recursion_relations.wire,
-        [
-            cols.circuit_id,
-            cols.node_id,
-            cols.c_0,
-            cols.c_1,
-            cols.c_2,
-            cols.c_3
-        ]
-    );
+    fn qm31_mul(
+        a_0, a_1, a_2, a_3,
+        b_0, b_1, b_2, b_3,
+        c_0, c_1, c_2, c_3,
+        circuit_id, node_id, lhs_id, rhs_id, uses, in_circuit,
+        segment_mask, segment_circuit_id, segment_node_id,
+        segment_lhs_id, segment_rhs_id, segment_uses,
+        binary_mask, binary_circuit_id, binary_node_id,
+        binary_lhs_id, binary_rhs_id, binary_uses,
+        empty_mask, empty_circuit_id, empty_node_id,
+        empty_lhs_id, empty_rhs_id, empty_uses,
+        segment_active, binary_active, empty_active,
+    ) {
+        let schedule_mask = segment_active * segment_mask
+            + binary_active * binary_mask + empty_active * empty_mask;
+        let schedule_circuit_id = segment_active * segment_circuit_id
+            + binary_active * binary_circuit_id + empty_active * empty_circuit_id;
+        let schedule_node_id = segment_active * segment_node_id
+            + binary_active * binary_node_id + empty_active * empty_node_id;
+        let schedule_lhs_id = segment_active * segment_lhs_id
+            + binary_active * binary_lhs_id + empty_active * empty_lhs_id;
+        let schedule_rhs_id = segment_active * segment_rhs_id
+            + binary_active * binary_rhs_id + empty_active * empty_rhs_id;
+        let schedule_uses = segment_active * segment_uses
+            + binary_active * binary_uses + empty_active * empty_uses;
 
-    write_pair!(
-        &neg_in_circuit,
-        &def_denom,
-        &neg_in_circuit,
-        &lhs_denom,
-        logup_gen
-    );
-    write_pair!(
-        &neg_in_circuit,
-        &rhs_denom,
-        &pos_uses,
-        &out_denom,
-        logup_gen
-    );
-    logup_gen.finalize_last()
+        constrain in_circuit * (1 - in_circuit);
+        constrain in_circuit * (1 - enabler);
+        constrain in_circuit - schedule_mask;
+        constrain in_circuit * (circuit_id - schedule_circuit_id);
+        constrain in_circuit * (node_id - schedule_node_id);
+        constrain in_circuit * (lhs_id - schedule_lhs_id);
+        constrain in_circuit * (rhs_id - schedule_rhs_id);
+        constrain in_circuit * (uses - schedule_uses);
+
+        constrain a_0 * b_0 - a_1 * b_1
+            + 2 * (a_2 * b_2 - a_3 * b_3) - (a_2 * b_3 + a_3 * b_2)
+            - c_0;
+        constrain a_0 * b_1 + a_1 * b_0
+            + (a_2 * b_2 - a_3 * b_3) + 2 * (a_2 * b_3 + a_3 * b_2)
+            - c_1;
+        constrain a_0 * b_2 - a_1 * b_3 + a_2 * b_0 - a_3 * b_1 - c_2;
+        constrain a_0 * b_3 + a_1 * b_2 + a_2 * b_1 + a_3 * b_0 - c_3;
+
+        consume(in_circuit) wire(circuit_id, lhs_id, a_0, a_1, a_2, a_3);
+        consume(in_circuit) wire(circuit_id, rhs_id, b_0, b_1, b_2, b_3);
+        emit(uses * in_circuit) wire(circuit_id, node_id, c_0, c_1, c_2, c_3);
+
+        return (c_0, c_1, c_2, c_3);
+    }
 }
+
+pub use component::air::{Component, Eval};
 
 /// Record `a * b` in the trace table and return the product.
 pub fn push_mul(table: &mut Qm31MulTable, a: QM31, b: QM31) -> QM31 {
@@ -196,35 +185,37 @@ pub fn push_mul(table: &mut Qm31MulTable, a: QM31, b: QM31) -> QM31 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::universal_relations::UniversalRelations;
     use rand::rngs::SmallRng;
     use rand::{Rng, SeedableRng};
     use stwo::core::pcs::TreeVec;
     use stwo::core::poly::circle::CanonicCoset;
-    use stwo_constraint_framework::assert_constraints_on_polys;
+    use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
 
     fn random_qm31(rng: &mut SmallRng) -> QM31 {
         QM31::from_u32_unchecked(
-            rng.gen_range(0..(1 << 30)),
-            rng.gen_range(0..(1 << 30)),
-            rng.gen_range(0..(1 << 30)),
-            rng.gen_range(0..(1 << 30)),
+            rng.random_range(0..(1 << 30)),
+            rng.random_range(0..(1 << 30)),
+            rng.random_range(0..(1 << 30)),
+            rng.random_range(0..(1 << 30)),
         )
     }
 
     fn assert_table_satisfies_constraints(table: Qm31MulTable) {
-        let recursion_relations = crate::relations::RecursionRelations::dummy();
+        let relations = UniversalRelations::dummy();
         let trace = table.into_witness();
         let log_size = trace
             .first()
             .map(|t| t.domain.log_size())
             .expect("empty trace");
-        let (interaction, claimed_sum) = gen_interaction_trace(&trace, &recursion_relations);
-        let traces = TreeVec::new(vec![vec![], trace, interaction]);
+        let preprocessed = Qm31MulPreprocessed::new(log_size, vec![])
+            .expect("empty standalone schedule fits")
+            .gen_columns();
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, ProofKind::SegmentLeaf, &relations);
+        let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
         let trace_polys = traces.map_cols(|c| c.interpolate());
-        let eval = Eval {
-            log_size,
-            recursion_relations,
-        };
+        let eval = eval(log_size, ProofKind::SegmentLeaf, &relations);
         assert_constraints_on_polys(
             &trace_polys,
             CanonicCoset::new(log_size),
@@ -285,14 +276,12 @@ mod tests {
     #[test]
     fn test_qm31_mul_constraint_degrees_within_bound() {
         use stwo_constraint_framework::expr::ExprEvaluator;
-        let eval = Eval {
-            log_size: 4,
-            recursion_relations: crate::relations::RecursionRelations::dummy(),
-        };
+        let relations = crate::universal_relations::UniversalRelations::dummy();
+        let eval = eval(4, ProofKind::SegmentLeaf, &relations);
         let expr_eval = eval.evaluate(ExprEvaluator::new());
         let degrees = expr_eval.constraint_degree_bounds();
-        // 1 enabler + 2 wiring flags + 4 limb constraints + 2 logup batches
-        assert_eq!(degrees.len(), 9);
+        // Enabling, six fixed-schedule bindings, four limb constraints, and LogUp.
+        assert_eq!(degrees.len(), 15);
         // Limb constraints stay degree 2; logup batches reach degree 3.
         assert!(degrees.iter().all(|&d| d <= 3));
     }

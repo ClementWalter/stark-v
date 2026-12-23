@@ -1,4 +1,4 @@
-//! Poseidon2-M31 Fiat-Shamir channel and Merkle hasher (docs/recursion.md, M4).
+//! Poseidon2-M31 Fiat-Shamir channel and Merkle hasher.
 //!
 //! Inner stark-v proofs committed with this channel hash with the same
 //! Poseidon2 permutation the `poseidon2`/`merkle` AIR components already
@@ -12,13 +12,16 @@
 //!   additive absorption, 1-word end marker as padding).
 //! - Drawing hashes `digest || n_draws || DRAW_TAG`, incrementing the
 //!   counter, so draws never feed back into the digest.
+//! - The proof-of-work check hashes `digest || 0 || POW_TAG`, so its zero bits
+//!   say nothing about the draws that follow the nonce.
 //! - `u32` inputs are split into 16-bit halves before absorption: a u32 can
 //!   exceed the field modulus, and the split keeps encoding injective.
 //! - Merkle node hashing overwrites the full 16-word state with the two
 //!   child digests; leaf hashing runs the sponge with a tagged capacity word
 //!   for domain separation from node hashing.
 
-use runner::poseidon2::{T, poseidon2_permutation};
+use air::digest::{Digest8, M31Word};
+use runner::poseidon2::{RATE, T, poseidon2_permutation};
 use serde::{Deserialize, Serialize};
 use stwo::core::channel::{Channel, MerkleChannel};
 use stwo::core::fields::m31::{BaseField, P};
@@ -30,12 +33,14 @@ use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::backend::{Col, Column, ColumnOps, CpuBackend};
 use stwo::prover::vcs_lifted::ops::MerkleOpsLifted;
 
-/// Sponge rate in M31 words; the remaining 8 words are capacity.
-const RATE: usize = 8;
+use crate::proof_shape::ProofHasher;
+
 /// Tag absorbed when drawing randomness (domain separation from mixing).
-const DRAW_TAG: u32 = 0x44524157; // "DRAW"
+pub const DRAW_TAG: u32 = 0x44524157; // "DRAW"
+/// Tag absorbed when checking a proof-of-work nonce.
+const POW_TAG: u32 = 0x00504F57; // "POW"
 /// Capacity tag for leaf hashing (domain separation from node hashing).
-const LEAF_TAG: u32 = 1;
+pub const LEAF_TAG: u32 = 1;
 
 /// An 8-word M31 digest.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +83,17 @@ fn hash_words(words: &[u32], capacity_tag: u32) -> Poseidon2M31Hash {
     Poseidon2M31Hash(state[..RATE].try_into().expect("rate slice"))
 }
 
+/// Hashes canonical M31 words with a capacity-domain tag into a full digest.
+///
+/// Protocol identities use this entry point so their encoding cannot pass
+/// through `mix_u32s`, whose 16-bit split intentionally has different
+/// semantics for unrestricted machine words.
+pub fn poseidon2_hash_m31_words(words: &[M31Word], domain: M31Word) -> Digest8 {
+    let words: Vec<u32> = words.iter().map(|word| word.as_u32()).collect();
+    let digest = hash_words(&words, domain.as_u32());
+    Digest8::try_from(digest.0).expect("Poseidon2 outputs canonical M31 words")
+}
+
 /// Split u32s into 16-bit halves so every absorbed word is a canonical M31.
 pub fn encode_u32s(data: &[u32]) -> impl Iterator<Item = u32> + '_ {
     data.iter()
@@ -102,16 +118,15 @@ impl Poseidon2M31Channel {
         self.n_draws = 0;
     }
 
-    fn draw_words(&mut self) -> [u32; RATE] {
-        let input: Vec<u32> = self
-            .digest
-            .0
-            .iter()
-            .copied()
-            .chain([self.n_draws, DRAW_TAG])
-            .collect();
-        self.n_draws += 1;
+    fn derive_words(&self, counter: u32, tag: u32) -> [u32; RATE] {
+        let input: Vec<u32> = self.digest.0.into_iter().chain([counter, tag]).collect();
         hash_words(&input, 0).0
+    }
+
+    fn draw_words(&mut self) -> [u32; RATE] {
+        let words = self.derive_words(self.n_draws, DRAW_TAG);
+        self.n_draws += 1;
+        words
     }
 
     fn draw_base_felts(&mut self) -> [BaseField; RATE] {
@@ -125,7 +140,7 @@ impl Channel for Poseidon2M31Channel {
     fn verify_pow_nonce(&self, n_bits: u32, nonce: u64) -> bool {
         let mut channel = self.clone();
         channel.mix_u64(nonce);
-        channel.draw_words()[0].trailing_zeros() >= n_bits
+        channel.derive_words(0, POW_TAG)[0].trailing_zeros() >= n_bits
     }
 
     fn mix_u32s(&mut self, data: &[u32]) {
@@ -188,6 +203,12 @@ impl Default for Poseidon2M31MerkleHasher {
         let mut state = [0u32; T];
         state[T - 1] = LEAF_TAG;
         Self { state, filled: 0 }
+    }
+}
+
+impl ProofHasher for Poseidon2M31MerkleHasher {
+    fn is_canonical_hash(hash: &Self::Hash) -> bool {
+        hash.0.iter().all(|&word| word < P)
     }
 }
 
@@ -275,6 +296,8 @@ impl stwo::prover::backend::BackendForChannel<Poseidon2M31MerkleChannel> for Sim
 
 #[cfg(test)]
 mod tests {
+    use air::digest::M31Word;
+
     use super::*;
 
     #[test]
@@ -283,6 +306,19 @@ mod tests {
         let mut b = Poseidon2M31Channel::default();
         b.mix_u32s(&[42]);
         assert_ne!(a.draw_secure_felt(), b.draw_secure_felt());
+    }
+
+    #[test]
+    fn test_first_draw_after_a_pow_nonce_is_not_the_pow_check_word() {
+        const BITS: u32 = 12;
+        let mut channel = Poseidon2M31Channel::default();
+        channel.mix_u32s(&[42]);
+        let nonce = (0..)
+            .find(|&nonce| channel.verify_pow_nonce(BITS, nonce))
+            .expect("some nonce has twelve trailing zero bits");
+        channel.mix_u64(nonce);
+        // A draw independent of the check has twelve zero bits with probability 2^-12.
+        assert!(channel.draw_u32s()[0].trailing_zeros() < BITS);
     }
 
     #[test]
@@ -334,6 +370,34 @@ mod tests {
             .collect();
         leaf_hasher.update_leaf(&words);
         assert_ne!(leaf_hasher.finalize(), node);
+    }
+
+    #[test]
+    fn test_canonical_word_hash_is_domain_separated() {
+        let words = [M31Word::from(1), M31Word::from(2)];
+        assert_ne!(
+            poseidon2_hash_m31_words(&words, M31Word::from(10)),
+            poseidon2_hash_m31_words(&words, M31Word::from(11))
+        );
+    }
+
+    #[test]
+    fn test_canonical_word_hash_matches_conformance_vector() {
+        let words = [M31Word::from(1), M31Word::from(2)];
+        assert_eq!(
+            poseidon2_hash_m31_words(&words, M31Word::from(10)),
+            Digest8::try_from([
+                1_683_618_890,
+                22_281_548,
+                1_108_016_194,
+                1_368_459_274,
+                926_884_817,
+                1_781_577_565,
+                1_099_953_524,
+                427_524_185,
+            ])
+            .expect("the conformance digest words are canonical")
+        );
     }
 
     #[test]

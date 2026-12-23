@@ -12,6 +12,16 @@ pub enum ElfError {
     Not32Bit,
     #[error("Not a RISC-V ELF")]
     NotRiscV,
+    #[error("ELF has no {0} symbol")]
+    MissingSymbol(&'static str),
+    #[error(
+        "__input_start (0x{input_start:08x}) must follow the word-aligned __input_len (0x{input_len:08x}) by 4 bytes"
+    )]
+    MisplacedInput { input_len: u32, input_start: u32 },
+    #[error(
+        "__output_data (0x{output_data:08x}) must follow the word-aligned __output_len (0x{output_len:08x}) by 4 bytes, after __input_end"
+    )]
+    MisplacedOutput { output_len: u32, output_data: u32 },
 }
 
 /// Loaded ELF with entry point and memory initialization.
@@ -46,6 +56,10 @@ pub struct LoadedElf {
     pub input_start_addr: u32,
     /// Address of input data end (from __input_end linker symbol).
     pub input_end_addr: u32,
+    /// Address of the input length word (from __input_len linker symbol),
+    /// directly before the input data. The host writes the actual input byte
+    /// count here so the guest need not treat the whole buffer as live.
+    pub input_len_addr: u32,
 }
 
 /// Load an ELF file and return the entry point, initial registers, and memory.
@@ -60,43 +74,41 @@ pub fn load_elf(bytes: &[u8]) -> Result<LoadedElf, ElfError> {
     let entry = elf.entry as u32;
     debug!(entry = format_args!("0x{:08x}", entry), "ELF entry point");
 
-    // Helper to find a symbol by name
-    let find_symbol = |name: &str| -> Option<u32> {
+    // The linker script alone fixes the layout, so no address has a default.
+    let symbol = |name: &'static str| -> Result<u32, ElfError> {
         elf.syms
             .iter()
             .find(|s| elf.strtab.get_at(s.st_name).is_some_and(|n| n == name))
             .map(|s| s.st_value as u32)
+            .ok_or(ElfError::MissingSymbol(name))
     };
 
-    // Find __global_pointer$ symbol
-    let gp = find_symbol("__global_pointer$").unwrap_or(0x0020_0800);
+    let gp = symbol("__global_pointer$")?;
     debug!(gp = format_args!("0x{:08x}", gp), "Global pointer");
 
-    // Find __stack_top symbol
-    let sp = find_symbol("__stack_top").unwrap_or(0x0020_0000);
+    let sp = symbol("__stack_top")?;
     debug!(sp = format_args!("0x{:08x}", sp), "Stack pointer");
-    let stack_bottom = find_symbol("__stack_bottom")
-        .or_else(|| find_symbol("__stack_size").map(|size| sp.wrapping_sub(size)))
-        .unwrap_or(sp);
+    let stack_bottom = symbol("__stack_bottom")?;
     debug!(
         stack_bottom = format_args!("0x{:08x}", stack_bottom),
         "Stack bottom"
     );
-    let text_base = find_symbol("__text_start").unwrap_or(entry);
-    let text_len = find_symbol("__text_len").unwrap_or(0);
-    let text_end = text_base.wrapping_add(text_len);
+    let text_base = symbol("__text_start")?;
+    let text_end = text_base.wrapping_add(symbol("__text_len")?);
 
-    let data_base = find_symbol("__data_start").unwrap_or(stack_bottom);
-    let data_len = find_symbol("__data_len").unwrap_or(0);
-    let data_end = data_base.wrapping_add(data_len);
+    let data_base = symbol("__data_start")?;
+    let data_end = data_base.wrapping_add(symbol("__data_len")?);
 
-    // Find I/O region symbols
-    let halt_flag_addr = find_symbol("__halt_flag").unwrap_or(0x0010_0000);
-    let output_len_addr = find_symbol("__output_len").unwrap_or(0x0010_0004);
-    let output_data_addr = find_symbol("__output_data").unwrap_or(0x0010_0008);
-    let output_end_addr = find_symbol("__output_end").unwrap_or(0x001F_FC00);
-    let input_start_addr = find_symbol("__input_start").unwrap_or(output_len_addr);
-    let input_end_addr = find_symbol("__input_end").unwrap_or(input_start_addr);
+    // I/O region
+    let halt_flag_addr = symbol("__halt_flag")?;
+    let output_len_addr = symbol("__output_len")?;
+    let output_data_addr = symbol("__output_data")?;
+    let output_end_addr = symbol("__output_end")?;
+    let input_start_addr = symbol("__input_start")?;
+    let input_end_addr = symbol("__input_end")?;
+    let input_len_addr = symbol("__input_len")?;
+    check_input_layout(input_len_addr, input_start_addr)?;
+    check_output_layout(input_end_addr, output_len_addr, output_data_addr)?;
     debug!(
         halt_flag = format_args!("0x{:08x}", halt_flag_addr),
         output_len = format_args!("0x{:08x}", output_len_addr),
@@ -162,5 +174,73 @@ pub fn load_elf(bytes: &[u8]) -> Result<LoadedElf, ElfError> {
         output_end_addr,
         input_start_addr,
         input_end_addr,
+        input_len_addr,
     })
+}
+
+/// The length word and the data are one run of public input words.
+fn check_input_layout(input_len: u32, input_start: u32) -> Result<(), ElfError> {
+    if !input_len.is_multiple_of(4) || input_len.checked_add(4) != Some(input_start) {
+        return Err(ElfError::MisplacedInput {
+            input_len,
+            input_start,
+        });
+    }
+    Ok(())
+}
+
+/// The output follows the input, so no word is both public input and output.
+fn check_output_layout(input_end: u32, output_len: u32, output_data: u32) -> Result<(), ElfError> {
+    if !output_len.is_multiple_of(4)
+        || output_len.checked_add(4) != Some(output_data)
+        || input_end > output_len
+    {
+        return Err(ElfError::MisplacedOutput {
+            output_len,
+            output_data,
+        });
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn output_data_after_its_length_word_is_accepted() {
+        assert!(check_output_layout(0x1000, 0x1000, 0x1004).is_ok());
+    }
+
+    #[rstest::rstest]
+    #[case::gap_after_the_length_word(0x1000, 0x1000, 0x1008)]
+    #[case::misaligned_length_word(0x1000, 0x1002, 0x1006)]
+    #[case::inside_the_input(0x1004, 0x1000, 0x1004)]
+    fn another_output_layout_is_rejected(
+        #[case] input_end: u32,
+        #[case] output_len: u32,
+        #[case] output_data: u32,
+    ) {
+        assert!(matches!(
+            check_output_layout(input_end, output_len, output_data),
+            Err(ElfError::MisplacedOutput { .. })
+        ));
+    }
+
+    #[test]
+    fn input_data_after_its_length_word_is_accepted() {
+        assert!(check_input_layout(0x1000, 0x1004).is_ok());
+    }
+
+    #[rstest::rstest]
+    #[case::gap_after_the_length_word(0x1000, 0x1008)]
+    #[case::length_word_inside_the_data(0x1004, 0x1004)]
+    #[case::misaligned_length_word(0x1002, 0x1006)]
+    #[case::end_of_the_address_space(0xFFFF_FFFC, 0)]
+    fn another_input_layout_is_rejected(#[case] input_len: u32, #[case] input_start: u32) {
+        assert!(matches!(
+            check_input_layout(input_len, input_start),
+            Err(ElfError::MisplacedInput { .. })
+        ));
+    }
 }

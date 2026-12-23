@@ -1,0 +1,325 @@
+//! Lowering and public anchors for the fixed statement-semantics circuit.
+//!
+//! Arithmetic nodes reuse the recursion multiplication, inverse, and linear
+//! operation tables, whose preprocessing fixes the operation graph. Input
+//! nodes are supplied by `statement_semantics_input_air`; verifier anchors emit
+//! constants and consume every designated output at zero.
+
+use crate::circuit::CircuitTraces;
+use crate::statement_semantics_circuit::StatementSemanticsCircuit;
+use crate::universal_relations::UniversalRelations;
+pub use crate::verifier_circuit::LoweringError as StatementSemanticsLoweringError;
+use stwo::core::fields::qm31::SecureField;
+
+/// Lowers one validated statement circuit into the shared arithmetic traces.
+pub fn lower_statement_semantics_circuit(
+    traces: &mut CircuitTraces,
+    circuit_id: u32,
+    reference: &StatementSemanticsCircuit,
+    witness: &StatementSemanticsCircuit,
+) -> Result<(), StatementSemanticsLoweringError> {
+    reference.lower(
+        traces,
+        circuit_id,
+        witness,
+        StatementSemanticsLoweringError::ProfileMismatch,
+        StatementSemanticsLoweringError::NonzeroConstraintOutput,
+    )
+}
+
+/// Verifier contribution for circuit constants and zero outputs.
+pub fn public_statement_semantics_terms(
+    circuit_id: u32,
+    reference: &StatementSemanticsCircuit,
+    relations: &UniversalRelations,
+) -> Result<SecureField, StatementSemanticsLoweringError> {
+    reference.public_terms(circuit_id, &relations.wire)
+}
+
+#[cfg(test)]
+mod tests {
+    use air::digest::M31Word;
+    use num_traits::Zero;
+    use prover::poseidon2_channel::Poseidon2M31Channel;
+    use rstest::rstest;
+    use stwo::core::fields::FieldExpOps;
+    use stwo::core::fields::m31::M31;
+    use stwo_constraint_framework::Relation;
+
+    use super::*;
+    use crate::linear_ops;
+    use crate::qm31_mul;
+    use crate::statement::{SPAN_STATEMENT_CANONICAL_WORDS, SpanStatement};
+    use crate::statement_input_air::PARENT_STATEMENT_SCOPE;
+    use crate::statement_semantics_circuit::{
+        StatementSemanticsCircuitWitness, StatementWords, build_statement_semantics_circuit,
+        statement_words,
+    };
+    use crate::statement_semantics_input_air::{
+        StatementSemanticsInputPreprocessed, StatementSemanticsInputTable,
+        gen_interaction_trace as gen_input_interaction_trace, push_statement_semantics_inputs,
+        register_range_check_multiplicities,
+    };
+    use crate::wire::ProofKind;
+
+    const CIRCUIT_ID: u32 = 7;
+
+    fn zero_words() -> StatementWords {
+        [M31Word::ZERO; SPAN_STATEMENT_CANONICAL_WORDS]
+    }
+
+    fn zero_circuit() -> StatementSemanticsCircuit {
+        let segment = zero_words();
+        let left = zero_words();
+        let right = zero_words();
+        let parent = zero_words();
+        build_statement_semantics_circuit(StatementSemanticsCircuitWitness {
+            segment_selector: false,
+            binary_selector: false,
+            empty_selector: false,
+            segment: &segment,
+            left: &left,
+            right: &right,
+            parent: &parent,
+        })
+    }
+
+    fn valid_binary_circuit() -> StatementSemanticsCircuit {
+        let (left, right, parent) = crate::test_fixtures::two_executed();
+        let segment = zero_words();
+        let left = statement_words(&left).expect("left statement width is canonical");
+        let right = statement_words(&right).expect("right statement width is canonical");
+        let parent = statement_words(&parent).expect("parent statement width is canonical");
+        build_statement_semantics_circuit(StatementSemanticsCircuitWitness {
+            segment_selector: false,
+            binary_selector: true,
+            empty_selector: false,
+            segment: &segment,
+            left: &left,
+            right: &right,
+            parent: &parent,
+        })
+    }
+
+    fn valid_empty_statement() -> SpanStatement {
+        let job = crate::test_fixtures::job(3, 12);
+        SpanStatement::empty_leaf(job, 3).expect("slot three is suffix padding")
+    }
+
+    fn valid_segment_statement() -> SpanStatement {
+        let job = crate::test_fixtures::job(3, 12);
+        crate::test_fixtures::leaf(
+            job,
+            1,
+            4,
+            4,
+            crate::test_fixtures::state(1),
+            crate::test_fixtures::state(2),
+        )
+    }
+
+    fn valid_segment_circuit(statement: &SpanStatement) -> StatementSemanticsCircuit {
+        let zero = zero_words();
+        let segment = statement_words(statement).expect("segment statement width is canonical");
+        build_statement_semantics_circuit(StatementSemanticsCircuitWitness {
+            segment_selector: true,
+            binary_selector: false,
+            empty_selector: false,
+            segment: &segment,
+            left: &zero,
+            right: &zero,
+            parent: &segment,
+        })
+    }
+
+    fn valid_empty_circuit(statement: &SpanStatement) -> StatementSemanticsCircuit {
+        let zero = zero_words();
+        let parent = statement_words(statement).expect("empty statement width is canonical");
+        build_statement_semantics_circuit(StatementSemanticsCircuitWitness {
+            segment_selector: false,
+            binary_selector: false,
+            empty_selector: true,
+            segment: &zero,
+            left: &zero,
+            right: &zero,
+            parent: &parent,
+        })
+    }
+
+    fn parent_statement_terms(
+        statement: &SpanStatement,
+        relations: &UniversalRelations,
+    ) -> SecureField {
+        statement_words(statement)
+            .expect("empty statement width is canonical")
+            .into_iter()
+            .enumerate()
+            .fold(SecureField::zero(), |sum, (index, word)| {
+                let index = u32::try_from(index).expect("statement word index fits u32");
+                let denominator: SecureField = relations.statement_word.combine(&[
+                    M31::from(PARENT_STATEMENT_SCOPE),
+                    M31::from(index),
+                    M31::from(word.as_u32()),
+                ]);
+                sum + denominator.inverse()
+            })
+    }
+
+    fn circuit_relation_sum(mut channel: Poseidon2M31Channel) -> SecureField {
+        let statement = valid_empty_statement();
+        let reference = zero_circuit();
+        let witness = valid_empty_circuit(&statement);
+        let relations = UniversalRelations::draw(&mut channel);
+
+        let input_preprocessing = StatementSemanticsInputPreprocessed::new(&reference, CIRCUIT_ID)
+            .expect("reference circuit has canonical input ownership");
+        let mut input_table = StatementSemanticsInputTable::new();
+        push_statement_semantics_inputs(
+            &mut input_table,
+            &input_preprocessing,
+            &witness,
+            ProofKind::EmptyLeaf,
+        )
+        .expect("empty statement inputs are generated");
+        let input_trace = input_table.into_witness();
+        let input_preprocessed = input_preprocessing.gen_columns();
+        let mut counters = prover::relations::Counters::new();
+        register_range_check_multiplicities(
+            &input_trace,
+            &input_preprocessed,
+            ProofKind::EmptyLeaf,
+            &mut counters,
+        );
+        let range_trace = counters.range_check_8_8.into_trace();
+        let (_, range_sum) =
+            prover::components::lookups::range_check_8_8::witness::gen_interaction_trace(
+                &range_trace,
+                &relations,
+            );
+        let (_, input_sum) = gen_input_interaction_trace(
+            &input_trace,
+            &input_preprocessed,
+            ProofKind::EmptyLeaf,
+            &relations,
+        );
+
+        let mut traces = CircuitTraces::default();
+        lower_statement_semantics_circuit(&mut traces, CIRCUIT_ID, &reference, &witness)
+            .expect("valid empty statement circuit lowers");
+        let traces = traces
+            .into_air_traces()
+            .expect("lowered statement schedules fit their traces");
+        let (_, mul_sum) = qm31_mul::gen_interaction_trace(
+            &traces.qm31_mul,
+            &traces.qm31_mul_preprocessed,
+            ProofKind::SegmentLeaf,
+            &relations,
+        );
+        let (_, linear_sum) = linear_ops::gen_interaction_trace(
+            &traces.linear_ops,
+            &traces.linear_ops_preprocessed,
+            ProofKind::SegmentLeaf,
+            &relations,
+        );
+        let public_sum = public_statement_semantics_terms(CIRCUIT_ID, &reference, &relations)
+            .expect("reference circuit has zero outputs");
+        input_sum
+            + mul_sum
+            + linear_sum
+            + public_sum
+            + parent_statement_terms(&statement, &relations)
+            + range_sum
+    }
+
+    #[rstest]
+    fn lowered_circuit_relations_close_exactly() {
+        assert_eq!(
+            circuit_relation_sum(Poseidon2M31Channel::default()),
+            SecureField::zero()
+        );
+    }
+
+    #[rstest]
+    fn circuit_relation_closure_is_challenge_independent() {
+        let baseline = circuit_relation_sum(Poseidon2M31Channel::default());
+        let mut changed = Poseidon2M31Channel::default();
+        use stwo::core::channel::Channel;
+        changed.mix_u32s(&[1]);
+        assert_eq!(circuit_relation_sum(changed), baseline);
+    }
+
+    #[rstest]
+    fn lowering_rejects_a_nonzero_statement_constraint() {
+        let reference = zero_circuit();
+        let zero = zero_words();
+        let invalid = build_statement_semantics_circuit(StatementSemanticsCircuitWitness {
+            segment_selector: true,
+            binary_selector: false,
+            empty_selector: false,
+            segment: &zero,
+            left: &zero,
+            right: &zero,
+            parent: &zero,
+        });
+        let mut traces = CircuitTraces::default();
+        assert_eq!(
+            lower_statement_semantics_circuit(&mut traces, CIRCUIT_ID, &reference, &invalid,),
+            Err(StatementSemanticsLoweringError::NonzeroConstraintOutput)
+        );
+    }
+
+    #[rstest]
+    fn valid_binary_fold_lowers_into_shared_arithmetic_tables() {
+        let reference = valid_binary_circuit();
+        let witness = valid_binary_circuit();
+        let mut traces = CircuitTraces::default();
+        assert_eq!(
+            lower_statement_semantics_circuit(&mut traces, CIRCUIT_ID, &reference, &witness,),
+            Ok(())
+        );
+    }
+
+    #[rstest]
+    fn valid_empty_leaf_lowers_into_shared_arithmetic_tables() {
+        let statement = valid_empty_statement();
+        let reference = zero_circuit();
+        let witness = valid_empty_circuit(&statement);
+        let mut traces = CircuitTraces::default();
+        assert_eq!(
+            lower_statement_semantics_circuit(&mut traces, CIRCUIT_ID, &reference, &witness,),
+            Ok(())
+        );
+    }
+
+    #[rstest]
+    fn valid_segment_leaf_lowers_into_shared_arithmetic_tables() {
+        let statement = valid_segment_statement();
+        let reference = zero_circuit();
+        let witness = valid_segment_circuit(&statement);
+        let mut traces = CircuitTraces::default();
+        assert_eq!(
+            lower_statement_semantics_circuit(&mut traces, CIRCUIT_ID, &reference, &witness,),
+            Ok(())
+        );
+    }
+
+    #[rstest]
+    fn verifier_terms_reject_a_nonzero_reference_circuit() {
+        assert_eq!(
+            public_statement_semantics_terms(
+                CIRCUIT_ID,
+                &build_statement_semantics_circuit(StatementSemanticsCircuitWitness {
+                    segment_selector: true,
+                    binary_selector: false,
+                    empty_selector: false,
+                    segment: &zero_words(),
+                    left: &zero_words(),
+                    right: &zero_words(),
+                    parent: &zero_words(),
+                }),
+                &UniversalRelations::dummy(),
+            ),
+            Err(StatementSemanticsLoweringError::ReferenceOutputIsNonzero)
+        );
+    }
+}

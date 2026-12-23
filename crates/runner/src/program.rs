@@ -1,5 +1,7 @@
+//! Program-commitment rows derived from canonical instruction decoding.
+
 use crate::commitment::{CommitmentError, MemoryLayout};
-use crate::decode::{DecodedInst, Opcode};
+use crate::instructions::{DecodedInst, Opcode};
 use crate::memory::Memory;
 use crate::ops::utils::imm_to_felt;
 
@@ -69,7 +71,11 @@ pub fn decode_program_word(addr: u32, word: u32) -> Result<[u32; 4], CommitmentE
             let decoded_imm = (word >> 12) & 0xFFFFF;
             [opcode_id, inst.rd as u32, decoded_imm, 0]
         }
-        Opcode::Auipc => [opcode_id, inst.rd as u32, imm_to_felt(inst.imm), 0],
+        Opcode::Auipc => {
+            // The sum is resolved here, since the AIR has no 32-bit adder on pc.
+            let value = addr.wrapping_add(inst.imm as u32);
+            [opcode_id, inst.rd as u32, value & 0xFFFF, value >> 16]
+        }
         Opcode::Jal => [opcode_id, inst.rd as u32, imm_to_felt(inst.imm), 0],
         Opcode::Beq | Opcode::Bne | Opcode::Blt | Opcode::Bge | Opcode::Bltu | Opcode::Bgeu => [
             opcode_id,
@@ -77,6 +83,7 @@ pub fn decode_program_word(addr: u32, word: u32) -> Result<[u32; 4], CommitmentE
             inst.rs2 as u32,
             imm_to_felt(inst.imm),
         ],
+        Opcode::Ecall => [opcode_id, 0, 0, 0],
     };
 
     Ok(values)
@@ -86,6 +93,12 @@ pub fn decode_program(
     memory: &Memory,
     layout: &MemoryLayout,
 ) -> Result<Vec<ProgramRow>, CommitmentError> {
+    if !layout.program_base.is_multiple_of(4) || layout.program_end > air::PROGRAM_ADDRESS_LIMIT {
+        return Err(CommitmentError::UnsupportedCodeRange {
+            base: layout.program_base,
+            end: layout.program_end,
+        });
+    }
     let program_range = layout.program_base..layout.program_end;
     let range_len = layout.program_end.saturating_sub(layout.program_base) as usize;
     let mut rows = Vec::with_capacity(range_len / 4);
@@ -186,20 +199,47 @@ mod tests {
         assert_eq!(lui_vals, [Opcode::Lui as u32, 7, 0xABCDE, 0,]);
 
         let auipc_vals = decode_program_word(base + 24, auipc).unwrap();
-        assert_eq!(
-            auipc_vals,
-            [
-                Opcode::Auipc as u32,
-                8,
-                imm_to_felt((auipc & 0xFFFFF000) as i32),
-                0,
-            ]
-        );
+        assert_eq!(auipc_vals, [Opcode::Auipc as u32, 8, 24, 0x1000]);
 
         let jal_vals = decode_program_word(base + 28, jal).unwrap();
         assert_eq!(jal_vals, [Opcode::Jal as u32, 1, imm_to_felt(16), 0,]);
 
         let beq_vals = decode_program_word(base + 32, beq).unwrap();
         assert_eq!(beq_vals, [Opcode::Beq as u32, 1, 2, imm_to_felt(8),]);
+    }
+
+    /// A layout whose only populated region is `base..end` of code.
+    fn code_layout(base: u32, end: u32) -> MemoryLayout {
+        MemoryLayout::new(base, end, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    }
+
+    #[rstest::rstest]
+    #[case::misaligned_base(0x402, 0x40a)]
+    #[case::past_the_last_program_row(air::PROGRAM_ADDRESS_LIMIT - 4, air::PROGRAM_ADDRESS_LIMIT + 4)]
+    fn code_that_no_program_row_can_hold_is_an_error(#[case] base: u32, #[case] end: u32) {
+        assert_eq!(
+            decode_program(&Memory::new(), &code_layout(base, end)).unwrap_err(),
+            CommitmentError::UnsupportedCodeRange { base, end },
+        );
+    }
+
+    #[test]
+    fn code_up_to_the_last_program_row_is_decoded() {
+        let limit = air::PROGRAM_ADDRESS_LIMIT;
+        let mut memory = Memory::new();
+        memory.write_u32(limit - 4, 0x0000_0073);
+
+        assert_eq!(
+            decode_program(&memory, &code_layout(limit - 4, limit)).map(|rows| rows[0].addr),
+            Ok(limit - 4),
+        );
+    }
+
+    #[test]
+    fn ecall_has_one_canonical_program_tuple() {
+        assert_eq!(
+            decode_program_word(0, 0x0000_0073),
+            Ok([Opcode::Ecall as u32, 0, 0, 0]),
+        );
     }
 }

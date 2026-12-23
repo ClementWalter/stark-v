@@ -91,10 +91,11 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
         preprocessed,
     } = input;
     // Generate relation wrapper types
-    let relation_wrapper_types = relations.iter().map(|rel| {
+    let relation_wrapper_types = relations.iter().enumerate().map(|(index, rel)| {
         let name = &rel.name;
         let attrs = &rel.attrs;
         let field_count = rel.fields.len();
+        let challenge = u32::try_from(index).expect("relation index fits u32");
         quote! {
             #(#attrs)*
             #[derive(Clone, Debug, PartialEq)]
@@ -103,6 +104,10 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
             );
 
             impl #name {
+                /// Position in the transcript draw shared by both verifiers.
+                pub const CHALLENGE_INDEX: u32 = #challenge;
+                pub const ARITY: usize = #field_count;
+
                 pub fn dummy() -> Self {
                     Self(stwo_constraint_framework::logup::LookupElements::dummy())
                 }
@@ -318,12 +323,44 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
         quote! { #name: relation_types::#name::draw(channel), }
     });
 
+    // The verifier consumes relation challenges by transcript position. Emit
+    // the registry from the same declarations and in the same order as
+    // `Relations::draw`, so downstream code never duplicates that mapping.
+    let relation_descriptors = relations.iter().chain(preprocessed).map(|relation| {
+        let name = &relation.name;
+        let size = relation.fields.len();
+        quote! {
+            RelationDescriptor {
+                name: stringify!(#name),
+                size: #size,
+            }
+        }
+    });
+    let relation_count = relations.len() + preprocessed.len();
+
     // Generate PreProcessedTrace extensions
     let preprocessed_trace_extends = preprocessed.iter().map(|prep| {
         let name = &prep.name;
         quote! {
             trace.extend(crate::preprocessed::#name::Table::gen_columns());
             ids.extend(crate::preprocessed::#name::Table::column_ids());
+        }
+    });
+    let preprocessed_id_extends = preprocessed.iter().map(|prep| {
+        let name = &prep.name;
+        quote! {
+            ids.extend(crate::preprocessed::#name::Table::column_ids());
+        }
+    });
+    let preprocessed_log_size_extends = preprocessed.iter().map(|prep| {
+        let name = &prep.name;
+        quote! {
+            sizes.extend(
+                std::iter::repeat(
+                    <crate::preprocessed::#name::Table as PreprocessedTable>::LOG_SIZE,
+                )
+                .take(crate::preprocessed::#name::Table::column_ids().len()),
+            );
         }
     });
 
@@ -407,6 +444,13 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
         #(#toplevel_prep_types)*
 
         // ==================== Relations Struct ====================
+        /// One relation challenge in the exact order consumed by `Relations::draw`.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct RelationDescriptor {
+            pub name: &'static str,
+            pub size: usize,
+        }
+
         #[derive(Clone)]
         pub struct Relations {
             #(#relations_struct_fields)*
@@ -414,6 +458,11 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
         }
 
         impl Relations {
+            /// Fixed relation registry shared by transcript planning and AIR evaluation.
+            pub const DESCRIPTORS: [RelationDescriptor; #relation_count] = [
+                #(#relation_descriptors,)*
+            ];
+
             pub fn dummy() -> Self {
                 Self {
                     #(#relations_dummy_inits)*
@@ -456,20 +505,34 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
                 }
             }
 
+            /// Adds `multiplicity` to the table row at `index`.
+            ///
+            /// No row can count a value outside the table. It is left out, so
+            /// the LogUp sum of the proof cannot close and verification fails.
+            #[inline]
+            fn count(&mut self, index: u32, multiplicity: u32) {
+                const P: u64 = (1 << 31) - 1;
+                let Some(count) = self.counts.get_mut(index as usize) else {
+                    tracing::error!(
+                        table = %T::column_ids()[0].id,
+                        index,
+                        "lookup value outside its preprocessed table"
+                    );
+                    return;
+                };
+                *count = ((u64::from(*count) + u64::from(multiplicity)) % P) as u32;
+            }
+
             #[inline]
             pub fn register(&mut self, num: PackedM31, denom: &[PackedM31]) {
                 let num_arr = num.to_array();
                 // Skip lanes with zero numerator before computing indices
                 let indices = T::index(denom);
-                const P: u64 = (1 << 31) - 1;
                 for (lane, &n) in num_arr.iter().enumerate() {
                     if n.0 == 0 {
                         continue;
                     }
-                    let idx = indices[lane];
-                    debug_assert!((idx as usize) < self.counts.len(), "index {idx} out of bounds");
-                    self.counts[idx as usize] =
-                        ((self.counts[idx as usize] as u64 + n.0 as u64) % P) as u32;
+                    self.count(indices[lane], n.0);
                 }
             }
 
@@ -480,7 +543,6 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
                 let len = denom[0].len();
                 debug_assert!(num.len() == len, "num length mismatch");
                 debug_assert!(denom.iter().all(|c| c.len() == len), "column length mismatch");
-                const P: u64 = (1 << 31) - 1;
                 for i in 0..len {
                     let num_arr = num[i].to_array();
                     let values: Vec<PackedM31> = denom.iter().map(|c| c[i]).collect();
@@ -489,10 +551,7 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
                         if n.0 == 0 {
                             continue;
                         }
-                        let idx = indices[lane];
-                        debug_assert!((idx as usize) < self.counts.len(), "index {idx} out of bounds");
-                        self.counts[idx as usize] =
-                            ((self.counts[idx as usize] as u64 + n.0 as u64) % P) as u32;
+                        self.count(indices[lane], n.0);
                     }
                 }
             }
@@ -517,6 +576,20 @@ pub(crate) fn generate_relations(input: &RelationsInput) -> proc_macro2::TokenSt
         }
 
         impl PreProcessedTrace {
+            /// Column registry without materializing the potentially large tables.
+            pub fn column_ids() -> Vec<PreProcessedColumnId> {
+                let mut ids = vec![];
+                #(#preprocessed_id_extends)*
+                ids
+            }
+
+            /// Committed log size for each column in `column_ids` order.
+            pub fn column_log_sizes() -> Vec<u32> {
+                let mut sizes = vec![];
+                #(#preprocessed_log_size_extends)*
+                sizes
+            }
+
             pub fn new() -> Self {
                 let mut trace = vec![];
                 let mut ids = vec![];

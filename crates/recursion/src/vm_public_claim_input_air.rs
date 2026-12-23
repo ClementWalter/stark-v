@@ -1,0 +1,433 @@
+//! Fixed AIR boundary for the canonical VM public-claim words.
+//!
+//! Verifier preprocessing fixes every word coordinate, tag, capacity, and
+//! range class. Segment leaves expose the same canonical words to the claim
+//! hash, semantic binding, and public-LogUp circuits through separate scopes.
+//! The range-checked bytes are exported independently to the public-LogUp
+//! circuit, avoiding a second unconstrained decomposition. Other proof modes
+//! carry zero values, so the universal recursion AIR keeps one shape without
+//! accepting an unused private claim.
+
+use core::fmt;
+
+use stwo::core::ColumnVec;
+use stwo::core::fields::m31::BaseField;
+use stwo::prover::backend::simd::SimdBackend;
+use stwo::prover::poly::BitReversedOrder;
+use stwo::prover::poly::circle::CircleEvaluation;
+use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
+
+use super::fixed_columns::fixed_columns;
+use super::vm_public_claim::{
+    VmPublicClaimError, VmPublicClaimShape, VmPublicClaimWordKind,
+    canonical_layout as claim_layout, canonical_vm_public_claim_word_kinds,
+    canonical_vm_public_claim_words,
+};
+use super::wire::ProofKind;
+use prover::public_data::PublicData;
+
+const MIN_LOG_SIZE: u32 = 4;
+const MAX_LOG_SIZE: u32 = 30;
+
+/// Scope consumed by the VM claim-to-statement semantic circuit.
+pub const VM_CLAIM_SEMANTICS_SCOPE: u32 = 0;
+/// Scope consumed by the Poseidon2 claim-word hash.
+pub const VM_CLAIM_HASH_SCOPE: u32 = 1;
+/// Scope consumed by the VM public-LogUp arithmetic circuit.
+pub const VM_PUBLIC_LOGUP_SCOPE: u32 = 2;
+/// Public-input digest lane in `vm_public_io_word`.
+pub const VM_PUBLIC_INPUT_KIND: u32 = 0;
+/// Public-output digest lane in `vm_public_io_word`.
+pub const VM_PUBLIC_OUTPUT_KIND: u32 = 1;
+
+/// Trusted word layout for one verifier-owned claim capacity.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VmPublicClaimInputPreprocessed {
+    shape: VmPublicClaimShape,
+    log_size: u32,
+    rows: Vec<VmPublicClaimInputFixedRow>,
+}
+
+impl VmPublicClaimInputPreprocessed {
+    pub fn new(shape: VmPublicClaimShape) -> Result<Self, VmPublicClaimInputError> {
+        let kinds = canonical_vm_public_claim_word_kinds(shape);
+        let padded_rows = kinds
+            .len()
+            .checked_next_power_of_two()
+            .ok_or(VmPublicClaimInputError::RowCountOverflow)?
+            .max(1 << MIN_LOG_SIZE);
+        let log_size = padded_rows.ilog2();
+        if log_size > MAX_LOG_SIZE {
+            return Err(VmPublicClaimInputError::LogSizeOutOfRange { log_size });
+        }
+        let mut rows = Vec::with_capacity(kinds.len());
+        for (index, kind) in kinds.into_iter().enumerate() {
+            let mut row = VmPublicClaimInputFixedRow {
+                row_mask: 1,
+                word_index: u32::try_from(index).expect("validated claim word index fits u32"),
+                ..Default::default()
+            };
+            match kind {
+                VmPublicClaimWordKind::Constant(value) => {
+                    row.constant_mask = 1;
+                    row.constant_value = value.as_u32();
+                }
+                VmPublicClaimWordKind::Boolean => row.boolean_mask = 1,
+                VmPublicClaimWordKind::U16 => row.u16_mask = 1,
+                VmPublicClaimWordKind::Field => {}
+            }
+            rows.push(row);
+        }
+        for (index, claim_index) in claim_layout::input_io_indices(shape).enumerate() {
+            let row = &mut rows[claim_index];
+            row.input_io_mask = 1;
+            row.input_io_index = u32::try_from(index + claim_layout::IO_PREFIX_WORDS)
+                .expect("validated input IO stream index fits u32");
+        }
+        for (index, claim_index) in claim_layout::output_io_indices(shape).enumerate() {
+            let row = &mut rows[claim_index];
+            row.output_io_mask = 1;
+            row.output_io_index = u32::try_from(index + claim_layout::IO_PREFIX_WORDS)
+                .expect("validated output IO stream index fits u32");
+        }
+        Ok(Self {
+            shape,
+            log_size,
+            rows,
+        })
+    }
+
+    pub const fn shape(&self) -> VmPublicClaimShape {
+        self.shape
+    }
+
+    pub const fn log_size(&self) -> u32 {
+        self.log_size
+    }
+
+    pub fn word_count(&self) -> usize {
+        self.rows.len()
+    }
+
+    pub fn column_ids() -> Vec<PreProcessedColumnId> {
+        preprocessed_column_ids()
+    }
+
+    pub fn gen_columns(
+        &self,
+    ) -> ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>> {
+        fixed_columns(self.rows.iter().copied(), self.log_size)
+    }
+}
+
+stwo_macros::define_air_fns! {
+    max_degree: 3,
+    embedded: [],
+    embedded_component: true,
+    embedded_enabler_boolean: false,
+    embedded_relations: crate::universal_relations::UniversalRelations,
+    logup_batch: 2,
+    embedded_preprocessed: {
+        row_mask: "recursion_vm_public_claim_input_row_mask",
+        word_index: "recursion_vm_public_claim_input_word_index",
+        constant_mask: "recursion_vm_public_claim_input_constant_mask",
+        boolean_mask: "recursion_vm_public_claim_input_boolean_mask",
+        u16_mask: "recursion_vm_public_claim_input_u16_mask",
+        constant_value: "recursion_vm_public_claim_input_constant",
+        input_io_mask: "recursion_vm_public_claim_input_input_io_mask",
+        input_io_index: "recursion_vm_public_claim_input_input_io_index",
+        output_io_mask: "recursion_vm_public_claim_input_output_io_mask",
+        output_io_index: "recursion_vm_public_claim_input_output_io_index",
+    },
+    embedded_proof_kind: crate::wire::ProofKind,
+    embedded_params: {
+        segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
+        semantics_scope: VM_CLAIM_SEMANTICS_SCOPE,
+        hash_scope: VM_CLAIM_HASH_SCOPE,
+        public_logup_scope: VM_PUBLIC_LOGUP_SCOPE,
+        input_kind: VM_PUBLIC_INPUT_KIND,
+        output_kind: VM_PUBLIC_OUTPUT_KIND,
+        low_byte_index: 0,
+        high_byte_index: 1,
+    },
+
+    relation vm_public_claim_word(3);
+    relation vm_public_claim_byte(3);
+    relation vm_public_io_word(3);
+    relation range_check_8_8(2);
+
+    fn vm_public_claim_input(
+        value, low_byte, high_byte,
+        row_mask, word_index, constant_mask, boolean_mask, u16_mask, constant_value,
+        input_io_mask, input_io_index, output_io_mask, output_io_index,
+        segment_active, semantics_scope, hash_scope, public_logup_scope,
+        input_kind, output_kind, low_byte_index, high_byte_index,
+    ) {
+        let active = row_mask * segment_active;
+        let active_boolean = boolean_mask * segment_active;
+        let active_u16 = u16_mask * segment_active;
+
+        constrain enabler - row_mask;
+        constrain (1 - active) * value;
+        constrain active * constant_mask * (value - constant_value);
+        constrain active_boolean * value * (1 - value);
+        constrain active_u16 * (value - low_byte - high_byte * 256);
+        constrain (1 - active_u16) * low_byte;
+        constrain (1 - active_u16) * high_byte;
+
+        emit(active) vm_public_claim_word(semantics_scope, word_index, value);
+        emit(active) vm_public_claim_word(hash_scope, word_index, value);
+        emit(active) vm_public_claim_word(public_logup_scope, word_index, value);
+        emit(active * input_io_mask) vm_public_io_word(input_kind, input_io_index, value);
+        emit(active * output_io_mask) vm_public_io_word(output_kind, output_io_index, value);
+        consume(active_u16) range_check_8_8(low_byte, high_byte);
+        emit(active_u16) vm_public_claim_byte(word_index, low_byte_index, low_byte);
+        emit(active_u16) vm_public_claim_byte(word_index, high_byte_index, high_byte);
+
+        return value;
+    }
+}
+
+pub use component::air::{Component, Eval};
+
+/// Registers claim limb consumers in the shared byte-range table.
+pub fn register_range_check_multiplicities(
+    trace: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
+    preprocessed: &[CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>],
+    proof_kind: ProofKind,
+    counters: &mut prover::relations::Counters,
+) {
+    let low_byte = &trace[2].values.data;
+    let high_byte = &trace[3].values.data;
+    let pp = preprocessed
+        .iter()
+        .map(|column| &column.values.data)
+        .collect::<Vec<_>>();
+    let segment = BaseField::from(u32::from(proof_kind == ProofKind::SegmentLeaf));
+    let row_mask = pp[VmPublicClaimInputFixedRow::COLUMNS.row_mask as usize];
+    let u16_mask = pp[VmPublicClaimInputFixedRow::COLUMNS.u16_mask as usize];
+    let multiplicities = (0..trace[0].values.data.len())
+        .map(|row| -(row_mask[row] * u16_mask[row] * segment))
+        .collect::<Vec<_>>();
+    counters.range_check_8_8.register_many(
+        &multiplicities,
+        &[low_byte.as_slice(), high_byte.as_slice()],
+    );
+}
+
+/// Pushes the exact fixed claim words, or zeros for non-segment modes.
+pub fn push_vm_public_claim_inputs(
+    table: &mut VmPublicClaimInputTable,
+    preprocessed: &VmPublicClaimInputPreprocessed,
+    proof_kind: ProofKind,
+    public_data: Option<&PublicData>,
+) -> Result<(), VmPublicClaimInputError> {
+    let active = proof_kind == ProofKind::SegmentLeaf;
+    let words = match (active, public_data) {
+        (true, Some(public_data)) => {
+            canonical_vm_public_claim_words(public_data, preprocessed.shape)
+                .map_err(VmPublicClaimInputError::Claim)?
+        }
+        (true, None) => return Err(VmPublicClaimInputError::SegmentClaimMissing),
+        (false, Some(_)) => return Err(VmPublicClaimInputError::InactiveClaimProvided),
+        (false, None) => vec![air::digest::M31Word::ZERO; preprocessed.word_count()],
+    };
+    push_vm_public_claim_word_inputs(table, preprocessed, proof_kind, &words)
+}
+
+/// Pushes an already encoded fixed claim, keeping the wire as the sole leaf input.
+pub fn push_vm_public_claim_word_inputs(
+    table: &mut VmPublicClaimInputTable,
+    preprocessed: &VmPublicClaimInputPreprocessed,
+    proof_kind: ProofKind,
+    words: &[air::digest::M31Word],
+) -> Result<(), VmPublicClaimInputError> {
+    let active = proof_kind == ProofKind::SegmentLeaf;
+    if words.len() != preprocessed.word_count() {
+        return Err(VmPublicClaimInputError::WordCountMismatch {
+            expected: preprocessed.word_count(),
+            actual: words.len(),
+        });
+    }
+    for (row, word) in preprocessed.rows.iter().zip(words.iter().copied()) {
+        if active && row.constant_mask == 1 && row.constant_value != word.as_u32() {
+            return Err(VmPublicClaimInputError::ConstantMismatch);
+        }
+        let (low_byte, high_byte) = if active && row.u16_mask == 1 {
+            let value = u16::try_from(word.as_u32()).map_err(|_| {
+                VmPublicClaimInputError::IntegerWordOutOfRange {
+                    value: word.as_u32(),
+                }
+            })?;
+            let [low, high] = value.to_le_bytes();
+            (u32::from(low), u32::from(high))
+        } else {
+            (0, 0)
+        };
+        table.push(word.as_u32(), low_byte, high_byte);
+    }
+    Ok(())
+}
+
+/// Invalid trusted layout or claim witness at the AIR boundary.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VmPublicClaimInputError {
+    Claim(VmPublicClaimError),
+    RowCountOverflow,
+    LogSizeOutOfRange { log_size: u32 },
+    SegmentClaimMissing,
+    InactiveClaimProvided,
+    WordCountMismatch { expected: usize, actual: usize },
+    ConstantMismatch,
+    IntegerWordOutOfRange { value: u32 },
+}
+
+impl fmt::Display for VmPublicClaimInputError {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Claim(error) => write!(formatter, "invalid VM public claim: {error}"),
+            Self::RowCountOverflow => write!(formatter, "VM public-claim row count overflowed"),
+            Self::LogSizeOutOfRange { log_size } => write!(
+                formatter,
+                "VM public-claim input log size {log_size} exceeds {MAX_LOG_SIZE}"
+            ),
+            Self::SegmentClaimMissing => write!(formatter, "segment leaf has no VM public claim"),
+            Self::InactiveClaimProvided => {
+                write!(formatter, "non-segment proof carries a VM public claim")
+            }
+            Self::WordCountMismatch { expected, actual } => write!(
+                formatter,
+                "VM public claim has {actual} words, expected {expected}"
+            ),
+            Self::ConstantMismatch => write!(formatter, "VM public-claim constant changed"),
+            Self::IntegerWordOutOfRange { value } => {
+                write!(formatter, "VM public-claim limb {value} exceeds u16")
+            }
+        }
+    }
+}
+
+impl std::error::Error for VmPublicClaimInputError {}
+
+#[cfg(test)]
+mod tests {
+    use crate::universal_relations::UniversalRelations;
+    use num_traits::Zero;
+    use rstest::rstest;
+    use stwo::core::fields::m31::M31;
+    use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
+    use stwo::prover::backend::Column;
+    use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
+
+    use super::*;
+    use crate::vm_public_claim::tests::{public_data, shape};
+
+    fn assert_constraints(kind: ProofKind, tamper: Option<(usize, u32)>) {
+        let preprocessing =
+            VmPublicClaimInputPreprocessed::new(shape()).expect("fixture shape is supported");
+        let claim = public_data();
+        let witness = (kind == ProofKind::SegmentLeaf).then_some(&claim);
+        let mut table = VmPublicClaimInputTable::new();
+        push_vm_public_claim_inputs(&mut table, &preprocessing, kind, witness)
+            .expect("fixture claim input materializes");
+        if let Some((row, value)) = tamper {
+            table.value[row] = value;
+        }
+        let relations = UniversalRelations::dummy();
+        let preprocessed = preprocessing.gen_columns();
+        let trace = table.into_witness();
+        let (interaction, claimed_sum) =
+            gen_interaction_trace(&trace, &preprocessed, kind, &relations);
+        let traces = TreeVec::new(vec![preprocessed, trace, interaction]);
+        let trace_polys = traces.map_cols(|column| column.interpolate());
+        let eval = eval(preprocessing.log_size(), kind, &relations);
+        assert_constraints_on_polys(
+            &trace_polys,
+            CanonicCoset::new(preprocessing.log_size()),
+            |row| {
+                eval.evaluate(row);
+            },
+            claimed_sum,
+        );
+    }
+
+    #[rstest]
+    #[case::segment(ProofKind::SegmentLeaf)]
+    #[case::binary(ProofKind::BinaryNode)]
+    #[case::empty(ProofKind::EmptyLeaf)]
+    fn every_universal_mode_satisfies_claim_input_constraints(#[case] kind: ProofKind) {
+        assert_constraints(kind, None);
+    }
+
+    #[rstest]
+    #[should_panic]
+    fn a_fixed_claim_tag_cannot_change() {
+        assert_constraints(ProofKind::SegmentLeaf, Some((0, 2)));
+    }
+
+    #[rstest]
+    #[should_panic]
+    fn a_presence_flag_must_be_boolean() {
+        let row = super::super::vm_public_claim::canonical_layout::PROGRAM_ROOT_PRESENT;
+        assert_constraints(ProofKind::SegmentLeaf, Some((row, 2)));
+    }
+
+    #[rstest]
+    #[should_panic]
+    fn an_inactive_claim_word_must_be_zero() {
+        assert_constraints(ProofKind::BinaryNode, Some((0, 1)));
+    }
+
+    #[rstest]
+    fn non_segment_witness_rejects_private_claim_data() {
+        let preprocessing =
+            VmPublicClaimInputPreprocessed::new(shape()).expect("fixture shape is supported");
+        let claim = public_data();
+        let result = push_vm_public_claim_inputs(
+            &mut VmPublicClaimInputTable::new(),
+            &preprocessing,
+            ProofKind::EmptyLeaf,
+            Some(&claim),
+        );
+        assert_eq!(result, Err(VmPublicClaimInputError::InactiveClaimProvided));
+    }
+
+    #[rstest]
+    fn every_u16_claim_word_registers_one_range_lookup() {
+        let preprocessing =
+            VmPublicClaimInputPreprocessed::new(shape()).expect("fixture shape is supported");
+        let claim = public_data();
+        let mut table = VmPublicClaimInputTable::new();
+        push_vm_public_claim_inputs(
+            &mut table,
+            &preprocessing,
+            ProofKind::SegmentLeaf,
+            Some(&claim),
+        )
+        .expect("fixture claim input materializes");
+        let trace = table.into_witness();
+        let preprocessed = preprocessing.gen_columns();
+        let mut counters = prover::relations::Counters::new();
+        register_range_check_multiplicities(
+            &trace,
+            &preprocessed,
+            ProofKind::SegmentLeaf,
+            &mut counters,
+        );
+        let registered = counters.range_check_8_8.into_trace()[0]
+            .values
+            .to_cpu()
+            .into_iter()
+            .fold(M31::zero(), |sum, value| sum + value);
+        let expected = preprocessing
+            .rows
+            .iter()
+            .filter(|row| row.u16_mask == 1)
+            .count();
+        assert_eq!(
+            registered,
+            -M31::from(u32::try_from(expected).expect("fixture range count fits u32"))
+        );
+    }
+}

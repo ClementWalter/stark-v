@@ -13,6 +13,8 @@ simd.workspace = true
 stwo.workspace = true
 stwo-constraint-framework.workspace = true
 stwo-macros.workspace = true
+tracing.workspace = true
 
 [dev-dependencies]
 rand.workspace = true
+rstest.workspace = true
