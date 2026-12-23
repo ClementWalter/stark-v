@@ -308,7 +308,7 @@ The first compiles the guest in the reference's build, the one
 `compare.py build-reference` makes, and in ours. It fails unless the bytecode
 and all 188 constants are equal. The second swaps two count columns of XOR in
 `machine.rs`, lists the constants that change, and restores the file: a
-declaration the guest ignored would change none. At commit `3e8a0b9` the two
+declaration the guest ignored would change none. At commit `22e2729` the two
 builds give the same bytecode, and the swap changes one constant, `TERM_COL_A`,
 the column each term reads. Swapping two memory accesses instead
 (`--edit accesses`) changes `TERM_COL_A` and `TERM_COL_B`.

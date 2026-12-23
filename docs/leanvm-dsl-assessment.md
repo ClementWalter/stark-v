@@ -160,7 +160,7 @@ The four error changes were for `protocol.gkr_layer`, `protocol.rows`,
 detects a problem. They do not establish that removing the first check alone
 would allow an invalid proof.
 
-The merged results contain 397 outcomes from `a02c9ce` and 11 from `48b3f08`.
+The merged results contain 397 outcomes from `4d08db4` and 11 from `4fdd96d`.
 The latter changed the tests and mutation driver. The first pass caught 336 of
 355 removals. The team corrected the tests or edits for the other 19, splitting
 nine of them into 58 finer rules before rerunning the affected cases. The final
@@ -246,7 +246,7 @@ allowed. The test excludes local and Git packages.
 
 ### README-size measurements
 
-At `6d5de67`, each build ran five times per case with four threads on the same
+At `2e34065`, each build ran five times per case with four threads on the same
 host at the [reference benchmark sizes](../leanvm/reference/README.md). The
 bytecode, public input, claims and proof bytes matched in every case. Each
 verifier accepted the other build’s proofs.
@@ -391,7 +391,7 @@ to show its size separately. A declaration inside either measured crate is
 already included in the candidate total. Generated Rust expansions, upstream
 protocol dependencies and the benchmark driver are outside the comparison.
 
-At `6d5de67`, the counter found **1,016 removed and 852 added lines** across the
+At `2e34065`, the counter found **1,016 removed and 852 added lines** across the
 verifier and prover core relative to `9c35d83`, a net reduction of 164. The 330
 lines of `machine.rs` are included in the candidate sources. The reusable binary
 backend measured 2,530 lines and the shared syntax crate 337 lines. Those two

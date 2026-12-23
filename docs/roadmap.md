@@ -1132,12 +1132,12 @@ Required work:
 
 1. `[pending]` Run `compare.py guest` on the reference's build and on ours.
    Record both bytecode digests and that all 188 constants are equal. Run on
-   `3e8a0b9`, not pushed.
+   `22e2729`, not pushed.
 2. `[pending]` Run `guest_sensitivity.py` once with each of its two edits.
    Record the constants each edit changed and that `machine.rs` came back. Run
-   on `3e8a0b9`, not pushed.
+   on `22e2729`, not pushed.
 3. `[pending]` Run `leanvm/crates/conformance/tests/guest_literals.rs`. Run on
-   `3e8a0b9`, not pushed.
+   `22e2729`, not pushed.
 
 Done when the three results are in the evidence log with their commands and the
 commit is pushed.
@@ -2336,7 +2336,7 @@ including the compiler, count as handwritten.
 
 ### `LVM-001` — 2026-12-23
 
-The integrator ran these on `3e8a0b9`. Nothing is pushed.
+The integrator ran these on `22e2729`. Nothing is pushed.
 
 - `cargo test --release --locked -p conformance --test guest_literals` passed
   its 20 cases.
