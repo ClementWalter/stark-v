@@ -145,6 +145,10 @@ pub(crate) struct UniversalMainWitness {
 }
 
 impl UniversalMainWitness {
+    pub(crate) const fn proof_kind(&self) -> ProofKind {
+        self.proof_kind
+    }
+
     /// Clones the main columns only for the transcript precommit that derives LogUp challenges.
     pub(crate) fn original_trace_cloned(&self) -> UniversalTrace {
         self.original_components.iter().flatten().cloned().collect()
@@ -179,10 +183,6 @@ impl UniversalWitness {
 
     pub fn preprocessing_ids(&self) -> &[PreProcessedColumnId] {
         &self.preprocessing_ids
-    }
-
-    pub(crate) fn into_traces(self) -> TreeVec<UniversalTrace> {
-        self.traces
     }
 }
 
@@ -1531,46 +1531,23 @@ fn ensure_trace_log_size(
     Ok(())
 }
 
-fn ensure_universal_trace_layout(
-    traces: &TreeVec<UniversalTrace>,
+/// Checks one commitment tree against the compiled program geometry.
+fn ensure_tree_layout<'a>(
+    tree: usize,
+    columns: impl Iterator<Item = &'a CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
     expected: &TreeVec<Vec<u32>>,
 ) -> Result<(), UniversalWitnessError> {
-    // STWO appends the composition tree during proving, so witness assembly
-    // owns exactly the preprocessing, original, and interaction trees.
-    if expected.len() != traces.len() + 1 {
+    let actual = columns
+        .map(|column| column.domain.log_size())
+        .collect::<Vec<_>>();
+    if expected.get(tree) != Some(&actual) {
         return Err(stage(
             "universal trace layout",
             format_args!(
-                "program has {} trees while the witness owns {} pre-composition trees",
-                expected.len(),
-                traces.len(),
+                "tree {tree} has log sizes {actual:?}, expected {:?}",
+                expected.get(tree)
             ),
         ));
-    }
-    for (tree, (columns, expected_log_sizes)) in traces.iter().zip(expected.iter()).enumerate() {
-        if columns.len() != expected_log_sizes.len() {
-            return Err(stage(
-                "universal trace layout",
-                format_args!(
-                    "tree {tree} has {} columns, expected {}",
-                    columns.len(),
-                    expected_log_sizes.len(),
-                ),
-            ));
-        }
-        for (column, (evaluation, expected_log_size)) in
-            columns.iter().zip(expected_log_sizes).enumerate()
-        {
-            let actual_log_size = evaluation.domain.log_size();
-            if actual_log_size != *expected_log_size {
-                return Err(stage(
-                    "universal trace layout",
-                    format_args!(
-                        "tree {tree} column {column} has log size {actual_log_size}, expected {expected_log_size}",
-                    ),
-                ));
-            }
-        }
     }
     Ok(())
 }
@@ -1580,9 +1557,25 @@ pub(crate) fn finish_prepared_witness(
     main: UniversalMainWitness,
     relations: &UniversalRelations,
 ) -> Result<UniversalWitness, UniversalWitnessError> {
-    let public_relation_sum =
-        universal_public_relation_sum(preprocessing, &main.statement, main.proof_kind, relations)?;
-    finalize_universal_witness(main, relations, public_relation_sum)
+    let proof_kind = main.proof_kind;
+    let component_log_sizes = main.component_log_sizes;
+    let preprocessing_ids = universal_preprocessed_column_ids(&component_log_sizes);
+    let preprocessed_trace = main
+        .preprocessed_components
+        .iter()
+        .flatten()
+        .cloned()
+        .collect();
+    let original_trace = main.original_trace_cloned();
+    let interactions = into_interactions(preprocessing, main, relations)?;
+    Ok(UniversalWitness {
+        proof_kind,
+        traces: TreeVec::new(vec![preprocessed_trace, original_trace, interactions.trace]),
+        claimed_sums: interactions.claimed_sums,
+        public_relation_sum: interactions.public_relation_sum,
+        component_log_sizes,
+        preprocessing_ids,
+    })
 }
 
 /// Computes every verifier-owned LogUp term for one universal public claim.
@@ -1598,14 +1591,28 @@ pub(crate) fn universal_public_relation_sum(
     Ok(sum)
 }
 
-fn finalize_universal_witness(
+/// Interaction tree and claimed sums of one closed universal witness.
+pub(crate) struct UniversalInteractions {
+    pub(crate) trace: UniversalTrace,
+    pub(crate) claimed_sums: PerComponent<SecureField>,
+    pub(crate) public_relation_sum: SecureField,
+}
+
+/// Turns the main witness into its interaction tree, releasing the fixed and
+/// main columns of each component as soon as its interactions exist.
+pub(crate) fn into_interactions(
+    preprocessing: &UniversalPreprocessing,
     main: UniversalMainWitness,
     relations: &UniversalRelations,
-    public_relation_sum: SecureField,
-) -> Result<UniversalWitness, UniversalWitnessError> {
+) -> Result<UniversalInteractions, UniversalWitnessError> {
+    let public_relation_sum =
+        universal_public_relation_sum(preprocessing, &main.statement, main.proof_kind, relations)?;
+    let expected = &main.expected_column_log_sizes;
+    ensure_tree_layout(0, main.preprocessed_components.iter().flatten(), expected)?;
+    ensure_tree_layout(1, main.original_components.iter().flatten(), expected)?;
     let (interaction_components, claimed_sums) = gen_universal_interactions(
-        &main.original_components,
-        &main.preprocessed_components,
+        main.original_components,
+        main.preprocessed_components,
         main.proof_kind,
         relations,
     );
@@ -1619,57 +1626,23 @@ fn finalize_universal_witness(
             ),
         ));
     }
-    let UniversalMainWitness {
-        proof_kind,
-        statement: _,
-        preprocessed_components,
-        original_components,
-        component_log_sizes,
-        expected_column_log_sizes,
-    } = main;
-
     for ((name, trace), expected) in UNIVERSAL_COMPONENT_NAMES
         .into_iter()
         .zip(interaction_components.iter())
-        .zip(component_log_sizes)
+        .zip(main.component_log_sizes)
     {
         ensure_trace_log_size(trace, expected, name)?;
     }
-
-    let preprocessing_ids = universal_preprocessed_column_ids(&component_log_sizes);
-    let preprocessed_trace = preprocessed_components
+    let trace = interaction_components
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
-    if preprocessing_ids.len() != preprocessed_trace.len() {
-        return Err(stage(
-            "universal preprocessing",
-            format_args!(
-                "{} identifiers describe {} columns",
-                preprocessing_ids.len(),
-                preprocessed_trace.len()
-            ),
-        ));
-    }
-    let original_trace = original_components
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-    let interaction_trace = interaction_components
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-    let traces = TreeVec::new(vec![preprocessed_trace, original_trace, interaction_trace]);
-    ensure_universal_trace_layout(&traces, &expected_column_log_sizes)?;
-    let witness = UniversalWitness {
-        proof_kind,
-        traces,
+    ensure_tree_layout(2, trace.iter(), expected)?;
+    Ok(UniversalInteractions {
+        trace,
         claimed_sums,
         public_relation_sum,
-        component_log_sizes,
-        preprocessing_ids,
-    };
-    Ok(witness)
+    })
 }
 
 fn assemble_universal_components(

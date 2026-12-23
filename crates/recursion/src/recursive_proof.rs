@@ -17,11 +17,13 @@ use stwo::core::air::Components as CoreComponents;
 use stwo::core::channel::Channel;
 use stwo::core::fields::qm31::SecureField;
 use stwo::core::pcs::quotients::CommitmentSchemeProofAux;
-use stwo::core::pcs::{CommitmentSchemeVerifier, TreeVec};
+use stwo::core::pcs::{CommitmentSchemeVerifier, PcsConfig, TreeVec};
 use stwo::core::poly::circle::CanonicCoset;
 use stwo::core::proof::StarkProof;
+use stwo::core::utils::MaybeOwned;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::circle::PolyOps;
+use stwo::prover::poly::twiddles::TwiddleTree;
 use stwo::prover::{CommitmentSchemeProver, CommitmentTreeProver};
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
@@ -33,11 +35,14 @@ use crate::segment_leaf::VmSegmentLeafWire;
 use crate::statement::SpanStatement;
 use crate::universal_relations::UniversalRelations;
 use crate::universal_witness::{
-    UniversalMainWitness, UniversalPreprocessing, UniversalTrace, UniversalWitnessError,
-    finish_prepared_witness, prepare_binary_node, prepare_empty_leaf, prepare_segment_leaf,
-    universal_public_relation_sum,
+    UniversalInteractions, UniversalMainWitness, UniversalPreprocessing, UniversalTrace,
+    UniversalWitnessError, into_interactions, prepare_binary_node, prepare_empty_leaf,
+    prepare_segment_leaf, universal_public_relation_sum,
 };
 use crate::wire::ProofKind;
+
+/// Extended fixed columns and their Merkle tree, borrowed by every proof.
+type FixedColumnTree = CommitmentTreeProver<SimdBackend, ProfiledPoseidon2M31MerkleChannel>;
 
 /// Verifier-owned universal preprocessing and its cached Poseidon commitment.
 pub struct RecursionPreprocessing {
@@ -45,7 +50,7 @@ pub struct RecursionPreprocessing {
     component_log_sizes: UniversalComponentLogSizes,
     column_log_sizes: TreeVec<Vec<u32>>,
     ids: Vec<PreProcessedColumnId>,
-    cached: Arc<prover::Preprocessing<Poseidon2M31MerkleHasher>>,
+    committed: Arc<FixedColumnTree>,
     universal: UniversalPreprocessing,
 }
 
@@ -56,7 +61,7 @@ pub(crate) struct ParallelRecursionPreprocessing {
     component_log_sizes: UniversalComponentLogSizes,
     column_log_sizes: TreeVec<Vec<u32>>,
     ids: Vec<PreProcessedColumnId>,
-    cached: Arc<prover::Preprocessing<Poseidon2M31MerkleHasher>>,
+    committed: Arc<FixedColumnTree>,
 }
 
 #[cfg(feature = "parallel")]
@@ -73,7 +78,7 @@ impl ParallelRecursionPreprocessing {
             component_log_sizes: self.component_log_sizes,
             column_log_sizes: self.column_log_sizes.clone(),
             ids: self.ids.clone(),
-            cached: Arc::clone(&self.cached),
+            committed: Arc::clone(&self.committed),
             universal,
         })
     }
@@ -92,7 +97,7 @@ impl RecursionPreprocessing {
             component_log_sizes: self.component_log_sizes,
             column_log_sizes: self.column_log_sizes.clone(),
             ids: self.ids.clone(),
-            cached: Arc::clone(&self.cached),
+            committed: Arc::clone(&self.committed),
         })
     }
 }
@@ -100,11 +105,7 @@ impl RecursionPreprocessing {
 impl RecursionPreprocessing {
     /// Trusted root of the fixed columns, as built from the frozen profile.
     pub fn root(&self) -> Result<RecursionPreprocessedRoot, RecursionProofError> {
-        let root = self
-            .cached
-            .commitment_root()
-            .ok_or(RecursionProofError::MissingPreprocessingCommitment)?;
-        Digest8::try_from(root.0)
+        Digest8::try_from(self.committed.commitment.root().0)
             .map(RecursionPreprocessedRoot::from)
             .map_err(|_| RecursionProofError::Geometry("non-canonical preprocessing root"))
     }
@@ -165,19 +166,32 @@ fn commit_fixed_columns(
             "preprocessing column count differs from the frozen registry",
         ));
     }
-    let cached = prover::preprocessed::preprocess_trace_with_channel::<Poseidon2M31MerkleChannel>(
-        profile.manifest().recursion_pcs().config(),
-        ids.clone(),
-        trace,
-    );
+    let committed = commit_fixed_tree(profile.manifest().recursion_pcs().config(), trace);
     Ok(RecursionPreprocessing {
         protocol: profile.manifest().protocol_id(),
         component_log_sizes,
         column_log_sizes,
         ids,
-        cached: Arc::new(cached),
+        committed: Arc::new(committed),
         universal,
     })
+}
+
+/// Extends and commits the fixed columns outside any proof transcript.
+fn commit_fixed_tree(config: PcsConfig, trace: UniversalTrace) -> FixedColumnTree {
+    let max_log_size = trace.iter().map(|c| c.domain.log_size()).max().unwrap_or(0);
+    let twiddles = twiddles_for(max_log_size, config);
+    let mut scheme = CommitmentSchemeProver::<_, Poseidon2M31MerkleChannel>::new(config, &twiddles);
+    let mut builder = scheme.tree_builder();
+    builder.extend_evals(trace);
+    builder.commit(&mut Default::default());
+    let Some(MaybeOwned::Owned(tree)) = scheme.trees.0.pop() else {
+        unreachable!("the builder appends one owned tree")
+    };
+    CommitmentTreeProver {
+        polynomials: tree.polynomials,
+        commitment: tree.commitment,
+    }
 }
 
 /// Proves one authenticated VM segment through the universal recursion AIR.
@@ -239,7 +253,10 @@ fn prove_prepared(
     .map_err(|error| RecursionProofError::Transcript(error.to_string()))?;
     let mut commitment_scheme =
         CommitmentSchemeProver::<_, ProfiledPoseidon2M31MerkleChannel>::new(config, &twiddles);
-    commit_preprocessing(&mut commitment_scheme, &preprocessing.cached, &mut channel);
+    commitment_scheme.commit_tree(
+        MaybeOwned::Borrowed(&*preprocessing.committed),
+        &mut channel,
+    );
     // The committed copy keeps the main polynomials alive while interaction
     // generation still reads the original evaluations under the drawn relations.
     commit_trace(
@@ -256,31 +273,13 @@ fn prove_prepared(
     );
     channel.mix_u64(interaction_pow);
     let relations = UniversalRelations::draw(&mut channel);
-    let witness = finish_prepared_witness(&preprocessing.universal, main, &relations)
+    let proof_kind = main.proof_kind();
+    let UniversalInteractions {
+        trace: interaction_trace,
+        claimed_sums,
+        public_relation_sum,
+    } = into_interactions(&preprocessing.universal, main, &relations)
         .map_err(RecursionProofError::Witness)?;
-    if !witness.global_relation_sum().is_zero() {
-        return Err(RecursionProofError::GlobalRelationSum);
-    }
-    let proof_kind = witness.proof_kind();
-    let claimed_sums = *witness.claimed_sums();
-    let public_relation_sum = witness.public_relation_sum();
-    let mut trees = witness.into_traces().0.into_iter();
-    let preprocessed_trace = trees
-        .next()
-        .ok_or(RecursionProofError::Geometry("missing preprocessing tree"))?;
-    let original_trace = trees
-        .next()
-        .ok_or(RecursionProofError::Geometry("missing main tree"))?;
-    let interaction_trace = trees
-        .next()
-        .ok_or(RecursionProofError::Geometry("missing interaction tree"))?;
-    if trees.next().is_some() {
-        return Err(RecursionProofError::Geometry(
-            "universal witness has more than three trace trees",
-        ));
-    }
-    drop(preprocessed_trace);
-    drop(original_trace);
     let interaction_log_sizes = interaction_trace
         .iter()
         .map(|column| column.domain.log_size())
@@ -372,12 +371,7 @@ pub fn verify_recursion_proof(
             field: "claimed sums",
         }));
     }
-    if proof.stark_proof.commitments[0]
-        != preprocessing
-            .cached
-            .commitment_root()
-            .ok_or(RecursionProofError::MissingPreprocessingCommitment)?
-    {
+    if proof.stark_proof.commitments[0] != preprocessing.committed.commitment.root() {
         return Err(RecursionProofError::PreprocessingCommitmentMismatch);
     }
 
@@ -502,38 +496,24 @@ fn check_recursion_root(
 
 fn universal_twiddles(
     column_log_sizes: &TreeVec<Vec<u32>>,
-    config: stwo::core::pcs::PcsConfig,
-) -> stwo::prover::poly::twiddles::TwiddleTree<SimdBackend> {
+    config: PcsConfig,
+) -> TwiddleTree<SimdBackend> {
     let max_log_size = column_log_sizes
         .iter()
         .flatten()
         .copied()
         .max()
         .unwrap_or(0);
+    twiddles_for(max_log_size, config)
+}
+
+/// Twiddles reaching the extension domain of columns up to `max_log_size`.
+fn twiddles_for(max_log_size: u32, config: PcsConfig) -> TwiddleTree<SimdBackend> {
     SimdBackend::precompute_twiddles(
         CanonicCoset::new(max_log_size + 2 + config.fri_config.log_blowup_factor)
             .circle_domain()
             .half_coset,
     )
-}
-
-fn commit_preprocessing<'a>(
-    commitment_scheme: &mut CommitmentSchemeProver<
-        'a,
-        SimdBackend,
-        ProfiledPoseidon2M31MerkleChannel,
-    >,
-    preprocessing: &prover::Preprocessing<Poseidon2M31MerkleHasher>,
-    channel: &mut ProfiledPoseidon2M31Channel,
-) {
-    let (polynomials, commitment) = preprocessing.to_commitment_tree();
-    commitment_scheme.commit_tree(
-        stwo::core::utils::MaybeOwned::Owned(CommitmentTreeProver {
-            polynomials,
-            commitment,
-        }),
-        channel,
-    );
 }
 
 fn commit_trace(
@@ -564,7 +544,6 @@ pub enum RecursionProofError {
     InteractionLogSizesMismatch,
     PcsConfigMismatch,
     CommitmentCountMismatch,
-    MissingPreprocessingCommitment,
     PreprocessingCommitmentMismatch,
     InteractionPow,
     PublicRelationSumMismatch,
@@ -604,9 +583,6 @@ impl fmt::Display for RecursionProofError {
             }
             Self::PcsConfigMismatch => write!(formatter, "PCS configuration does not match"),
             Self::CommitmentCountMismatch => write!(formatter, "commitment count does not match"),
-            Self::MissingPreprocessingCommitment => {
-                write!(formatter, "preprocessing commitment is missing")
-            }
             Self::PreprocessingCommitmentMismatch => {
                 write!(formatter, "preprocessing commitment does not match")
             }
@@ -640,6 +616,7 @@ mod tests {
     use super::*;
     use crate::statement::{CompleteExecutionStatement, EdgeClaim, ExecutedSpan, JobContext};
     use crate::test_fixtures::{digest, state};
+    use crate::universal_witness::finish_prepared_witness;
 
     #[cfg(feature = "parallel")]
     #[test]
@@ -650,7 +627,7 @@ mod tests {
         let parallel = preprocessing
             .parallel_template(&profile)
             .expect("the trusted preprocessing has the frozen geometry");
-        assert!(Arc::ptr_eq(&preprocessing.cached, &parallel.cached));
+        assert!(Arc::ptr_eq(&preprocessing.committed, &parallel.committed));
     }
 
     fn trusted_root(preprocessing: &RecursionPreprocessing) -> RecursionPreprocessedRoot {
