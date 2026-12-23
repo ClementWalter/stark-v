@@ -597,6 +597,9 @@ fn constrain_io_layout(builder: &mut TrackedBuilder, gate: &Rec, claim: &BoundWo
 /// the input and this distance add up to less than the field order.
 const IO_GAP_BITS: u32 = 29;
 
+// The input fits in the remaining 2^29.
+const _: () = assert!(4 * crate::profile::MAX_PUBLIC_INPUT_WORDS < 1 << IO_GAP_BITS);
+
 fn constrain_relation_field_bounds(
     builder: &mut TrackedBuilder,
     gate: &Rec,
@@ -1129,6 +1132,47 @@ pub(crate) mod tests {
     ) {
         let (_, statement) = valid_words();
         let claim = with_io_layout(input, output_length, output_data);
+        assert_eq!(
+            circuit(&claim, &statement).nonzero_output_count() == 0,
+            accepted
+        );
+    }
+
+    /// No slot is present here, so only the header rules see the addresses.
+    #[rstest]
+    #[case::honest(0x1000, 0x2000, true)]
+    #[case::misaligned_output(0x1000, 0x2002, false)]
+    #[case::input_after_the_output(0x3000, 0x2000, false)]
+    fn a_segment_without_io_still_claims_a_layout(
+        #[case] input: u32,
+        #[case] output_length: u32,
+        #[case] accepted: bool,
+    ) {
+        let (_, mut statement) = valid_words();
+        let mut data = public_data();
+        let io = &mut data.io_entries;
+        io.input_len = 0;
+        io.input_words.clear();
+        io.input_len_addr = input;
+        io.output_len = 0;
+        io.output_words.clear();
+        io.output_len_addr = output_length;
+        io.output_data_addr = output_length + 4;
+        let claim =
+            canonical_vm_public_claim_words(&data, shape()).expect("fixture claim is canonical");
+        for (tag, digest) in [
+            (
+                statement_layout::INPUT_EDGE_TAG,
+                statement_layout::INPUT_EDGE_DIGEST_START,
+            ),
+            (
+                statement_layout::OUTPUT_EDGE_TAG,
+                statement_layout::OUTPUT_EDGE_DIGEST_START,
+            ),
+        ] {
+            statement[tag] = CanonicalTag::AbsentEdge.word();
+            statement[digest..][..8].fill(M31Word::ZERO);
+        }
         assert_eq!(
             circuit(&claim, &statement).nonzero_output_count() == 0,
             accepted

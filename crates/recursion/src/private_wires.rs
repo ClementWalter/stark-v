@@ -205,3 +205,31 @@ fn an_output_length_does_not_wrap_around_the_field() {
         &[(pair[0], SecureField::one()), (pair[1], SecureField::one())]
     )));
 }
+
+/// The witness builder derives the padding bits from the raw length, so the
+/// search over them is what shows that no padding makes an alias pass.
+#[rstest]
+#[case::honest(4, 5, true)]
+#[case::output_length_alias(stwo::core::fields::m31::P + 4, 5, false)]
+#[case::input_length_alias(4, stwo::core::fields::m31::P + 5, false)]
+fn an_io_length_has_one_representation(
+    #[case] output_len: u32,
+    #[case] input_len: u32,
+    #[case] accepted: bool,
+) {
+    let mut data = public_data();
+    let io = &mut data.io_entries;
+    io.output_len = output_len;
+    io.output_words[0].value = output_len;
+    io.input_len = input_len;
+    io.input_words[0] = input_len;
+    let circuit = claim_circuit(&data);
+    let bits = [SecureField::zero(), SecureField::one()];
+    let some_padding_passes = claim_private_wires(&circuit).windows(2).any(|pair| {
+        bits.iter().any(|&low| {
+            bits.iter()
+                .any(|&high| accepts(circuit.circuit(), &[(pair[0], low), (pair[1], high)]))
+        })
+    });
+    assert_eq!(some_padding_passes, accepted);
+}
