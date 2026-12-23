@@ -12,8 +12,8 @@ pub enum ElfError {
     Not32Bit,
     #[error("Not a RISC-V ELF")]
     NotRiscV,
-    #[error("ELF has no __input_len symbol for the public input length word")]
-    MissingInputLength,
+    #[error("ELF has no {0} symbol")]
+    MissingSymbol(&'static str),
     #[error(
         "__input_start (0x{input_start:08x}) must follow the word-aligned __input_len (0x{input_len:08x}) by 4 bytes"
     )]
@@ -74,44 +74,39 @@ pub fn load_elf(bytes: &[u8]) -> Result<LoadedElf, ElfError> {
     let entry = elf.entry as u32;
     debug!(entry = format_args!("0x{:08x}", entry), "ELF entry point");
 
-    // Helper to find a symbol by name
-    let find_symbol = |name: &str| -> Option<u32> {
+    // The linker script alone fixes the layout, so no address has a default.
+    let symbol = |name: &'static str| -> Result<u32, ElfError> {
         elf.syms
             .iter()
             .find(|s| elf.strtab.get_at(s.st_name).is_some_and(|n| n == name))
             .map(|s| s.st_value as u32)
+            .ok_or(ElfError::MissingSymbol(name))
     };
 
-    // Find __global_pointer$ symbol
-    let gp = find_symbol("__global_pointer$").unwrap_or(0x0020_0800);
+    let gp = symbol("__global_pointer$")?;
     debug!(gp = format_args!("0x{:08x}", gp), "Global pointer");
 
-    // Find __stack_top symbol
-    let sp = find_symbol("__stack_top").unwrap_or(0x0020_0000);
+    let sp = symbol("__stack_top")?;
     debug!(sp = format_args!("0x{:08x}", sp), "Stack pointer");
-    let stack_bottom = find_symbol("__stack_bottom")
-        .or_else(|| find_symbol("__stack_size").map(|size| sp.wrapping_sub(size)))
-        .unwrap_or(sp);
+    let stack_bottom = symbol("__stack_bottom")?;
     debug!(
         stack_bottom = format_args!("0x{:08x}", stack_bottom),
         "Stack bottom"
     );
-    let text_base = find_symbol("__text_start").unwrap_or(entry);
-    let text_len = find_symbol("__text_len").unwrap_or(0);
-    let text_end = text_base.wrapping_add(text_len);
+    let text_base = symbol("__text_start")?;
+    let text_end = text_base.wrapping_add(symbol("__text_len")?);
 
-    let data_base = find_symbol("__data_start").unwrap_or(stack_bottom);
-    let data_len = find_symbol("__data_len").unwrap_or(0);
-    let data_end = data_base.wrapping_add(data_len);
+    let data_base = symbol("__data_start")?;
+    let data_end = data_base.wrapping_add(symbol("__data_len")?);
 
-    // Find I/O region symbols
-    let halt_flag_addr = find_symbol("__halt_flag").unwrap_or(0x0010_0000);
-    let output_len_addr = find_symbol("__output_len").unwrap_or(0x0010_0004);
-    let output_data_addr = find_symbol("__output_data").unwrap_or(0x0010_0008);
-    let output_end_addr = find_symbol("__output_end").unwrap_or(0x001F_FC00);
-    let input_start_addr = find_symbol("__input_start").unwrap_or(output_len_addr);
-    let input_end_addr = find_symbol("__input_end").unwrap_or(input_start_addr);
-    let input_len_addr = find_symbol("__input_len").ok_or(ElfError::MissingInputLength)?;
+    // I/O region
+    let halt_flag_addr = symbol("__halt_flag")?;
+    let output_len_addr = symbol("__output_len")?;
+    let output_data_addr = symbol("__output_data")?;
+    let output_end_addr = symbol("__output_end")?;
+    let input_start_addr = symbol("__input_start")?;
+    let input_end_addr = symbol("__input_end")?;
+    let input_len_addr = symbol("__input_len")?;
     check_input_layout(input_len_addr, input_start_addr)?;
     check_output_layout(input_end_addr, output_len_addr, output_data_addr)?;
     debug!(
