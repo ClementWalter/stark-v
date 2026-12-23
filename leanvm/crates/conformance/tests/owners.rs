@@ -28,6 +28,10 @@ const OWNERS: &[(&str, &str)] = &[
         "Derive instruction slots from the declared bytecode fetches",
     ),
     ("verifier/src/keccak.rs", "Derive virtual words from the declaration"),
+    (
+        "verifier/src/lib.rs",
+        "Reduce the declared words and bind the declared public cells",
+    ),
     ("lean_vm_core/src/tables.rs", "Fill the declared columns"),
     (
         "lean_vm_core/src/cpu/mod.rs",
