@@ -1,12 +1,11 @@
 //! Internal syscall request decoding and dispatch policy.
 
-use crate::instructions::{COMMIT_HASH_DOMAIN, COMMIT_SYSCALL_ID};
+use crate::instructions::{
+    COMMIT_HASH_DOMAIN, COMMIT_SYSCALL_ID, SYSCALL_ARGUMENT_REGISTER, SYSCALL_ID_REGISTER,
+};
 use crate::poseidon2::{DIGEST_WORDS, T, poseidon2_traced_state};
 use crate::trace::Tracer;
 use crate::{Cpu, RunError};
-
-const ARGUMENT_REGISTER: u8 = 10;
-const SYSCALL_ID_REGISTER: u8 = 17;
 
 /// Dispatches one `ecall` without exposing any unproved output state.
 pub(crate) fn dispatch(cpu: &mut Cpu, tracer: &mut Tracer) -> Result<(), RunError> {
@@ -17,7 +16,7 @@ pub(crate) fn dispatch(cpu: &mut Cpu, tracer: &mut Tracer) -> Result<(), RunErro
 
     // The generated AIR consumes these reads before journal state becomes observable.
     let selector = cpu.read_reg(0, SYSCALL_ID_REGISTER, tracer);
-    let argument = cpu.read_reg(1, ARGUMENT_REGISTER, tracer);
+    let argument = cpu.read_reg(1, SYSCALL_ARGUMENT_REGISTER, tracer);
     let journal_step = u32::try_from(tracer.commit.len()).expect("COMMIT trace length exceeds u32");
     let journal_prev_clock = tracer.commit.clock.last().copied().unwrap_or(0);
     let journal_prev = cpu.public_io_state();
@@ -51,7 +50,7 @@ mod tests {
     fn dispatch_reports_the_selected_syscall() {
         let mut cpu = Cpu::new(0x400, 0, 0);
         cpu.set_reg(SYSCALL_ID_REGISTER, 7);
-        cpu.set_reg(ARGUMENT_REGISTER, 0x1234_5678);
+        cpu.set_reg(SYSCALL_ARGUMENT_REGISTER, 0x1234_5678);
 
         assert!(matches!(
             dispatch(&mut cpu, &mut Tracer::default()),

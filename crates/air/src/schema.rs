@@ -78,7 +78,7 @@ stwo_macros::define_air! {
             },
             constraints: {
                 // The shared ECALL instruction is a COMMIT only when a7 selects it.
-                enabler * (selector_addr - constant(17)),
+                enabler * (selector_addr - constant(crate::instructions::SYSCALL_ID_REGISTER as u32)),
                 enabler * (selector_next_0 - constant(crate::instructions::COMMIT_SYSCALL_ID)),
                 enabler * selector_next_1,
                 enabler * selector_next_2,
@@ -88,7 +88,10 @@ stwo_macros::define_air! {
                 enabler * (selector_prev_1 - selector_next_1),
                 enabler * (selector_prev_2 - selector_next_2),
                 enabler * (selector_prev_3 - selector_next_3),
-                enabler * (argument_addr - constant(10)),
+                enabler * (
+                    argument_addr
+                        - constant(crate::instructions::SYSCALL_ARGUMENT_REGISTER as u32)
+                ),
                 enabler * (argument_prev_0 - argument_next_0),
                 enabler * (argument_prev_1 - argument_next_1),
                 enabler * (argument_prev_2 - argument_next_2),
@@ -283,18 +286,18 @@ stwo_macros::define_air! {
                     cur_0, cur_1, cur_2, cur_3, cur_4, cur_5, cur_6, cur_7,
                     role,
                 ),
-                // A child that no row opens is reported under role 2: added
+                // A child that no row opens is reported under its own role: added
                 // by the initial tree, removed by the final one. The two trees
                 // therefore skip the same subtrees with the same digests.
                 role * (enabler - lhs_mult) * merkle(
                     index, depth,
                     lhs_0, lhs_1, lhs_2, lhs_3, lhs_4, lhs_5, lhs_6, lhs_7,
-                    2,
+                    constant(crate::trees::UNOPENED_ROLE),
                 ),
                 role * (enabler - rhs_mult) * merkle(
                     index + 1, depth,
                     rhs_0, rhs_1, rhs_2, rhs_3, rhs_4, rhs_5, rhs_6, rhs_7,
-                    2,
+                    constant(crate::trees::UNOPENED_ROLE),
                 ),
                 // Bind both children and the complete permutation output in
                 // one relation entry so no output limb can be spliced from a

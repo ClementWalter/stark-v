@@ -5,6 +5,12 @@ use rustc_hash::FxHashMap;
 /// Instruction cache: maps PC address to decoded instruction.
 pub type InstCache = FxHashMap<u32, DecodedInst>;
 
+/// Register that holds the syscall ID (a7).
+pub const SYSCALL_ID_REGISTER: u8 = 17;
+
+/// Register that holds the syscall argument (a0).
+pub const SYSCALL_ARGUMENT_REGISTER: u8 = 10;
+
 /// Internal ABI selector for the proof-bound COMMIT syscall.
 pub const COMMIT_SYSCALL_ID: u32 = 1;
 
