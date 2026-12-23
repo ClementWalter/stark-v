@@ -103,23 +103,23 @@ stwo_macros::define_air! {
                 ),
                 -enabler * registers_state(pc, clock),
                 enabler * registers_state(pc_next, clock_next),
-                // Read a7 (REG_AS = 0) to authenticate the syscall selector.
+                // Read a7 to authenticate the syscall selector.
                 -enabler * memory_access(
-                    0, selector_addr, selector_clock_prev,
+                    constant(crate::trace::REGISTER_SPACE), selector_addr, selector_clock_prev,
                     selector_prev_0, selector_prev_1, selector_prev_2, selector_prev_3,
                 ),
                 enabler * memory_access(
-                    0, selector_addr, selector_timestamp,
+                    constant(crate::trace::REGISTER_SPACE), selector_addr, selector_timestamp,
                     selector_next_0, selector_next_1, selector_next_2, selector_next_3,
                 ),
                 -enabler * range_check_20(selector_clock_diff_minus_one),
                 // Read a0 to bind the committed word to the register file.
                 -enabler * memory_access(
-                    0, argument_addr, argument_clock_prev,
+                    constant(crate::trace::REGISTER_SPACE), argument_addr, argument_clock_prev,
                     argument_prev_0, argument_prev_1, argument_prev_2, argument_prev_3,
                 ),
                 enabler * memory_access(
-                    0, argument_addr, argument_timestamp,
+                    constant(crate::trace::REGISTER_SPACE), argument_addr, argument_timestamp,
                     argument_next_0, argument_next_1, argument_next_2, argument_next_3,
                 ),
                 -enabler * range_check_20(argument_clock_diff_minus_one),
@@ -173,22 +173,22 @@ stwo_macros::define_air! {
                 // PROGRAM_ADDRESS_LIMIT: any other address leaves the range.
                 -enabler * range_check_20(addr * inv(4)),
                 // The four instruction limbs are leaves of the program
-                // commitment tree (role 0) at consecutive indices.
+                // commitment tree at consecutive indices.
                 -enabler * merkle(
                     addr, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_0, 0, 0, 0, 0, 0, 0, 0, 0,
+                    value_0, 0, 0, 0, 0, 0, 0, 0, constant(crate::trees::PROGRAM_ROLE),
                 ),
                 -enabler * merkle(
                     addr + 1, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_1, 0, 0, 0, 0, 0, 0, 0, 0,
+                    value_1, 0, 0, 0, 0, 0, 0, 0, constant(crate::trees::PROGRAM_ROLE),
                 ),
                 -enabler * merkle(
                     addr + 2, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_2, 0, 0, 0, 0, 0, 0, 0, 0,
+                    value_2, 0, 0, 0, 0, 0, 0, 0, constant(crate::trees::PROGRAM_ROLE),
                 ),
                 -enabler * merkle(
                     addr + 3, constant(crate::MAX_TREE_HEIGHT - 1),
-                    value_3, 0, 0, 0, 0, 0, 0, 0, 0,
+                    value_3, 0, 0, 0, 0, 0, 0, 0, constant(crate::trees::PROGRAM_ROLE),
                 ),
             },
         },
@@ -222,9 +222,12 @@ stwo_macros::define_air! {
                 // Committed memory words are bytes.
                 - enabler * range_check_8_8(value_0, value_1),
                 - enabler * range_check_8_8(value_2, value_3),
-                // Anchor the boundary memory state (RW_AS = 1): +1 emits the
+                // Anchor the boundary memory state: +1 emits the
                 // initial value, -1 consumes the final one.
-                multiplicity * memory_access(1, addr, clock, value_0, value_1, value_2, value_3),
+                multiplicity * memory_access(
+                    constant(crate::trace::MEMORY_SPACE), addr, clock,
+                    value_0, value_1, value_2, value_3,
+                ),
                 // The four word limbs are leaves of the row's memory tree.
                 -enabler * merkle(
                     addr, constant(crate::MAX_TREE_HEIGHT - 1),

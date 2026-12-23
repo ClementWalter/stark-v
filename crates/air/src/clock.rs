@@ -374,8 +374,8 @@ enum GapTable {
 impl GapTable {
     fn addr_space(self) -> u32 {
         match self {
-            GapTable::Reg => 0,
-            GapTable::Mem => 1,
+            GapTable::Reg => crate::trace::REGISTER_SPACE,
+            GapTable::Mem => crate::trace::MEMORY_SPACE,
         }
     }
 }

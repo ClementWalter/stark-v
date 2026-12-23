@@ -22,20 +22,20 @@ mod tests {
     use rstest::rstest;
     use stwo::core::fields::m31::BaseField;
 
-    use crate::trace::access_timestamp;
+    use crate::relations::relation_types::memory_access;
     use crate::trace::prover_columns::{
         AuipcColumns, BaseAluRegColumns, JalrColumns, LoadStoreColumns,
     };
+    use crate::trace::{MEMORY_SPACE, REGISTER_SPACE, access_timestamp};
 
     const CLOCK: u32 = 7;
 
     /// Timestamps of the memory tuples a row emits or consumes at its own clock.
     fn emitted_timestamps(entries: Vec<(BaseField, Vec<BaseField>)>) -> Vec<u32> {
-        const MEMORY_ACCESS_ARITY: usize = 7;
         entries
             .into_iter()
             .map(|(_, tuple)| tuple)
-            .filter(|tuple| tuple.len() == MEMORY_ACCESS_ARITY && tuple[2].0 != 0)
+            .filter(|tuple| tuple.len() == memory_access::ARITY && tuple[2].0 != 0)
             .map(|tuple| tuple[2].0)
             .collect()
     }
@@ -59,6 +59,27 @@ mod tests {
             emitted_timestamps(entries),
             [0, 1, 2].map(|slot| access_timestamp(CLOCK, slot))
         );
+    }
+
+    // Load/store uses boolean selectors directly as tags for dynamic word accesses.
+    #[rstest]
+    #[case::load("opcode_lw_flag", [REGISTER_SPACE, MEMORY_SPACE, REGISTER_SPACE])]
+    #[case::store("opcode_sw_flag", [REGISTER_SPACE, REGISTER_SPACE, MEMORY_SPACE])]
+    fn word_access_spaces_follow_the_instruction(#[case] flag: &str, #[case] expected: [u32; 3]) {
+        let columns = LoadStoreColumns::<()>::NAMES.iter().map(|name| {
+            BaseField::from(match *name {
+                "clock" => CLOCK,
+                "enabler" => 1,
+                field => u32::from(field == flag),
+            })
+        });
+        let (_, entries) = LoadStoreColumns::from_iter(columns).evaluation();
+        let spaces = entries
+            .into_iter()
+            .filter(|(_, tuple)| tuple.len() == memory_access::ARITY && tuple[2].0 != 0)
+            .map(|(_, tuple)| tuple[0].0)
+            .collect::<Vec<_>>();
+        assert_eq!(spaces, expected);
     }
 
     #[test]

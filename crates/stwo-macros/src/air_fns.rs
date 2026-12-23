@@ -2020,8 +2020,14 @@ impl Lowerer<'_> {
         let timestamp: Expr = syn::parse_quote!(#slots * #clock_cell + #slot);
         let addr_space: Expr = match &addr_space_cell {
             Some(cell) => syn::parse_quote!(#cell),
-            None if kind.is_register() => syn::parse_quote!(0),
-            None => syn::parse_quote!(1),
+            None => {
+                let tag = if kind.is_register() {
+                    crate::REGISTER_SPACE
+                } else {
+                    crate::MEMORY_SPACE
+                };
+                syn::parse_quote!(#tag)
+            }
         };
         self.add_relation_entry(
             format_ident!("memory_access"),
@@ -4179,6 +4185,8 @@ fn generate_embedded_poseidon2_component(
 /// The embedded row-fill: run the cells, push the row (flags appended),
 /// return the outputs.
 fn generate_access_fill_step(step: &FillStep, state_path: &Path) -> syn::Result<TokenStream2> {
+    let register_space = crate::REGISTER_SPACE;
+    let memory_space = crate::MEMORY_SPACE;
     let base_field = quote!(stwo::core::fields::m31::BaseField);
     match step {
         FillStep::AccessPrepare {
@@ -4199,8 +4207,8 @@ fn generate_access_fill_step(step: &FillStep, state_path: &Path) -> syn::Result<
                 let addr_space = addr_space.as_ref().expect("dynamic access address space");
                 quote! {
                     match #addr_space.0 {
-                        0 => #register_read,
-                        1 => #memory_read,
+                        #register_space => #register_read,
+                        #memory_space => #memory_read,
                         _ => panic!("word access address space must be zero or one"),
                     }
                 }
@@ -4241,8 +4249,8 @@ fn generate_access_fill_step(step: &FillStep, state_path: &Path) -> syn::Result<
                 let addr_space = addr_space.as_ref().expect("dynamic access address space");
                 quote! {
                     match #addr_space.0 {
-                        0 => #register_read,
-                        1 => #memory_read,
+                        #register_space => #register_read,
+                        #memory_space => #memory_read,
                         _ => panic!("word access address space must be zero or one"),
                     }
                 }
@@ -4265,8 +4273,8 @@ fn generate_access_fill_step(step: &FillStep, state_path: &Path) -> syn::Result<
                 let addr_space = addr_space.as_ref().expect("dynamic access address space");
                 quote! {
                     match #addr_space.0 {
-                        0 => #register_trace,
-                        1 => #memory_trace,
+                        #register_space => #register_trace,
+                        #memory_space => #memory_trace,
                         _ => panic!("word access address space must be zero or one"),
                     }
                 }
@@ -4293,8 +4301,8 @@ fn generate_access_fill_step(step: &FillStep, state_path: &Path) -> syn::Result<
                     let addr_space = addr_space.as_ref().expect("dynamic access address space");
                     quote! {
                         match #addr_space.0 {
-                            0 => { #register_write }
-                            1 => { #memory_write }
+                            #register_space => { #register_write }
+                            #memory_space => { #memory_write }
                             _ => panic!("word access address space must be zero or one"),
                         }
                     }

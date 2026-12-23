@@ -36,6 +36,10 @@ mod trace_tables;
 /// Memory accesses one row can order inside a single instruction cycle.
 pub(crate) const ACCESS_SLOTS: u32 = 4;
 
+// A dynamic word access uses its memory selector directly as the space tag.
+pub(crate) const REGISTER_SPACE: u32 = 0;
+pub(crate) const MEMORY_SPACE: u32 = 1;
+
 // =============================================================================
 // Trace Table Macros (from runner-macros)
 // =============================================================================
