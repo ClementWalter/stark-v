@@ -300,16 +300,17 @@ numbers, not by a proof that no other exists.
 Two commands show the dependence, neither of which proves anything.
 
 ```sh
-uv run leanvm/conformance/compare.py guest ../leanvm-baseline/target/release/leanvm-conformance ../guest-check --candidate leanvm/target/release/leanvm-conformance
+uv run leanvm/conformance/compare.py guest leanvm/target/guest-check --candidate leanvm/target/release/leanvm-conformance
 uv run leanvm/tools/guest_sensitivity.py
 ```
 
-The first compiles the guest in the reference's build and in ours and fails
-unless the bytecode and all 188 constants are equal. The second swaps two count
-columns of XOR in `machine.rs`, lists the constants that change, and restores
-the file: a declaration the guest ignored would change none. At commit `3e8a0b9`
-the two builds give the same bytecode, and the swap changes one constant,
-`TERM_COL_A`, the column each term reads. Swapping two memory accesses instead
+The first compiles the guest in the reference's build, the one
+`compare.py build-reference` makes, and in ours. It fails unless the bytecode
+and all 188 constants are equal. The second swaps two count columns of XOR in
+`machine.rs`, lists the constants that change, and restores the file: a
+declaration the guest ignored would change none. At commit `3e8a0b9` the two
+builds give the same bytecode, and the swap changes one constant, `TERM_COL_A`,
+the column each term reads. Swapping two memory accesses instead
 (`--edit accesses`) changes `TERM_COL_A` and `TERM_COL_B`.
 
 ## Agreement with the reference

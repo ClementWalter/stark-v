@@ -141,6 +141,47 @@ why, including ISA encoding and the public-input opening. The
 [instruction guide](leanvm-add-instruction.md) works through a seventh opcode
 with two reads that can name the same cell.
 
+## What the mutation campaign establishes
+
+The [mutation driver](../leanvm/tools/mutate.py) removes one rule at a time in a
+scratch copy. It runs the tests assigned to that rule and records how their
+verdict changes. The campaign covered **408 rules**. The tests caught 404
+removals through adversarial cases. Four more broke honest execution only. No
+removal in the campaign went undetected.
+
+| Rules | What changed when the rule was removed                                                            |
+| ----: | ------------------------------------------------------------------------------------------------- |
+|   400 | A forgery rejected with the rule in place was accepted.                                           |
+|     4 | A later check still rejected the altered proof. The test detected a change in the reported error. |
+|     4 | Removing a seed or final block for memory or bytecode broke honest execution.                     |
+
+The four error changes were for `protocol.gkr_layer`, `protocol.rows`,
+`protocol.memory` and `protocol.high_limb`. These cases show where the verifier
+detects a problem. They do not establish that removing the first check alone
+would allow an invalid proof.
+
+The merged results contain 397 outcomes from `a02c9ce` and 11 from `48b3f08`.
+The latter changed the tests and mutation driver. The first pass caught 336 of
+355 removals. The team corrected the tests or edits for the other 19, splitting
+nine of them into 58 finer rules before rerunning the affected cases. The final
+count includes each resulting rule once.
+
+### Coverage limits
+
+- The compiler rejects duplicate relation separators and accesses without
+  counts. The campaign did not remove those checks. The width of the second cell
+  of a value slot was reviewed in source only.
+- KECCAK has a unique operand shape, so the campaign did not substitute another
+  instruction for its opcode. An out-of-bounds memory read has a rejection test
+  but no single rule to remove.
+- Separate tests exercise padding, announced rate, stack limits and proof
+  length. An independent model checks the bit slices of virtual words. These
+  checks sit outside the removal count.
+- WHIR, ring switching and the Keccak GKR implementation come from the pinned
+  reference. The campaign neither audits those protocols nor proves that the
+  declared rules together suffice for soundness. Layout comparison and proof
+  exchange check agreement with the reference on the tested cases.
+
 ## Ethereum conformance and measurement
 
 [One guest](../leanvm/reference/guests/lean_ethereum.py) handles raw signatures,
@@ -185,9 +226,86 @@ constants.
 | LeanDA                              |   189,651 |     286,544 |
 | Second XMSS leaf                    |    18,525 |     190,104 |
 | Two XMSS proofs aggregated into one |   330,787 |     292,704 |
+| XMSS and SPHINCS                    |   391,574 |     314,920 |
+| Mixed signatures and a LeanDA proof |   450,042 |     328,632 |
 
 These runs establish compatibility for the tested inputs. Timing varied enough
 between repetitions that the small cases cannot establish a speed difference.
+
+### Dependency versions
+
+The two builds resolve dependencies from separate lockfiles. Different library
+versions could affect timings even if the machine produced the same proof bytes.
+Before the final comparison, 26 version pins in
+[`leanvm/Cargo.lock`](../leanvm/Cargo.lock) aligned the shared registry
+dependencies with the [reference lockfile](../leanvm/reference/Cargo.lock). The
+[lockfile test](../leanvm/crates/conformance/tests/lockfile.rs) requires every
+reference version and checksum for each shared registry package name to appear
+in the candidate lockfile. Additional versions needed by the workspace are
+allowed. The test excludes local and Git packages.
+
+### README-size measurements
+
+At `6d5de67`, each build ran five times per case with four threads on the same
+host at the [reference benchmark sizes](../leanvm/reference/README.md). The
+bytecode, public input, claims and proof bytes matched in every case. Each
+verifier accepted the other build’s proofs.
+
+The paired columns give the reference first and the declared machine second.
+Times are median seconds. Peak RSS is the median process peak in whole MiB,
+rounded down. The time ratio divides the candidate median by the reference
+median before rounding. The range gives the lowest and highest ratio **within
+individual rounds**. Values above one mean the candidate took longer.
+
+| Case                                | VM cycles | Proof bytes |        Time (s) | Time ratio | Round range | Peak RSS (MiB) |
+| ----------------------------------- | --------: | ----------: | --------------: | ---------: | ----------: | -------------: |
+| 1,300 XMSS                          | 1,101,742 |     256,368 | 13.858 / 13.631 |      0.984 | 0.954–1.016 |  4,606 / 4,608 |
+| 500 SPHINCS                         | 2,173,178 |     370,384 | 24.655 / 24.503 |      0.994 | 0.887–1.022 |  7,144 / 7,143 |
+| 32 LeanDA blobs                     | 2,568,776 |     348,944 | 11.676 / 11.921 |      1.021 | 0.877–1.041 |  5,688 / 5,689 |
+| Second 1,300 XMSS leaf              | 1,101,822 |     258,160 | 13.430 / 13.470 |      1.003 | 0.943–1.031 |  4,608 / 4,606 |
+| Two XMSS proofs aggregated into one |   458,796 |     327,528 |   2.110 / 2.247 |      1.065 | 0.942–1.209 |  1,050 / 1,044 |
+
+Every range crosses 1.0. Even the largest median difference, 6.5% longer for
+recursion, changed direction between rounds. These measurements show no
+difference beyond noise. Five rounds cannot rule out small differences.
+
+### LeanDA control
+
+The [control](../leanvm/tools/ab_times.py) runs the same reference binary under
+two names alongside the candidate. Each proves once before measurement. The
+three positions rotate between rounds. Dividing the second reference time by the
+first gives a measure of variation on this host without changing the program.
+The control reports the median of per-round ratios, which can differ from the
+ratio of medians above.
+
+With 32 blobs and four threads over ten measured rounds, the first reference run
+had a median time of 11.967 seconds.
+
+| Compared with the first reference | Median seconds | Median ratio | Ratio range | Slower rounds |
+| --------------------------------- | -------------: | -----------: | ----------: | ------------: |
+| Same reference binary             |         12.027 |        0.985 | 0.663–1.041 |       4 of 10 |
+| Declared machine                  |         11.918 |        0.991 | 0.637–1.039 |       5 of 10 |
+
+Both minima came from round seven. The first reference run took 19.543 s while
+the repeat took 12.950 s and the declared machine took 12.451 s. The median
+difference between implementations was smaller than the variation between two
+runs of the same executable. This control gives no evidence of a consistent
+LeanDA speed advantage for either build.
+
+With stage tracing enabled for ten further rounds, the median whole-proof ratio
+was 0.989 (0.672–1.051), again slower in five rounds. An earlier comparison
+before the dependency pins had suggested a 3% LeanDA slowdown. The controlled
+runs with matching versions did not reproduce it. They cannot distinguish the
+effect of dependency versions from run-to-run variation in that earlier
+comparison.
+
+### Recursion control
+
+The recursion over two leaves of 1,300 XMSS signatures was timed the same way
+for 20 rounds, by calling the two drivers directly. The repeated reference had a
+median ratio of 0.991 (0.830–1.205) and was slower in 8 rounds. The declared
+machine had 0.995 (0.818–1.051) and was slower in 7. The 6.5% in the table above
+is therefore run-to-run variation.
 
 ### Reproduce the comparison
 
@@ -197,13 +315,12 @@ with path dependencies on the pinned checkout. Both drivers use release mode,
 native CPU features, thin LTO, one codegen unit, jemalloc and four threads by
 default. Keep CPU tiers disabled. Run the measurement alone on the machine. The
 baseline workspace copies the driver source. Repeat `build-reference` and
-rebuild the candidate after a driver change, including the addition of `guest`
-mode.
+rebuild the candidate after any driver change.
 
 ```sh
 RUSTUP_TOOLCHAIN=1.100.1 uv run leanvm/conformance/compare.py build-reference leanvm/reference leanvm/target/reference
 cd leanvm
-cargo build --release -p leanvm-conformance
+cargo build --release --locked -p leanvm-conformance
 cd ..
 uv run leanvm/conformance/compare.py guest leanvm/target/guests --candidate leanvm/target/release/leanvm-conformance
 ```
@@ -226,6 +343,7 @@ verify each proof with the other build.
 
 ```sh
 uv run leanvm/conformance/compare.py run leanvm/target/small --candidate leanvm/target/release/leanvm-conformance
+uv run leanvm/conformance/compare.py run leanvm/target/readme --candidate leanvm/target/release/leanvm-conformance --readme --repeat 5
 ```
 
 The default small run includes both mixed parents. Select `--case mixed-da` to
@@ -249,6 +367,15 @@ claims. JSON lines include samples, medians, minima and maxima, and ratios of
 candidate median to reference median. A ratio above one means the candidate used
 more time, memory or bytes for that metric.
 
+For the LeanDA control, use the same path for both reference labels.
+
+```sh
+uv run leanvm/tools/ab_times.py --case da --size 32 --rounds 10 \
+  reference=leanvm/target/reference/target/release/leanvm-conformance \
+  again=leanvm/target/reference/target/release/leanvm-conformance \
+  ours=leanvm/target/release/leanvm-conformance
+```
+
 ## Counting replaced code
 
 Run `uv run leanvm/conformance/source_count.py` from the repository root. It
@@ -264,8 +391,8 @@ to show its size separately. A declaration inside either measured crate is
 already included in the candidate total. Generated Rust expansions, upstream
 protocol dependencies and the benchmark driver are outside the comparison.
 
-At `3e8a0b9`, the counter found **1,001 removed and 839 added lines** across the
-verifier and prover core relative to `9c35d83`, a net reduction of 162. The 330
+At `6d5de67`, the counter found **1,016 removed and 852 added lines** across the
+verifier and prover core relative to `9c35d83`, a net reduction of 164. The 330
 lines of `machine.rs` are included in the candidate sources. The reusable binary
 backend measured 2,530 lines and the shared syntax crate 337 lines. Those two
 figures describe the size of the crates and include code shared with other
@@ -275,8 +402,18 @@ machines. They do not measure the net change across the whole repository.
 uv run leanvm/conformance/source_count.py --extra leanvm/crates/verifier/src/machine.rs --extra crates/binary-air-macros/src --extra crates/air-syntax/src
 ```
 
-## Remaining checks
+## Open work
 
-Measure the larger workloads on the same host and inspect any byte mismatch
-before interpreting ratios. Keep the ordered layout, adversarial witness tests
-and recursive proof exchange in the regression suite.
+The [project roadmap](roadmap.md#leanvm-declared-in-the-air-language) tracks
+four leanVM entries.
+
+- **LVM-001** has local evidence for guest equality, sensitivity to changes in
+  the declaration and agreement of guest literals. It remains pending under the
+  ledger’s publication requirement.
+- **LVM-002** would move the DEREF and KECCAK flag restrictions into the
+  declaration. The native bytecode validator currently checks them in Rust.
+- **LVM-003** would generalize shared storage and virtual word reductions to a
+  second table. Only KECCAK needs them in the pinned machine.
+- **LVM-004** would derive the guest’s remaining literals and layout
+  conventions. It needs a new compatibility target because changing the guest
+  would change the bytecode being compared.
