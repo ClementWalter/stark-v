@@ -21,9 +21,10 @@ use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 use super::fixed_columns::fixed_columns;
 use super::vm_public_claim::{
     PUBLIC_INPUT_HASH_DOMAIN, PUBLIC_OUTPUT_HASH_DOMAIN, VmPublicClaimError, VmPublicClaimShape,
-    canonical_public_input_words_from_claim, canonical_public_output_words_from_claim,
-    canonical_vm_public_claim_words, public_input_digest_from_claim,
-    public_output_digest_from_claim,
+    canonical_layout, canonical_public_input_words_from_claim,
+    canonical_public_output_words_from_claim, canonical_vm_public_claim_words,
+    public_input_digest_from_claim, public_input_prefix, public_output_digest_from_claim,
+    public_output_prefix,
 };
 #[cfg(test)]
 use super::vm_public_claim::{
@@ -51,13 +52,15 @@ impl VmPublicIoHashPreprocessed {
             &mut rows,
             VM_PUBLIC_INPUT_KIND,
             u32::from(PUBLIC_INPUT_HASH_DOMAIN),
-            9 + shape.max_input_words() as usize * 3,
+            public_input_prefix(shape),
+            canonical_layout::input_io_words(shape),
         )?;
         append_lane(
             &mut rows,
             VM_PUBLIC_OUTPUT_KIND,
             u32::from(PUBLIC_OUTPUT_HASH_DOMAIN),
-            11 + shape.max_output_words() as usize * 5,
+            public_output_prefix(shape),
+            canonical_layout::output_io_words(shape),
         )?;
         let padded_rows = rows
             .len()
@@ -102,6 +105,7 @@ fn append_lane(
     rows: &mut Vec<VmPublicIoHashFixedRow>,
     io_kind: u32,
     domain: u32,
+    prefix: [M31Word; canonical_layout::IO_PREFIX_WORDS],
     word_count: usize,
 ) -> Result<(), VmPublicIoHashError> {
     let padded_word_count = word_count
@@ -115,9 +119,9 @@ fn append_lane(
                 .checked_mul(RATE)
                 .and_then(|start| start.checked_add(slot))
                 .ok_or(VmPublicIoHashError::RowCountOverflow)?;
-            *source = if index < 3 {
+            *source = if let Some(word) = prefix.get(index) {
                 VmPublicIoHashFixedChunk {
-                    constant: io_prefix_word(io_kind, word_count, index)?,
+                    constant: word.as_u32(),
                     ..Default::default()
                 }
             } else if index < word_count {
@@ -147,30 +151,6 @@ fn append_lane(
         });
     }
     Ok(())
-}
-
-fn io_prefix_word(
-    io_kind: u32,
-    word_count: usize,
-    index: usize,
-) -> Result<u32, VmPublicIoHashError> {
-    let capacity = match io_kind {
-        VM_PUBLIC_INPUT_KIND => (word_count - 9) / 3,
-        VM_PUBLIC_OUTPUT_KIND => (word_count - 11) / 5,
-        _ => return Err(VmPublicIoHashError::UnknownIoKind { io_kind }),
-    };
-    let capacity = u32::try_from(capacity)
-        .map_err(|_| VmPublicIoHashError::CapacityOutOfRange { capacity })?;
-    Ok(match index {
-        0 => match io_kind {
-            VM_PUBLIC_INPUT_KIND => 20,
-            VM_PUBLIC_OUTPUT_KIND => 21,
-            _ => return Err(VmPublicIoHashError::UnknownIoKind { io_kind }),
-        },
-        1 => capacity & 0xffff,
-        2 => capacity >> 16,
-        _ => return Err(VmPublicIoHashError::PrefixIndexOutOfRange { index }),
-    })
 }
 
 stwo_macros::define_air_fns! {
@@ -487,9 +467,6 @@ pub enum VmPublicIoHashError {
     WordIndexOutOfRange { index: usize },
     StepOutOfRange { step: usize },
     LogSizeOutOfRange { log_size: u32 },
-    UnknownIoKind { io_kind: u32 },
-    CapacityOutOfRange { capacity: usize },
-    PrefixIndexOutOfRange { index: usize },
     SegmentClaimMissing,
     InactiveClaimProvided,
     DigestMismatch { io_kind: u32 },

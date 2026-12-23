@@ -76,15 +76,19 @@ impl VmPublicClaimInputPreprocessed {
                 VmPublicClaimWordKind::U16 => row.u16_mask = 1,
                 VmPublicClaimWordKind::Field => {}
             }
-            if let Some(io_index) = input_io_index(shape, index) {
-                row.input_io_mask = 1;
-                row.input_io_index = io_index;
-            }
-            if let Some(io_index) = output_io_index(shape, index) {
-                row.output_io_mask = 1;
-                row.output_io_index = io_index;
-            }
             rows.push(row);
+        }
+        for (index, claim_index) in claim_layout::input_io_indices(shape).enumerate() {
+            let row = &mut rows[claim_index];
+            row.input_io_mask = 1;
+            row.input_io_index = u32::try_from(index + claim_layout::IO_PREFIX_WORDS)
+                .expect("validated input IO stream index fits u32");
+        }
+        for (index, claim_index) in claim_layout::output_io_indices(shape).enumerate() {
+            let row = &mut rows[claim_index];
+            row.output_io_mask = 1;
+            row.output_io_index = u32::try_from(index + claim_layout::IO_PREFIX_WORDS)
+                .expect("validated output IO stream index fits u32");
         }
         Ok(Self {
             shape,
@@ -185,49 +189,6 @@ stwo_macros::define_air_fns! {
 }
 
 pub use component::air::{Component, Eval};
-
-fn input_io_index(shape: VmPublicClaimShape, claim_index: usize) -> Option<u32> {
-    let mapped = if (claim_layout::INPUT_LENGTH_ADDRESS_START
-        ..claim_layout::INPUT_LENGTH_ADDRESS_START + 4)
-        .contains(&claim_index)
-    {
-        3 + claim_index - claim_layout::INPUT_LENGTH_ADDRESS_START
-    } else if (claim_layout::INPUT_WORD_COUNT_START..claim_layout::INPUT_WORD_COUNT_START + 2)
-        .contains(&claim_index)
-    {
-        7 + claim_index - claim_layout::INPUT_WORD_COUNT_START
-    } else if (claim_layout::INPUT_SLOTS_START
-        ..claim_layout::INPUT_SLOTS_START + shape.max_input_words() as usize * 3)
-        .contains(&claim_index)
-    {
-        9 + claim_index - claim_layout::INPUT_SLOTS_START
-    } else {
-        return None;
-    };
-    Some(u32::try_from(mapped).expect("validated input IO stream index fits u32"))
-}
-
-fn output_io_index(shape: VmPublicClaimShape, claim_index: usize) -> Option<u32> {
-    let output_count_start = claim_layout::output_word_count_start(shape);
-    let output_slots_start = claim_layout::output_slots_start(shape);
-    let mapped = if (claim_layout::OUTPUT_LENGTH_ADDRESS_START
-        ..claim_layout::OUTPUT_LENGTH_ADDRESS_START + 6)
-        .contains(&claim_index)
-    {
-        3 + claim_index - claim_layout::OUTPUT_LENGTH_ADDRESS_START
-    } else if (output_count_start..output_count_start + 2).contains(&claim_index) {
-        9 + claim_index - output_count_start
-    } else {
-        let slot_offset = claim_index.checked_sub(output_slots_start)?;
-        let slot = slot_offset / 7;
-        let within_slot = slot_offset % 7;
-        if slot >= shape.max_output_words() as usize || within_slot >= 5 {
-            return None;
-        }
-        11 + slot * 5 + within_slot
-    };
-    Some(u32::try_from(mapped).expect("validated output IO stream index fits u32"))
-}
 
 /// Registers claim limb consumers in the shared byte-range table.
 pub fn register_range_check_multiplicities(
