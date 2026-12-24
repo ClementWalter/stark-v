@@ -193,17 +193,16 @@ pub fn assemble_segment_leaf(
     leaf: &VmSegmentLeafWire,
     relations: &UniversalRelations,
 ) -> Result<UniversalWitness, UniversalWitnessError> {
-    let preprocessing = UniversalPreprocessing::new(profile)?;
-    let main = prepare_segment_leaf(profile, leaf, &preprocessing)?;
-    finish_prepared_witness(&preprocessing, main, relations)
+    let main = prepare_segment_leaf(profile, leaf)?;
+    finish_prepared_witness(main, relations)
 }
 
 /// Builds the segment branch before the outer Fiat-Shamir relation draw.
 pub(crate) fn prepare_segment_leaf(
     profile: &FrozenProtocolProfile,
     leaf: &VmSegmentLeafWire,
-    preprocessing: &UniversalPreprocessing,
 ) -> Result<UniversalMainWitness, UniversalWitnessError> {
+    let preprocessing = &UniversalPreprocessing::new(profile)?;
     let component_log_sizes = recursion_component_log_sizes();
     if profile.recursion_program().component_log_sizes() != &component_log_sizes {
         return Err(stage(
@@ -652,9 +651,8 @@ pub fn assemble_binary_node(
     right: &RootProofWire,
     relations: &UniversalRelations,
 ) -> Result<UniversalWitness, UniversalWitnessError> {
-    let preprocessing = UniversalPreprocessing::new(profile)?;
-    let main = prepare_binary_node(profile, left, right, &preprocessing)?;
-    finish_prepared_witness(&preprocessing, main, relations)
+    let main = prepare_binary_node(profile, left, right)?;
+    finish_prepared_witness(main, relations)
 }
 
 /// Builds the binary branch before the outer Fiat-Shamir relation draw.
@@ -662,8 +660,8 @@ pub(crate) fn prepare_binary_node(
     profile: &FrozenProtocolProfile,
     left: &RootProofWire,
     right: &RootProofWire,
-    preprocessing: &UniversalPreprocessing,
 ) -> Result<UniversalMainWitness, UniversalWitnessError> {
+    let preprocessing = &UniversalPreprocessing::new(profile)?;
     let component_log_sizes = recursion_component_log_sizes();
     if profile.recursion_program().component_log_sizes() != &component_log_sizes {
         return Err(stage(
@@ -983,16 +981,14 @@ pub fn assemble_empty_leaf(
     statement: &SpanStatement,
     relations: &UniversalRelations,
 ) -> Result<UniversalWitness, UniversalWitnessError> {
-    let preprocessing = UniversalPreprocessing::new(profile)?;
-    let main = prepare_empty_leaf(profile, statement, &preprocessing)?;
-    finish_prepared_witness(&preprocessing, main, relations)
+    let main = prepare_empty_leaf(profile, statement)?;
+    finish_prepared_witness(main, relations)
 }
 
 /// Builds the empty branch before the outer Fiat-Shamir relation draw.
 pub(crate) fn prepare_empty_leaf(
     profile: &FrozenProtocolProfile,
     statement: &SpanStatement,
-    preprocessing: &UniversalPreprocessing,
 ) -> Result<UniversalMainWitness, UniversalWitnessError> {
     if ProofKind::for_statement(statement) != ProofKind::EmptyLeaf {
         return Err(stage(
@@ -1000,6 +996,7 @@ pub(crate) fn prepare_empty_leaf(
             "the empty branch requires one canonical height-zero padding slot",
         ));
     }
+    let preprocessing = &UniversalPreprocessing::new(profile)?;
     let component_log_sizes = recursion_component_log_sizes();
     if profile.recursion_program().component_log_sizes() != &component_log_sizes {
         return Err(stage(
@@ -1556,7 +1553,6 @@ fn ensure_tree_layout<'a>(
 }
 
 pub(crate) fn finish_prepared_witness(
-    preprocessing: &UniversalPreprocessing,
     main: UniversalMainWitness,
     relations: &UniversalRelations,
 ) -> Result<UniversalWitness, UniversalWitnessError> {
@@ -1566,7 +1562,7 @@ pub(crate) fn finish_prepared_witness(
     // Full AIR checks need all three trees in the same roster order.
     let mut preprocessed_trace = UniversalTrace::new();
     let mut original_trace = UniversalTrace::new();
-    let interactions = finish_components(preprocessing, main, relations, |original, fixed| {
+    let interactions = finish_components(main, relations, |original, fixed| {
         original_trace.extend(original);
         preprocessed_trace.extend(fixed);
     })?;
@@ -1582,15 +1578,11 @@ pub(crate) fn finish_prepared_witness(
 
 /// Computes every verifier-owned LogUp term for one universal public claim.
 pub(crate) fn universal_public_relation_sum(
-    preprocessing: &UniversalPreprocessing,
     statement: &SpanStatement,
-    proof_kind: ProofKind,
     relations: &UniversalRelations,
 ) -> Result<SecureField, UniversalWitnessError> {
-    let sum = crate::statement_input_air::public_statement_terms(statement, relations)
-        .map_err(|error| stage("public statement terms", error))?;
-    let _ = (preprocessing, proof_kind);
-    Ok(sum)
+    crate::statement_input_air::public_statement_terms(statement, relations)
+        .map_err(|error| stage("public statement terms", error))
 }
 
 /// Interaction tree and claimed sums of one closed universal witness.
@@ -1603,21 +1595,18 @@ pub(crate) struct UniversalInteractions {
 /// Turns the main witness into its interaction tree, releasing the fixed and
 /// main columns of each component as soon as its interactions exist.
 pub(crate) fn into_interactions(
-    preprocessing: &UniversalPreprocessing,
     main: UniversalMainWitness,
     relations: &UniversalRelations,
 ) -> Result<UniversalInteractions, UniversalWitnessError> {
-    finish_components(preprocessing, main, relations, |_, _| {})
+    finish_components(main, relations, |_, _| {})
 }
 
 fn finish_components(
-    preprocessing: &UniversalPreprocessing,
     main: UniversalMainWitness,
     relations: &UniversalRelations,
     finish_component: impl FnMut(UniversalTrace, UniversalTrace),
 ) -> Result<UniversalInteractions, UniversalWitnessError> {
-    let public_relation_sum =
-        universal_public_relation_sum(preprocessing, &main.statement, main.proof_kind, relations)?;
+    let public_relation_sum = universal_public_relation_sum(&main.statement, relations)?;
     let expected = &main.expected_column_log_sizes;
     ensure_tree_layout(0, main.preprocessed_components.iter().flatten(), expected)?;
     ensure_tree_layout(1, main.original_components.iter().flatten(), expected)?;
@@ -2425,7 +2414,8 @@ impl ReferenceCircuits {
     }
 }
 
-/// Trusted preprocessing and inactive circuit structure for the full roster.
+/// Per-witness schedules and inactive circuits. The main witness owns its
+/// columns so these arenas can drop before polynomial extension.
 pub(crate) struct UniversalPreprocessing {
     control: ControlPreprocessed,
     transcript_calls: TranscriptCallPreprocessed,

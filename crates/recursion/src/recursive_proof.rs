@@ -50,7 +50,6 @@ pub struct RecursionPreprocessing {
     column_log_sizes: TreeVec<Vec<u32>>,
     ids: Vec<PreProcessedColumnId>,
     committed: FixedColumnTree,
-    universal: UniversalPreprocessing,
 }
 
 impl RecursionPreprocessing {
@@ -101,12 +100,12 @@ pub fn preprocess_recursion(
         .into_iter()
         .flatten()
         .collect();
-    commit_fixed_columns(profile, universal, fixed_columns)
+    drop(universal);
+    commit_fixed_columns(profile, fixed_columns)
 }
 
 fn commit_fixed_columns(
     profile: &FrozenProtocolProfile,
-    universal: UniversalPreprocessing,
     trace: UniversalTrace,
 ) -> Result<RecursionPreprocessing, RecursionProofError> {
     let column_log_sizes = profile.recursion_program().column_log_sizes().clone();
@@ -124,7 +123,6 @@ fn commit_fixed_columns(
         column_log_sizes,
         ids,
         committed,
-        universal,
     })
 }
 
@@ -153,8 +151,7 @@ pub fn prove_segment_leaf(
 ) -> Result<RecursionProof, RecursionProofError> {
     validate_preprocessing(profile, preprocessing)?;
     check_recursion_root(preprocessing, leaf.statement())?;
-    let main = prepare_segment_leaf(profile, leaf, &preprocessing.universal)
-        .map_err(RecursionProofError::Witness)?;
+    let main = prepare_segment_leaf(profile, leaf).map_err(RecursionProofError::Witness)?;
     prove_prepared(profile, preprocessing, *leaf.statement(), main)
 }
 
@@ -166,8 +163,7 @@ pub fn prove_empty_leaf(
 ) -> Result<RecursionProof, RecursionProofError> {
     validate_preprocessing(profile, preprocessing)?;
     check_recursion_root(preprocessing, statement)?;
-    let main = prepare_empty_leaf(profile, statement, &preprocessing.universal)
-        .map_err(RecursionProofError::Witness)?;
+    let main = prepare_empty_leaf(profile, statement).map_err(RecursionProofError::Witness)?;
     prove_prepared(profile, preprocessing, *statement, main)
 }
 
@@ -182,8 +178,7 @@ pub fn prove_binary_node(
     let statement = SpanStatement::fold(left.statement(), right.statement())
         .map_err(|error| RecursionProofError::StatementFold(error.to_string()))?;
     check_recursion_root(preprocessing, &statement)?;
-    let main = prepare_binary_node(profile, left, right, &preprocessing.universal)
-        .map_err(RecursionProofError::Witness)?;
+    let main = prepare_binary_node(profile, left, right).map_err(RecursionProofError::Witness)?;
     prove_prepared(profile, preprocessing, statement, main)
 }
 
@@ -226,8 +221,7 @@ fn prove_prepared(
         trace: interaction_trace,
         claimed_sums,
         public_relation_sum,
-    } = into_interactions(&preprocessing.universal, main, &relations)
-        .map_err(RecursionProofError::Witness)?;
+    } = into_interactions(main, &relations).map_err(RecursionProofError::Witness)?;
     let interaction_log_sizes = interaction_trace
         .iter()
         .map(|column| column.domain.log_size())
@@ -350,13 +344,8 @@ pub fn verify_recursion_proof(
     }
     channel.mix_u64(proof.interaction_pow);
     let relations = UniversalRelations::draw(&mut channel);
-    let public_relation_sum = universal_public_relation_sum(
-        &preprocessing.universal,
-        expected_statement,
-        expected_kind,
-        &relations,
-    )
-    .map_err(RecursionProofError::Witness)?;
+    let public_relation_sum = universal_public_relation_sum(expected_statement, &relations)
+        .map_err(RecursionProofError::Witness)?;
     if public_relation_sum != proof.interaction_claim.public_relation_sum {
         return Err(RecursionProofError::PublicRelationSumMismatch);
     }
@@ -1218,19 +1207,12 @@ mod tests {
     fn two_recursion_children_close_binary_witness_relations() {
         let fixture = binary_child_fixture();
         let _assembly_guard = crate::segment_leaf::tests::universal_assembly_guard();
-        let preprocessing =
-            preprocess_recursion(&fixture.profile).expect("universal preprocessing is valid");
-        let main = prepare_binary_node(
-            &fixture.profile,
-            &fixture.left,
-            &fixture.right,
-            &preprocessing.universal,
-        )
-        .expect("two authenticated children assemble one binary witness");
+        let main = prepare_binary_node(&fixture.profile, &fixture.left, &fixture.right)
+            .expect("two authenticated children assemble one binary witness");
         let mut channel = Poseidon2M31Channel::default();
         let relations = UniversalRelations::draw(&mut channel);
-        let witness = finish_prepared_witness(&preprocessing.universal, main, &relations)
-            .expect("binary witness relations close");
+        let witness =
+            finish_prepared_witness(main, &relations).expect("binary witness relations close");
         assert!(witness.global_relation_sum().is_zero());
     }
 
@@ -1250,7 +1232,8 @@ mod tests {
             .expect("the Merkle root table has an item column");
         let honest = columns[item].values.at(0);
         columns[item].values.set(0, honest + BaseField::one());
-        commit_fixed_columns(profile, universal, columns).expect("foreign columns commit")
+        drop(universal);
+        commit_fixed_columns(profile, columns).expect("foreign columns commit")
     }
 
     /// Whether a binary node over two padding children satisfies every
@@ -1265,8 +1248,8 @@ mod tests {
         let (left, right, _) = padding_pair(&profile, trusted_root(&trusted));
         let [left, right] = [left, right].map(|statement| {
             // `prove_empty_leaf` refuses columns that the statement does not name.
-            let main = prepare_empty_leaf(&profile, &statement, &children.universal)
-                .expect("padding statement prepares");
+            let main =
+                prepare_empty_leaf(&profile, &statement).expect("padding statement prepares");
             let proof =
                 prove_prepared(&profile, &children, statement, main).expect("padding leaf proves");
             crate::recursion_child::adapt_recursion_child(&profile, &proof)
@@ -1274,8 +1257,8 @@ mod tests {
         });
         drop(children);
         let relations = UniversalRelations::draw(&mut Poseidon2M31Channel::default());
-        let Ok(witness) = prepare_binary_node(&profile, &left, &right, &trusted.universal)
-            .and_then(|main| finish_prepared_witness(&trusted.universal, main, &relations))
+        let Ok(witness) = prepare_binary_node(&profile, &left, &right)
+            .and_then(|main| finish_prepared_witness(main, &relations))
         else {
             return false;
         };
@@ -1318,11 +1301,11 @@ mod tests {
         let mutated = mutated_left_child(fixture, mutation);
         let _assembly_guard = crate::segment_leaf::tests::universal_assembly_guard();
         let preprocessing =
-            preprocess_recursion(&fixture.profile).expect("universal preprocessing is valid");
+            UniversalPreprocessing::new(&fixture.profile).expect("assembly schedules");
         assert!(
             crate::universal_witness::validate_recursion_child_for_test(
                 &fixture.profile,
-                &preprocessing.universal,
+                &preprocessing,
                 &mutated,
             )
             .is_err()
