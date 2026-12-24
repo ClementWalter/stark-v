@@ -19,6 +19,11 @@ For the instruction groups below, each family name is the stem of a file in
 arithmetic, accesses, assertions and signed relation calls determine the row.
 The decoder selects a handler in [runner/src/ops](../crates/runner/src/ops).
 
+`dispatched_row_fetches_the_executed_opcode` executes every opcode, selects the
+expected family and compares the generated program lookup to the PC and opcode,
+including the COMMIT syscall. Its exhaustive match requires a case for each new
+opcode. `a_row_fetches_its_opcode` checks the AIR flags independently.
+
 | Runner adapter     | Family declarations                    |
 | ------------------ | -------------------------------------- |
 | `upper`            | `auipc`, `lui`                         |
@@ -41,6 +46,12 @@ membership and order. The tracer must also hold the detached permutation.
 `component_claim_positional_layout_round_trips` check this boundary.
 
 ### Trace tables and counter domains
+
+The verifier computes the image root without opening individual words. The
+runner opens each accessed word in both trees, including code reads.
+`an_unopened_word_counts_in_the_root` checks that opening a word preserves the
+digest. `opening_a_code_word_preserves_both_segment_boundaries` checks the
+change from an unopened word to a read in each of two later segments.
 
 The schema's `committed`, `derived`, `constraints` and `lookups` blocks for
 `commit`, `program`, `memory` and `merkle` feed

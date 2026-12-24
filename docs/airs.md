@@ -193,11 +193,14 @@ The AIR has no row for the last kind. It treats the other addresses as ordinary
 read-write memory. Instruction fetches use the separately committed program
 tree, so a store cannot change what executes.
 
-The initial memory tree holds every byte that the ELF loads, code included, and
-zero elsewhere. A guest can therefore read its own code, and an address that the
-ELF does not load reads as zero. The trees open the words of the read-write
-regions and every accessed word. The other words are part of both roots without
-a row of their own.
+The first segment's initial memory tree holds the ELF image, including code,
+with zeroes outside the image and in the words supplied by the host as public
+input. The public input includes its length word. Later segments carry these
+words in memory. Only the last segment's final tree zeroes public output words.
+
+The trees open the words of the read-write regions and every accessed word.
+Other words contribute to both roots without a row of their own. A guest can
+read its own code even if an earlier segment never opened it.
 
 In the program tree, an address without an instruction has zero leaves. No
 opcode has the number zero, so no row executes such an address.
