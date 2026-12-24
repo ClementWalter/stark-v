@@ -70,6 +70,22 @@ separately committed program.
 - [Hash precompiles](docs/precompiles.md) and the
   [output journal](docs/syscalls.md) describe the guest-facing proof paths.
 
+### Choosing the Stwo version
+
+`external/stwo` pins StarkWare's `dev` branch plus a few prover optimizations,
+kept on a branch of
+[a fork](https://github.com/ClementWalter/stwo/tree/stark-v/optimized). stark-v
+needs no change to run on StarkWare's own commit, and the proof bytes are the
+same:
+
+```bash
+uv run tools/stwo.py official   # StarkWare's Stwo
+uv run tools/stwo.py optimized  # the pinned version
+uv run tools/stwo.py status     # which one is checked out
+```
+
+CI runs the test suite on both.
+
 ## Usage
 
 ### Writing a Guest Program

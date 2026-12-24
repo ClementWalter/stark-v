@@ -1,6 +1,6 @@
 [submodule "external/stwo"]
 	path = external/stwo
-	url = https://github.com/starkware-libs/stwo.git
+	url = https://github.com/ClementWalter/stwo.git
 [submodule "leanvm/reference"]
 	path = leanvm/reference
 	url = https://github.com/leanEthereum/leanVM

@@ -240,3 +240,5 @@ words:
   - Xrow
   - zkdsl
   - zkvm
+  - cacheinfo
+  - gpgsign
