@@ -5,8 +5,10 @@
 //! that are not the permutation's, padding rows, and statements the witness does not match.
 
 use super::*;
-use crate::keccak::{Blocks, SLOTS};
-use isa::Program;
+
+mod proof;
+
+use proof::{Statement, prove_forged, verdict};
 use rstest::rstest;
 use soundness::Machine;
 use soundness::fixtures::{JUMP, MUL, SET, STATE, XOR, deref, keccak_run, repeated_run, run};
@@ -14,83 +16,7 @@ use soundness::forgeries::{false_flag, false_input_word, false_output_word, fals
 use soundness::keccak::read_address;
 use std::sync::LazyLock;
 use verifier::VerifierError::{self, *};
-use verifier::layout::{
-    BYTECODE_FINAL_COUNTERS, OP_DEREF, OP_JUMP, OP_KECCAK, OP_MUL, OP_SET, OP_XOR, Reduction, table_log_heights,
-};
-
-const LOG_INV_RATE: usize = 1;
-
-/// The witness whose columns are `columns`, in global order, a shared column that commits states left empty: they are
-/// built from `states`, what each table that permutes takes.
-fn witness_of(columns: Vec<Vec<u64>>, states: Vec<Vec<[u64; 25]>>, rows: [usize; tables::N_TABLES]) -> Witness {
-    let log_of = |column: usize| crate::log2_strict_usize(columns[column].len());
-    let (log_mem, log_bytecode) = (log_of(MEMORY_0), log_of(BYTECODE_FINAL_COUNTERS));
-    let layout = layout_of(log_bytecode, log_mem, rows);
-    let mut q = vec![F64::ZERO; layout.shape.committed_len()];
-    let mut place = |(reduction, inputs): (Reduction, Vec<[u64; 25]>)| {
-        let (start, _) = layout.window(reduction.carrier);
-        // SAFETY: `place` writes only words.
-        let window = unsafe { primitives::as_uninit_mut(&mut q[start..][..SLOTS << layout.taus[reduction.table]]) };
-        Blocks(inputs).place(rows[reduction.table], window)
-    };
-    let keccak_reductions = layout.reductions().into_iter().zip(states).map(&mut place).collect();
-    let mut virt = Vec::new();
-    for (column, words) in columns.into_iter().enumerate().filter(|(_, words)| !words.is_empty()) {
-        let values: Vec<F64> = words.into_iter().map(F64).collect();
-        match layout.values_at(column) {
-            Some(at) => q[at].copy_from_slice(&values),
-            None => virt.push((column, values)),
-        }
-    }
-    Witness {
-        q,
-        virt,
-        layout,
-        log_mem,
-        keccak_reductions,
-    }
-}
-
-/// What a proof claims: a program, seeding the transcript, and a public input.
-struct Statement {
-    program: Program,
-    public_input: [F192; 2],
-}
-
-impl Statement {
-    /// What `machine` executes: its stated program, and its first two cells.
-    fn of(machine: &Machine) -> Self {
-        Self {
-            program: machine.stated_program(),
-            public_input: [0, 1].map(|cell| from_scalar(machine.memory[cell])),
-        }
-    }
-
-    fn verdict(&self, proof: &[u8]) -> Option<VerifierError> {
-        verify(&self.program, &self.public_input, proof).err()
-    }
-}
-
-/// Prove `statement` from `machine`'s columns, `alter`ed first.
-fn prove_forged(machine: &Machine, statement: &Statement, alter: impl FnOnce(&mut [Vec<u64>])) -> Vec<u8> {
-    let mut columns = machine.columns();
-    alter(&mut columns);
-    let rows = machine.announced_rows().map(|rows| rows as usize);
-    let witness = witness_of(columns, vec![machine.keccak_inputs()], rows);
-    let ps = ProverState::new(
-        verifier::Digest(statement.program.bytecode().fiat_shamir_iv()).words(),
-        verifier::Digest(public_input_bytes(&statement.public_input)).words(),
-    );
-    let program = machine.stated_program();
-    let proved = prove_witness(ps, &program, witness, 0, 0, statement.public_input, LOG_INV_RATE);
-    proved.expect("a proof is made").0
-}
-
-/// The verifier's error on `machine` proved as it is.
-fn verdict(machine: &Machine) -> Option<VerifierError> {
-    let statement = Statement::of(machine);
-    statement.verdict(&prove_forged(machine, &statement, |_| {}))
-}
+use verifier::layout::{OP_DEREF, OP_JUMP, OP_KECCAK, OP_MUL, OP_SET, OP_XOR, table_log_heights};
 
 #[rstest]
 #[case::xor(run(XOR))]

@@ -57,7 +57,7 @@ MACHINE = f"{VERIFIER}/machine.rs"
 LAYOUT = f"{VERIFIER}/layout.rs"
 BYTECODE = f"{VERIFIER}/bytecode.rs"
 BUS = f"{VERIFIER}/bus.rs"
-KECCAK = f"{VERIFIER}/keccak.rs"
+REDUCTION = f"{VERIFIER}/keccak.rs"
 PROTOCOL = f"{VERIFIER}/lib.rs"
 PROVER = "leanvm/crates/lean_vm_core/src/cpu/mod.rs"
 
@@ -506,7 +506,7 @@ def words() -> Iterator[Mutation]:
     for index in range(36 + 27):
         batched = "add_word(weights, WINDOWS.get(table, w), scale);"
         dropped = f"let scale = if table == OP_KECCAK && w == {index} {{ E::ZERO }} else {{ scale }};"
-        edits = (Edit(KECCAK, batched, f"{dropped} {batched}"),)
+        edits = (Edit(REDUCTION, batched, f"{dropped} {batched}"),)
         word = index - 36
         if index < 36:
             name, owner = (

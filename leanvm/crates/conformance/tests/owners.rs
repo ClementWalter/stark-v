@@ -52,6 +52,10 @@ const OWNERS: &[(&str, &str)] = &[
         "Test verifier rejection of invalid inputs in a test-only CPU module",
     ),
     (
+        "lean_vm_core/src/cpu/forged/proof.rs",
+        "Prove a claimed execution of any declared machine, in that test module",
+    ),
+    (
         "lean_vm_core/src/cpu/layout.rs",
         "Instantiate the declared boundary blocks",
     ),
