@@ -746,6 +746,8 @@ mod activation_schedule {
             let total = limb[0] + limb[1];
             hint result = value * total;
             constrain result - value * total;
+            // The final factor vanishes, so only the cubic's own equality binds it.
+            constrain value * value * value * (value - 7);
             emit(row_mask) pass(result);
             return result;
         }
@@ -761,6 +763,50 @@ fn named_activation_computes_the_committed_hint() {
         value: 7,
     });
     assert_eq!(table.result[0], 35);
+}
+
+#[test]
+fn named_activation_materializes_the_cubic() {
+    check_named_product(false);
+}
+
+#[test]
+#[should_panic(expected = "row: #0, constraint #")]
+fn named_activation_binds_the_materialized_cubic() {
+    check_named_product(true);
+}
+
+fn check_named_product(change_cell: bool) {
+    use activation_schedule::{NamedRowActivation, NamedRowTable};
+    use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
+    use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
+
+    let mut table = NamedRowTable::new();
+    table.activate(NamedRowActivation {
+        limb: [2, 3],
+        value: 7,
+    });
+    if change_cell {
+        table.named_row_t0[0] += 1;
+    }
+    let trace = table.into_witness();
+    let log_size = trace[0].domain.log_size();
+    let fixed = vec![trace[0].clone()];
+    let relations = mixed_preprocessed_schedule::Relations::dummy();
+    let (interaction, sum) =
+        activation_schedule::gen_interaction_trace(&trace, &fixed, true, &relations);
+    let traces = TreeVec::new(vec![fixed, trace, interaction]);
+    let polys = traces.map_cols(|column| column.interpolate());
+    let eval = activation_schedule::eval(log_size, true, &relations);
+    assert_constraints_on_polys(
+        &polys,
+        CanonicCoset::new(log_size),
+        |row| {
+            eval.evaluate(row);
+        },
+        sum,
+    );
 }
 
 #[test]
