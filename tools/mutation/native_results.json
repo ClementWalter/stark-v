@@ -285,8 +285,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.shape.fixed_columns": {
-    "outcome": "not run",
-    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:another_fixed_table_size)$"
+    "outcome": "own assertion",
+    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:another_fixed_table_size)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.shape.config": {
     "outcome": "own assertion",
@@ -304,8 +305,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.shape.count.queried_trees": {
-    "outcome": "not run",
-    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:one_queried_tree_missing)$"
+    "outcome": "other verdict",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:one_queried_tree_missing)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.shape.count.decommitments": {
     "outcome": "other verdict",
@@ -323,8 +325,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.shape.empty_tree_witness": {
-    "outcome": "not run",
-    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:a_witness_for_an_empty_tree)$"
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:a_witness_for_an_empty_tree)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.shape.composition_domain": {
     "outcome": "own assertion",
@@ -347,8 +350,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.shape.fri.last_layer_length": {
-    "outcome": "not run",
-    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:overstated_last_layer)$"
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:overstated_last_layer)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.shape.fri.degree": {
     "outcome": "own assertion",
@@ -376,8 +380,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.shape.queried_values.count": {
-    "outcome": "not run",
-    "test": "an_opening_of_another_length_is_refused::case_\\d+_(?:one_query_value_missing|one_query_value_more)$"
+    "outcome": "other verdict",
+    "test": "an_opening_of_another_length_is_refused::case_\\d+_(?:one_query_value_missing|one_query_value_more)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.shape.queried_values.agree": {
     "outcome": "caught",
@@ -395,8 +400,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.shape.canonical_hashes.tree_witness": {
-    "outcome": "not run",
-    "test": "poseidon2_precompile::tests::a_hash_with_a_non_canonical_word_is_refused::case_\\d+_(?:tree_witness)$"
+    "outcome": "own assertion",
+    "test": "poseidon2_precompile::tests::a_hash_with_a_non_canonical_word_is_refused::case_\\d+_(?:tree_witness)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.shape.canonical_hashes.fri_commitment": {
     "outcome": "own assertion",
@@ -431,7 +437,7 @@
   "native.security.fold_step": {
     "outcome": "other verdict",
     "test": "tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)$",
-    "measured": "sources of the commit `b8ad4f472`"
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.security.last_layer": {
     "outcome": "other verdict",
@@ -694,80 +700,99 @@
     "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.late_input": {
-    "outcome": "not run",
-    "test": "a_partial_execution_is_rejected::case_\\d+_(?:late_input)$"
+    "outcome": "caught",
+    "test": "a_partial_execution_is_rejected::case_\\d+_(?:late_input)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.early_output": {
-    "outcome": "not run",
-    "test": "a_partial_execution_is_rejected::case_\\d+_(?:early_output)$"
+    "outcome": "caught",
+    "test": "a_partial_execution_is_rejected::case_\\d+_(?:early_output)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.output.call": {
-    "outcome": "not run",
-    "test": "a_partial_execution_is_rejected::case_\\d+_(?:missing_last)$"
+    "outcome": "own assertion",
+    "test": "a_partial_execution_is_rejected::case_\\d+_(?:missing_last)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.halted": {
-    "outcome": "not run",
-    "test": "a_run_stopped_before_the_flag_store_is_rejected$|a_final_pc_that_can_move_is_not_halted::"
+    "outcome": "caught",
+    "test": "a_run_stopped_before_the_flag_store_is_rejected$|a_final_pc_that_can_move_is_not_halted::",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.entry.program_root": {
-    "outcome": "not run",
-    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:program_root|missing_program_root)$"
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:program_root|missing_program_root)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.entry.initial_memory": {
-    "outcome": "not run",
-    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:initial_memory|missing_initial_memory)$"
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:initial_memory|missing_initial_memory)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.entry.initial_pc": {
-    "outcome": "not run",
-    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:initial_pc)$"
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:initial_pc)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.entry.registers": {
-    "outcome": "not run",
-    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:zero_register|register)$"
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:zero_register|register)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.entry.journal": {
-    "outcome": "not run",
-    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:journal)$"
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:journal)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.input.address": {
-    "outcome": "not run",
-    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:input_address)$"
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:input_address)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.input.length_word": {
-    "outcome": "not run",
-    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:no_length_word)$"
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:no_length_word)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.input.canonical": {
-    "outcome": "not run",
-    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:input_length|extra_input_word|input_tail|length_word)$"
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:input_length|extra_input_word|input_tail|length_word)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.input.capacity": {
-    "outcome": "not run",
-    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:input_beyond_buffer)$"
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:input_beyond_buffer)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.output.length_address": {
-    "outcome": "not run",
-    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:length_address)$"
+    "outcome": "caught",
+    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:length_address)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.output.data_address": {
-    "outcome": "not run",
-    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:data_address)$"
+    "outcome": "caught",
+    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:data_address)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.output.capacity": {
-    "outcome": "not run",
-    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:length_beyond_buffer)$"
+    "outcome": "survived",
+    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:length_beyond_buffer)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.output.length_word_address": {
-    "outcome": "not run",
-    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:length_word_address)$"
+    "outcome": "caught",
+    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:length_word_address)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.output.length_word_value": {
-    "outcome": "not run",
-    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:length|length_word)$"
+    "outcome": "caught",
+    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:length|length_word)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.output.data_words": {
-    "outcome": "not run",
-    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:missing_data_word|repeated_data_word|data_word_address)$"
+    "outcome": "caught",
+    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:missing_data_word|repeated_data_word|data_word_address)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "air.commit.selector_clock_gap": {
     "outcome": "not run",

@@ -1,5 +1,5 @@
 {
-  "hardware": "x86-64, 4 cores, 16 GB; an arm64 Apple laptop for the checks measured on the sources of `f9077ef63` and for the three that read the stored recursion proof (`public_sum`, `global_sum`, `interaction_pow`)",
+  "hardware": "x86-64, 4 cores, 16 GB; an arm64 Apple laptop, 12 cores, 64 GB, for the checks measured on the sources of `f9077ef63` and for the three that read the stored recursion proof (`public_sum`, `global_sum`, `interaction_pow`)",
   "runs": [
     {
       "commit": "b8ad4f472",

@@ -7539,9 +7539,9 @@ A native check is a line of Rust a verifier runs outside any AIR.
 `tools/mutate_native.py` removes one at a time in a copy of the repository and
 runs the tests that own it.
 
-Measured on x86-64, 4 cores, 16 GB; an arm64 Apple laptop for the checks
-measured on the sources of `f9077ef63` and for the three that read the stored
-recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
+Measured on x86-64, 4 cores, 16 GB; an arm64 Apple laptop, 12 cores, 64 GB, for
+the checks measured on the sources of `f9077ef63` and for the three that read
+the stored recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
 
 - sources of the commit `b8ad4f472`,
   `uv run tools/mutate_native.py --only REGEX --skip REGEX --shard i/n`: in 11
@@ -7567,7 +7567,7 @@ recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
 | ----------------- | -----: | -----: | ------------: | ------------: | -------: | ------: |
 | public            |     32 |     15 |            17 |             0 |        0 |       0 |
 | verifier          |     20 |      7 |            13 |             0 |        0 |       0 |
-| shape             |     32 |      3 |            17 |             5 |        1 |       6 |
+| shape             |     32 |      3 |            21 |             7 |        1 |       0 |
 | security          |      5 |      0 |             3 |             2 |        0 |       0 |
 | poseidon2         |      6 |      0 |             5 |             0 |        1 |       0 |
 | continuation      |      9 |      2 |             7 |             0 |        0 |       0 |
@@ -7575,27 +7575,26 @@ recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
 | root_execution    |      8 |      7 |             1 |             0 |        0 |       0 |
 | tree              |      3 |      0 |             3 |             0 |        0 |       0 |
 | recursive_proof   |     16 |      0 |            14 |             2 |        0 |       0 |
-| program           |     19 |      0 |             0 |             0 |        0 |      19 |
+| program           |     19 |     17 |             1 |             0 |        1 |       0 |
 | air (calibration) |     13 |      6 |             0 |             0 |        0 |       7 |
-| all               |    172 |     40 |            89 |             9 |        2 |      32 |
+| all               |    172 |     57 |            94 |            11 |        3 |       7 |
 
 - an earlier revision of the sources, based on the commit `a6fc9d724`; since
   then `public_checks.rs`, the file of these checks, changed only in where it
   takes the constant `WORD_BYTES` from: 32 checks (public)
-- sources of the commit `b8ad4f472`: 91 checks (verifier, shape, security,
+- sources of the commit `b8ad4f472`: 90 checks (verifier, shape, security,
   poseidon2, continuation, root, root_execution, tree, air (calibration))
-- sources of the commit `f9077ef63`: 8 checks (shape, recursive_proof)
+- sources of the commit `f9077ef63`: 34 checks (shape, security,
+  recursive_proof, program)
 - sources of the commit `c0d399296`: 9 checks (recursive_proof)
 
 ### Native checks that no test catches on an assertion
 
 - `native.shape.columns.tree_count`: other verdict; owned by
   `proof_shape::tests::committed_columns_match_the_components::case_\d+_(?:no_interaction_tree)`
-- `native.shape.fixed_columns`: not run; owned by
-  `a_claim_of_another_shape_is_refused::case_\d+_(?:another_fixed_table_size)`
 - `native.shape.count.sampled_trees`: other verdict; owned by
   `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_sampled_tree_missing)`
-- `native.shape.count.queried_trees`: not run; owned by
+- `native.shape.count.queried_trees`: other verdict; owned by
   `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_queried_tree_missing)`
 - `native.shape.count.decommitments`: other verdict; owned by
   `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_decommitment_missing)`
@@ -7603,17 +7602,11 @@ recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
   `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_composition_sample_missing)`
 - `native.shape.queried_columns`: other verdict; owned by
   `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_composition_query_missing|a_query_column_in_an_empty_tree)`
-- `native.shape.empty_tree_witness`: not run; owned by
-  `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:a_witness_for_an_empty_tree)`
-- `native.shape.fri.last_layer_length`: not run; owned by
-  `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:overstated_last_layer)`
 - `native.shape.pow`: survived; owned by
   `a_stark_nonce_without_work_is_refused`; STWO's own verification repeats the
   check, with the same error
-- `native.shape.queried_values.count`: not run; owned by
+- `native.shape.queried_values.count`: other verdict; owned by
   `an_opening_of_another_length_is_refused::case_\d+_(?:one_query_value_missing|one_query_value_more)`
-- `native.shape.canonical_hashes.tree_witness`: not run; owned by
-  `poseidon2_precompile::tests::a_hash_with_a_non_canonical_word_is_refused::case_\d+_(?:tree_witness)`
 - `native.security.fold_step`: other verdict; owned by
   `tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)`
 - `native.security.last_layer`: other verdict; owned by
@@ -7630,44 +7623,9 @@ recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
   noticed: without the check of the verifier the channel still stops the nonce,
   by a panic (`InvalidProofOfWork`) instead of a refusal. The check is what
   makes it an error and not a panic
-- `native.program.late_input`: not run; owned by
-  `a_partial_execution_is_rejected::case_\d+_(?:late_input)`
-- `native.program.early_output`: not run; owned by
-  `a_partial_execution_is_rejected::case_\d+_(?:early_output)`
-- `native.program.output.call`: not run; owned by
-  `a_partial_execution_is_rejected::case_\d+_(?:missing_last)`
-- `native.program.halted`: not run; owned by
-  `a_run_stopped_before_the_flag_store_is_rejected$|a_final_pc_that_can_move_is_not_halted::`
-- `native.program.entry.program_root`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:program_root|missing_program_root)`
-- `native.program.entry.initial_memory`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:initial_memory|missing_initial_memory)`
-- `native.program.entry.initial_pc`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:initial_pc)`
-- `native.program.entry.registers`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:zero_register|register)`
-- `native.program.entry.journal`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:journal)`
-- `native.program.input.address`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:input_address)`
-- `native.program.input.length_word`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:no_length_word)`
-- `native.program.input.canonical`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:input_length|extra_input_word|input_tail|length_word)`
-- `native.program.input.capacity`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:input_beyond_buffer)`
-- `native.program.output.length_address`: not run; owned by
-  `a_changed_output_field_is_rejected::case_\d+_(?:length_address)`
-- `native.program.output.data_address`: not run; owned by
-  `a_changed_output_field_is_rejected::case_\d+_(?:data_address)`
-- `native.program.output.capacity`: not run; owned by
-  `a_changed_output_field_is_rejected::case_\d+_(?:length_beyond_buffer)`
-- `native.program.output.length_word_address`: not run; owned by
-  `a_changed_output_field_is_rejected::case_\d+_(?:length_word_address)`
-- `native.program.output.length_word_value`: not run; owned by
-  `a_changed_output_field_is_rejected::case_\d+_(?:length|length_word)`
-- `native.program.output.data_words`: not run; owned by
-  `a_changed_output_field_is_rejected::case_\d+_(?:missing_data_word|repeated_data_word|data_word_address)`
+- `native.program.output.capacity`: survived; owned by
+  `a_changed_output_field_is_rejected::case_\d+_(?:length_beyond_buffer)`; the
+  case of its owner is refused by the next check
 - `air.commit.selector_clock_gap`: not run; owned by
   `test_full_proof_rejects_a_commit_selector_linked_to_itself`
 - `air.program.instruction_boundary`: not run; owned by
