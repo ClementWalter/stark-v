@@ -239,12 +239,19 @@ states it. The checks are in `layout.rs`, `bus.rs`, `keccak.rs` and
 
 - The declared lane count, `KECCAK_DEPTH` and slot count agree with the Keccak
   permutation in `hash.rs`, and `q_keccak` has a power of two of slots.
-- A column rides a shared column over its own table.
+- A column rides a shared column over its own table. Its slot must be in
+  bounds and belong to that column alone.
 - A table that has virtual columns permutes. The 25 columns it permutes are the
   first 25 slots of one shared column, in order, and no other column rides the
   slots of the committed states. That shared column has as many slots as
   `q_keccak`, and the table has KECCAK's least height.
 - No boundary runs over a table's rows.
+- Every virtual column is a word. Each bit window fits in its source and
+  destination. Each permuting table has a whole word for every output lane,
+  since the reduction uses the output weights for the committed middle state.
+- The stack opens at most `MAX_STACKED_CLAIMS` claims. The bound counts shared
+  boundary columns, nonvirtual table columns, one opening per permutation, the
+  public limbs and the out-of-domain evaluation.
 - Past the opcode, a coordinate of a table's bytecode tuple is a constant or a
   bare column, so that an operand slot of the program is one column.
 - A shared column named in a boundary has that boundary's rows, and the
@@ -255,17 +262,17 @@ states it. The checks are in `layout.rs`, `bus.rs`, `keccak.rs` and
 
 ## A second table that permutes
 
-The protocol code names KECCAK only where the reference's crates import it. Each
-table that permutes has its own Keccak reduction, in opcode order, and one ring
-switching map serves all their openings. With KECCAK alone the proof is the
-reference's, byte for byte.
+The verifier reduces permuting tables in opcode order. One ring switching
+map serves all their openings. The prover extends points of different heights
+with the bits of each carrier's offset in the stack. For a single carrier the
+prover passes its offset directly to the reference opener.
 
-`leanvm/two_carriers` is a workspace that checks this. Its crates are links to
-the ones above but for the declaration, where `SET` writes the permutation of
-its immediate from a shared column of its own, and for the proofs in
-`cpu/forged.rs`. A run is proved from a witness built by hand, since the
-executor has the pinned machine's semantics: it gives the permuted states of
-KECCAK alone, and `prove` panics on that machine.
+`leanvm/two_carriers` builds the same protocol code against another declaration.
+Its SET table permutes the immediate on a separate carrier. The table declares
+all output lanes, but its memory tuple takes only the first two, followed by
+the low half of the first input lane. The test builds the witness by hand in
+`cpu/forged.rs`. The pinned executor implements ordinary SET and cannot supply
+states for this second permutation.
 
 ## What the in-guest verifier reads
 
