@@ -324,6 +324,24 @@ def test_a_longer_recursion_search_that_was_cut_lifts_nothing(recursion, tmp_pat
     assert results["rules"]["add.c001"]["status"] == "undecided"
 
 
+def test_a_cut_on_another_unit_outlasts_a_longer_search_that_left_it(
+    recursion, tmp_path
+):
+    paths = []
+    for name, done, cut in (
+        ("first", "leaf/add", ["add"]),
+        ("second", "pair/add", ["add"]),
+        ("third", "leaf/add", []),
+    ):
+        found = {"add.c001": record("joint", "add.c000")}
+        report = {"done": [done], "attacked": ["add"], "cut": cut}
+        paths.append(tmp_path / f"{name}.json")
+        paths[-1].write_text(json.dumps(report | {"ledger": {"rules": found}}))
+    mutate.merge(recursion, paths[:1], paths[1:])
+    results = json.loads(recursion.results.read_text())
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
 def test_without_a_longer_search_the_time_limit_stands(merged):
     assert merged["rules"]["add.c001"]["status"] == "undecided"
 

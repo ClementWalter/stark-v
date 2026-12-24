@@ -462,16 +462,17 @@ def merge(
                 unit for shard in shards for unit in searched(machine, shard, name)
             }
             left = sorted(owed.get(name, set()) - ended)
+            stopped = any(name in shard["cut"] for shard in shards)
+            if stopped:
+                cut.add(name)
+                owed.setdefault(name, set()).update(ended)
             if left:
                 LOGGER.warning(
                     "the longer search of %s leaves out %s: its time limit stands",
                     name,
                     ", ".join(left),
                 )
-            elif any(name in shard["cut"] for shard in shards):
-                cut.add(name)
-                owed.setdefault(name, set()).update(ended)
-            else:
+            elif not stopped:
                 cut.discard(name)
     unknown = sorted(set(found) - set(rules))
     for rule in unknown:
