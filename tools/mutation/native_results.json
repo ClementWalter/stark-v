@@ -467,7 +467,7 @@
   "native.poseidon2.standalone_joint_pow": {
     "outcome": "own assertion",
     "test": "precompile::tests::test_(?:hash_)?binding_rejects_invalid_joint_interaction_pow$",
-    "measured": "sources of the commit `41f4811c4`"
+    "measured": "sources of the commit `fe80563b9`"
   },
   "native.poseidon2.bound_seed": {
     "outcome": "own assertion",
@@ -780,9 +780,9 @@
     "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.output.capacity": {
-    "outcome": "survived",
+    "outcome": "caught",
     "test": "an_output_fits_in_its_buffer::case_\\d+_(?:one_word_more)$",
-    "measured": "sources of the commit `f9077ef63`"
+    "measured": "sources of the commit `fe80563b9`"
   },
   "native.program.output.length_word_address": {
     "outcome": "caught",

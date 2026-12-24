@@ -7136,13 +7136,15 @@ three that read the stored recursion proof (`public_sum`, `global_sum`,
 - sources of the commit `f9077ef63`,
   `uv run tools/mutate_native.py --only REGEX`: the checks whose owner this
   commit adds or names
-- sources of the commit `41f4811c4`,
-  `uv run tools/mutate_native.py --only REGEX`: the joint nonce check of the
-  standalone entry point, with the assertion this commit gives its owners
+- sources of the commit `fe80563b9`,
+  `uv run tools/mutate_native.py --only 'standalone_joint_pow|output.capacity'`:
+  on x86-64: the joint nonce check of the standalone entry point and the
+  capacity of the output buffer, with the owners the three commits before this
+  one give them
 - sources of the commit `fe80563b9`,
   `uv run tools/mutate_native.py --only '^native\.recursive_proof\.stark$' --features parallel --timeout 14400`:
-  the check of the recursion STARK proof, with the owner this commit adds:
-  refused on its assertion in 91 s
+  on the laptop: the check of the recursion STARK proof, with the owner this
+  commit adds, refused on its assertion in 91 s
 
 The 43 checks measured on the laptop meet an earlier outcome of the same check
 25 times, in the first table or on x86-64: the two outcomes are equal all 25
@@ -7167,20 +7169,20 @@ times.
 | root_execution    |      8 |      7 |             1 |             0 |        0 |
 | tree              |      3 |      0 |             3 |             0 |        0 |
 | recursive_proof   |     17 |      0 |            15 |             2 |        0 |
-| program           |     19 |     17 |             1 |             0 |        1 |
+| program           |     19 |     18 |             1 |             0 |        0 |
 | air (calibration) |     13 |     12 |             1 |             0 |        0 |
-| all               |    173 |     63 |            97 |            11 |        2 |
+| all               |    173 |     64 |            97 |            11 |        1 |
 
 - an earlier revision of the sources, based on the commit `a6fc9d724`; since
   then `public_checks.rs`, the file of these checks, changed only in where it
   takes the constant `WORD_BYTES` from: 32 checks (public)
 - sources of the commit `b8ad4f472`: 89 checks (verifier, shape, security,
   poseidon2, continuation, root, root_execution, tree, air (calibration))
-- sources of the commit `f9077ef63`: 41 checks (shape, security,
+- sources of the commit `f9077ef63`: 40 checks (shape, security,
   recursive_proof, program, air (calibration))
-- sources of the commit `41f4811c4`: 1 check (poseidon2)
+- sources of the commit `fe80563b9`: 3 checks (poseidon2, recursive_proof,
+  program)
 - sources of the commit `c0d399296`: 9 checks (recursive_proof)
-- sources of the commit `fe80563b9`: 1 check (recursive_proof)
 
 ### Native checks that no test catches on an assertion
 
@@ -7220,11 +7222,6 @@ times.
   noticed: without the check of the verifier the channel still stops the nonce,
   by a panic (`InvalidProofOfWork`) instead of a refusal. The check is what
   makes it an error and not a panic
-- `native.program.output.capacity`: survived; owned by
-  `an_output_fits_in_its_buffer::case_\d+_(?:one_word_more)`; the outcome is the
-  one of its former owner, the case `length_beyond_buffer` of
-  `a_changed_output_field_is_rejected`, which the next check refuses; the owner
-  named here is not measured yet
 
 ### Notes on native checks that a test notices
 
