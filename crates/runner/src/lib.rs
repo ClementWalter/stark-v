@@ -417,9 +417,11 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
     Ok(segments)
 }
 
-/// Run an ELF program, splitting into segments of at most `segment_cycles`
-/// cycles each. With `segment_cycles = None` the whole execution is a single
-/// segment, identical to [`run_with_input`].
+/// Run an ELF program, closing a segment once its clock reaches
+/// `segment_cycles`. The first store into the output region also closes the
+/// open segment, whatever its clock. The segment that starts there runs to the
+/// halt, so it can exceed `segment_cycles`. With `segment_cycles = None` the
+/// whole execution is a single segment, identical to [`run_with_input`].
 ///
 /// A fixed cycle count is a coarse proxy for capacity: different opcode/lookup
 /// mixes fill the component tables at different rates, so prefer
