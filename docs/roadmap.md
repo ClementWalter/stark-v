@@ -2566,18 +2566,30 @@ the declarations. Native verifier checks have a separate inventory.
 
 The [coverage report](mutation-results.md) records the commands, outcomes and
 separate native checks. The inventories and per-rule results are in
-[`tools/mutation`](../tools/mutation). Both AIR runs used the sources at
-`b8ad4f472` on x86-64. The all-rules rows include the constraints.
+[`tools/mutation`](../tools/mutation). The first AIR runs used the sources at
+`b8ad4f472` on x86-64, the longer searches those at `fed0e9820` on an M2 Max.
+The all-rules rows include the constraints. When both outcomes apply, the report
+gives a false claim priority over a plain catch. This changes how the catches
+are split across categories, so individual category counts cannot be compared
+directly with the first report.
 
-| Scope                 | Listed | Time limit reached | Search completed without an example |
-| --------------------- | -----: | -----------------: | ----------------------------------: |
-| VM constraints        |    998 |                420 |                                  26 |
-| VM all rules          |  2,388 |                753 |                                 152 |
-| Recursion constraints |  1,176 |                345 |                                  20 |
-| Recursion all rules   |  3,551 |                478 |                                 665 |
+| Scope                 | Listed | Joint | Time limit reached | Search completed without a forgery |
+| --------------------- | -----: | ----: | -----------------: | ---------------------------------: |
+| VM constraints        |    998 |    91 |                302 |                                 84 |
+| VM all rules          |  2,388 |   162 |                478 |                                323 |
+| Recursion constraints |  1,176 |   465 |                  0 |                                100 |
+| Recursion all rules   |  3,551 |   740 |                  0 |                                809 |
 
-Both groups in the last two columns remain unresolved. Neither outcome
-establishes redundancy or a defect.
+"Joint" means that a forgery passes only when at least one other named rule is
+removed as well. Completing a search without finding a forgery establishes
+neither redundancy nor a defect.
+
+All 173 native checks ran. Only `native.shape.pow` went unnoticed because STWO
+repeats the same check. At `9157a1bcd`, `uv run tools/mutate.py --check`
+reported 955 open VM rules and 1,533 open recursion rules. These counts come
+from the check itself and cannot be obtained by adding the table columns. The
+command returned status 1 by design because some rules still lack an individual
+verdict.
 
 ### `REL-002` — 2026-12-24
 
@@ -2676,7 +2688,19 @@ x86-64. Both Clippy commands, `prek run --all-files --verbose` and the doctests
 passed on the same code. `f9077ef63` adds three tests to
 `crates/prover/tests/proof_shape.rs`.
 `cargo nextest run --release -p prover --test proof_shape` passed all 38 tests
-there. The full CI selection was not repeated at `f9077ef63`.
+there. On the published commit `fed0e9820`, hosted CI passed all 2,366 workspace
+tests selected by `cargo nextest run --release --workspace --profile ci` and all
+281 STWO tests selected by
+`cargo nextest run --release --locked --manifest-path external/stwo/Cargo.toml --target-dir target --package stwo --package stwo-constraint-framework --features prover`.
+
+At `fe80563b9`, both Clippy commands passed, as did the 43 tests selected by
+`cargo nextest run --release -p prover --lib --test program_binding -E 'test(precompile::) | test(an_output_fits) | test(a_changed_output)'`.
+
+The workspace command passed all 2,367 selected tests at `fe80563b9` on x86-64,
+in three partitions of 812, 789 and 766 tests.
+
+At `79d757368`, `cargo nextest run --release -p prover --test program_binding`
+passed all 90 tests, including the additional case.
 
 The propagation commands use
 `uv run tools/air_propagation.py MODE --stage STAGE` with `vm` or `recursion`
@@ -2745,9 +2769,6 @@ measurements follow the listed case order.
   frozen profile.
 - The proof-of-work check in `proof_shape.rs` has no independent test. STWO
   verification also rejects a changed nonce with the same error.
-- The proof-of-work check in `verify_joint_interaction` has no independent test.
-  Its tests accept any error, and a changed nonce also breaks the transcript
-  that follows. The segment verifier has its own check and test.
 - The runner's per-segment cost with the parallel prover has not been measured.
 - Rules without a demonstrated forgery stay open unless independently justified.
 - The heavy tests cover the measured code tree. Later code changes require their
