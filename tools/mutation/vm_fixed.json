@@ -1,0 +1,10 @@
+{
+  "branch_eq.c018": {
+    "with": ["branch_eq.c026"],
+    "test": "borrows_that_are_no_bits_break_only_their_two_bit_checks"
+  },
+  "branch_eq.c026": {
+    "with": ["branch_eq.c018"],
+    "test": "borrows_that_are_no_bits_break_only_their_two_bit_checks"
+  }
+}
