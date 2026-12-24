@@ -2784,7 +2784,7 @@ fn resolve_relations(
             return Err(syn::Error::new(
                 name.span(),
                 format!(
-                    "relation `{name}` has arity {expected}, got {} felts",
+                    "relation `{name}` has arity {expected}, got {}",
                     values.len()
                 ),
             ));
@@ -5175,6 +5175,65 @@ fn generate_harness(lowered: &[LoweredFn]) -> TokenStream2 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn registered_width(body: TokenStream2) -> syn::Result<usize> {
+        let input: AirFnsInput = syn::parse2(quote! {
+            max_degree: 3,
+            embedded: [],
+            embedded_component: true,
+            relation pair;
+            fn row(x, word: [felt; 2]) { #body return x; }
+        })?;
+        let function = lower_fn(
+            &input.fns[0],
+            input.max_degree,
+            &HashMap::new(),
+            &HashMap::new(),
+            LowerFnOptions {
+                materialize_rets: true,
+                fixed_params: &std::collections::HashSet::new(),
+                vm_access_enabled: false,
+                materialize_relation_args: true,
+            },
+        )?;
+        Ok(resolve_relations(input.relations, &[function])?[0].1)
+    }
+
+    #[test]
+    fn registered_relation_flattens_arrays_before_comparing_widths() {
+        let width = registered_width(quote! { emit pair(word); consume pair(x, x); });
+        assert_eq!(width.expect("matching widths"), 2);
+    }
+
+    #[test]
+    fn registered_relation_rejects_inconsistent_calls() {
+        let width = registered_width(quote! { emit pair(word); consume pair(x); });
+        assert_eq!(
+            width.unwrap_err().to_string(),
+            "relation `pair` has arity 2, got 1"
+        );
+    }
+
+    #[test]
+    fn registered_relation_needs_a_use() {
+        let width = registered_width(quote! {});
+        assert_eq!(
+            width.unwrap_err().to_string(),
+            "unused relation import `pair`"
+        );
+    }
+
+    #[test]
+    fn registered_relation_cannot_redeclare_its_width() {
+        let input = syn::parse2::<AirFnsInput>(quote! {
+            max_degree: 3,
+            embedded: [],
+            embedded_component: true,
+            relation pair(2);
+            fn row(x) { emit pair(x, x); return x; }
+        });
+        assert!(input.is_err_and(|e| e.to_string().contains("without a width")));
+    }
 
     /// Lowers one function whose row holds the given accesses.
     fn lower_accesses(body: TokenStream2) -> syn::Result<LoweredFn> {

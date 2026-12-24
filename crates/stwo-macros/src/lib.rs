@@ -287,6 +287,29 @@ pub fn relations(input: TokenStream) -> TokenStream {
 /// that would breach it are unrolled into committed intermediate columns,
 /// additive chains stay inline.
 ///
+/// The generated constant assertion checks the flattened tuple against the
+/// registry even when all calls in this block agree.
+///
+/// ```compile_fail,E0080
+/// # stwo_constraint_framework::relation!(Pair, 2);
+/// # #[derive(Clone)]
+/// # pub struct Registry { pub pair: Pair }
+/// # impl Registry { pub const fn arity(_: &str) -> usize { 2 } }
+/// stwo_macros::define_air_fns! {
+///     max_degree: 3,
+///     embedded: [],
+///     embedded_component: true,
+///     embedded_relations: crate::Registry,
+///     embedded_proof_kind: bool,
+///     relation pair;
+///     fn row(x) {
+///         emit pair(x);
+///         return x;
+///     }
+/// }
+/// # fn main() {}
+/// ```
+///
 /// # Example
 /// ```ignore
 /// define_air_fns! {
