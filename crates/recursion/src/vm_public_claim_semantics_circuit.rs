@@ -704,8 +704,8 @@ fn constrain_canonical_m31_u32(
     start: usize,
 ) -> Vec<Rec> {
     let bits = u32_bits(builder, gate, words, start);
-    constrain_zero(builder, gate, bits[31].clone());
-    reject_constant_bits(builder, gate, &bits, 0x7fff_ffff);
+    constrain_zero(builder, gate, bits[super::protocol::M31_BITS].clone());
+    reject_constant_bits(builder, gate, &bits, stwo::core::fields::m31::P);
     bits
 }
 

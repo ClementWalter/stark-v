@@ -14,8 +14,9 @@ use air::poseidon2::{RATE, T, poseidon2_permutation};
 use prover::poseidon2_channel::DRAW_TAG;
 use stwo::core::fields::m31::P as M31_MODULUS;
 use stwo::core::fields::qm31::SecureField;
+use stwo::core::poly::circle::{MAX_CIRCLE_DOMAIN_LOG_SIZE, MIN_CIRCLE_DOMAIN_LOG_SIZE};
 
-use super::protocol::CanonicalWords;
+use super::protocol::{CanonicalWords, MAX_POW_BITS};
 
 /// Monotonic coordinates at a boundary between transcript operations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -525,7 +526,7 @@ where
         &mut self,
         log_domain_size: u32,
     ) -> Result<[u32; N], B::Error> {
-        if !(1..=30).contains(&log_domain_size) {
+        if !(MIN_CIRCLE_DOMAIN_LOG_SIZE..=MAX_CIRCLE_DOMAIN_LOG_SIZE).contains(&log_domain_size) {
             return Err(TranscriptError::QueryLogSizeOutOfRange { log_domain_size }.into());
         }
         let query_mask = (1_u32 << log_domain_size) - 1;
@@ -557,7 +558,7 @@ where
         nonce: u64,
         bits: u32,
     ) -> Result<(), B::Error> {
-        if bits > 31 {
+        if bits > MAX_POW_BITS {
             return Err(TranscriptError::PowBitsOutOfRange { bits }.into());
         }
 
@@ -794,11 +795,14 @@ impl fmt::Display for TranscriptError {
             Self::HashIdOverflow => write!(formatter, "transcript hash session id overflowed"),
             Self::HashStepOverflow => write!(formatter, "transcript hash step overflowed"),
             Self::PowBitsOutOfRange { bits } => {
-                write!(formatter, "PoW bits {bits} exceed the M31 maximum 31")
+                write!(
+                    formatter,
+                    "PoW bits {bits} exceed the M31 maximum {MAX_POW_BITS}"
+                )
             }
             Self::QueryLogSizeOutOfRange { log_domain_size } => write!(
                 formatter,
-                "query log domain size {log_domain_size} is outside 1..=30"
+                "query log domain size {log_domain_size} is outside {MIN_CIRCLE_DOMAIN_LOG_SIZE}..={MAX_CIRCLE_DOMAIN_LOG_SIZE}"
             ),
             Self::TraceIndexOutOfRange { index } => {
                 write!(formatter, "transcript trace index {index} does not fit u32")
