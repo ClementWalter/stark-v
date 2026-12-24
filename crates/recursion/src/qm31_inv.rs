@@ -166,12 +166,15 @@ pub use component::air::{Component, Eval};
 /// Panics if `a` is zero (zero has no inverse).
 pub fn push_inv(table: &mut Qm31InvTable, a: QM31) -> QM31 {
     let inv = a.inverse();
-    let a = a.to_m31_array();
-    let limbs = inv.to_m31_array();
-    table.push(
-        a[0].0, a[1].0, a[2].0, a[3].0, limbs[0].0, limbs[1].0, limbs[2].0, limbs[3].0, 0, 0, 0, 0,
-        0,
-    );
+    table.activate(Qm31InvActivation {
+        a: a.to_m31_array().map(|word| word.0),
+        inv: inv.to_m31_array().map(|word| word.0),
+        circuit_id: 0,
+        node_id: 0,
+        lhs_id: 0,
+        uses: 0,
+        in_circuit: 0,
+    });
     inv
 }
 
@@ -243,24 +246,8 @@ mod tests {
         let mut rng = SmallRng::seed_from_u64(1);
         let mut table = Qm31InvTable::new();
         let a = random_nonzero_qm31(&mut rng);
-        let a_limbs = a.to_m31_array();
-        let inv = a.inverse().to_m31_array();
-        // Corrupt one inverse limb.
-        table.push(
-            a_limbs[0].0,
-            a_limbs[1].0,
-            a_limbs[2].0,
-            a_limbs[3].0,
-            inv[0].0 + 1,
-            inv[1].0,
-            inv[2].0,
-            inv[3].0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        );
+        push_inv(&mut table, a);
+        table.inv_0[0] += 1;
         assert_table_satisfies_constraints(table);
     }
 

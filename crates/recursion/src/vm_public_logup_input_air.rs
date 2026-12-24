@@ -406,7 +406,7 @@ pub fn push_vm_public_logup_inputs(
                 node_id: binding.node_id,
             });
         }
-        table.push(expected);
+        table.activate(VmPublicLogupInputActivation { value: expected });
     }
     Ok(())
 }

@@ -245,12 +245,28 @@ mod tests {
         );
     }
 
+    fn addition(result: u32, uses: u32) -> LinearOpsActivation {
+        LinearOpsActivation {
+            circuit_id: 1,
+            node_id: 2,
+            is_add: 1,
+            is_sub: 0,
+            is_neg: 0,
+            lhs_id: 3,
+            rhs_id: 4,
+            lhs: [5, 0, 0, 0],
+            rhs: [7, 0, 0, 0],
+            out: [result, 0, 0, 0],
+            uses,
+        }
+    }
+
     #[test]
     #[should_panic]
     fn test_linear_ops_constraints_reject_wrong_addition_result() {
         let mut table = LinearOpsTable::new();
         // An enabled addition row cannot claim an output unrelated to its inputs.
-        table.push(1, 2, 1, 0, 0, 3, 4, 5, 0, 0, 0, 7, 0, 0, 0, 13, 0, 0, 0, 1);
+        table.activate(addition(13, 1));
         assert_table_satisfies_constraints(
             table,
             vec![LinearOpsScheduleRow {
@@ -270,8 +286,7 @@ mod tests {
     #[should_panic]
     fn test_linear_ops_constraints_reject_an_emission_on_a_disabled_row() {
         let mut table = LinearOpsTable::new();
-        table.push(1, 2, 1, 0, 0, 3, 4, 5, 0, 0, 0, 7, 0, 0, 0, 12, 0, 0, 0, 1);
-        table.enabler[0] = 0;
+        table.activate_if(false, addition(12, 1));
         table.is_add[0] = 0;
         table.out_0[0] = 0;
         assert_table_satisfies_constraints(table, Vec::new());
@@ -280,8 +295,7 @@ mod tests {
     #[test]
     fn test_linear_ops_constraints_accept_a_disabled_row_without_emission() {
         let mut table = LinearOpsTable::new();
-        table.push(1, 2, 1, 0, 0, 3, 4, 5, 0, 0, 0, 7, 0, 0, 0, 12, 0, 0, 0, 0);
-        table.enabler[0] = 0;
+        table.activate_if(false, addition(12, 0));
         table.is_add[0] = 0;
         table.out_0[0] = 0;
         assert_table_satisfies_constraints(table, Vec::new());

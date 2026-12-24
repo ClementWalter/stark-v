@@ -443,7 +443,7 @@ pub fn push_vm_public_logup_control(
             ),
             (BinderKind::None, _) | (_, None) => (0, 0),
         };
-        table.push(value_a, value_b);
+        table.activate(VmPublicLogupControlActivation { value_a, value_b });
     }
     Ok(())
 }

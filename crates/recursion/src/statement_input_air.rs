@@ -332,7 +332,7 @@ pub fn push_statement_inputs(
         } else {
             0
         };
-        table.push(value);
+        table.activate(StatementInputActivation { value });
     }
     Ok(())
 }

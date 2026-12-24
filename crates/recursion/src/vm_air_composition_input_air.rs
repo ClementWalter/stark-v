@@ -975,7 +975,7 @@ pub fn push_segment_air_composition_inputs(
     }
     for row in &preprocessed.rows {
         let Some(source) = row.source else {
-            table.push(0);
+            table.activate(VmAirCompositionInputActivation { value: 0 });
             continue;
         };
         let value = values
@@ -983,7 +983,7 @@ pub fn push_segment_air_composition_inputs(
             .ok_or(VmAirCompositionInputError::InputCoordinateMismatch {
                 node_id: row.fixed.node_id,
             })?;
-        table.push(value);
+        table.activate(VmAirCompositionInputActivation { value });
     }
     if !values.is_empty() {
         return Err(VmAirCompositionInputError::InputCountMismatch {

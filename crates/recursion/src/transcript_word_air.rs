@@ -358,7 +358,7 @@ pub fn push_transcript_words(
         } else {
             0
         };
-        table.push(value);
+        table.activate(TranscriptWordActivation { value });
     }
     Ok(())
 }

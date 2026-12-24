@@ -105,53 +105,25 @@ pub fn push_path_step(
     let parent: [u32; 8] = out[..8]
         .try_into()
         .expect("Poseidon2 digest has eight words");
-    table.push(
+    table.activate(MerklePathActivation {
         tree_id,
         depth,
         index,
-        step.direction,
-        is_leaf as u32,
-        left[0],
-        left[1],
-        left[2],
-        left[3],
-        left[4],
-        left[5],
-        left[6],
-        left[7],
-        right[0],
-        right[1],
-        right[2],
-        right[3],
-        right[4],
-        right[5],
-        right[6],
-        right[7],
-        parent[0],
-        parent[1],
-        parent[2],
-        parent[3],
-        parent[4],
-        parent[5],
-        parent[6],
-        parent[7],
-        out[8],
-        out[9],
-        out[10],
-        out[11],
-        out[12],
-        out[13],
-        out[14],
-        out[15],
-        child[0],
-        child[1],
-        child[2],
-        child[3],
-        child[4],
-        child[5],
-        child[6],
-        child[7],
-    );
+        direction: step.direction,
+        is_leaf: u32::from(is_leaf),
+        left,
+        right,
+        parent,
+        output_8: out[8],
+        output_9: out[9],
+        output_10: out[10],
+        output_11: out[11],
+        output_12: out[12],
+        output_13: out[13],
+        output_14: out[14],
+        output_15: out[15],
+        child,
+    });
     parent
 }
 
@@ -194,14 +166,25 @@ mod tests {
     fn test_merkle_path_constraints_reject_child_from_wrong_branch() {
         let mut table = MerklePathTable::new();
         // Direction zero selects the left digest, so a different child is invalid.
-        table.push(
-            1, 0, 0, 0, 1, // Path coordinates and flags.
-            1, 0, 0, 0, 0, 0, 0, 0, // Left digest.
-            0, 0, 0, 0, 0, 0, 0, 0, // Right digest.
-            0, 0, 0, 0, 0, 0, 0, 0, // Parent digest.
-            0, 0, 0, 0, 0, 0, 0, 0, // Unused Poseidon2 output half.
-            2, 0, 0, 0, 0, 0, 0, 0, // Claimed child digest.
-        );
+        table.activate(MerklePathActivation {
+            tree_id: 1,
+            depth: 0,
+            index: 0,
+            direction: 0,
+            is_leaf: 1,
+            left: [1, 0, 0, 0, 0, 0, 0, 0],
+            right: Default::default(),
+            parent: Default::default(),
+            output_8: 0,
+            output_9: 0,
+            output_10: 0,
+            output_11: 0,
+            output_12: 0,
+            output_13: 0,
+            output_14: 0,
+            output_15: 0,
+            child: [2, 0, 0, 0, 0, 0, 0, 0],
+        });
         assert_table_satisfies_constraints(table);
     }
 }

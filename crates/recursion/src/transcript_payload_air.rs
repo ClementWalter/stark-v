@@ -811,7 +811,7 @@ pub fn push_transcript_payloads(
         } else {
             0
         };
-        table.push(value);
+        table.activate(TranscriptPayloadActivation { value });
     }
     Ok(())
 }

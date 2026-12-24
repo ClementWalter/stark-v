@@ -228,7 +228,7 @@ pub fn push_vm_public_claim_semantics_inputs(
                 node_id: binding.node_id,
             });
         }
-        table.push(expected);
+        table.activate(VmPublicClaimSemanticsInputActivation { value: expected });
     }
     Ok(())
 }

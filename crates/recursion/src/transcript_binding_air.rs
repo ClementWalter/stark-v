@@ -432,10 +432,7 @@ pub fn push_call_bindings(
             ([0; RATE], [air::digest::M31Word::ZERO; RATE])
         };
         let output = output.map(air::digest::M31Word::as_u32);
-        table.push(
-            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            output[0], output[1], output[2], output[3], output[4], output[5], output[6], output[7],
-        );
+        table.activate(TranscriptCallBindingActivation { chunk, output });
     }
     Ok(())
 }

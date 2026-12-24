@@ -253,7 +253,7 @@ pub fn push_pcs_deep_inputs(
         references,
         witnesses,
         proof_kind,
-        |value| table.push(value),
+        |value| table.activate(PcsDeepInputActivation { value }),
     )
 }
 

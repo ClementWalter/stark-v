@@ -290,7 +290,11 @@ pub fn push_statement_semantics_inputs(
         } else {
             (0, 0)
         };
-        table.push(value, low_byte, high_byte);
+        table.activate(StatementSemanticsInputActivation {
+            value,
+            low_byte,
+            high_byte,
+        });
     }
     Ok(())
 }

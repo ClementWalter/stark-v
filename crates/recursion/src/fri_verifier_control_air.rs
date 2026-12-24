@@ -404,7 +404,7 @@ pub fn push_fri_verifier_control(
         } else {
             (0, 0)
         };
-        table.push(position, offset);
+        table.activate(FriVerifierControlActivation { position, offset });
     }
     Ok(())
 }

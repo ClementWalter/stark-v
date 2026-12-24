@@ -262,7 +262,11 @@ pub fn push_vm_public_claim_word_inputs(
         } else {
             (0, 0)
         };
-        table.push(word.as_u32(), low_byte, high_byte);
+        table.activate(VmPublicClaimInputActivation {
+            value: word.as_u32(),
+            low_byte,
+            high_byte,
+        });
     }
     Ok(())
 }

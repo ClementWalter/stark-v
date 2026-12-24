@@ -327,7 +327,7 @@ pub fn push_fri_verifier_inputs(
         references,
         witnesses,
         proof_kind,
-        |value| table.push(value),
+        |value| table.activate(FriVerifierInputActivation { value }),
     )
 }
 
