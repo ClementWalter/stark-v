@@ -1,9 +1,10 @@
 //! Fixed columns prepared for another protocol or another geometry are refused,
-//! and so is a proof over fixed columns that the verifier did not build.
+//! and so is every claim that a check before the transcript compares.
 
 use air::digest::{IoDigest, ProgramDigest};
 use prover::poseidon2_channel::Poseidon2M31Hash;
 use rstest::rstest;
+use stwo::core::fields::m31::P;
 use stwo::core::fri::{FriLayerProof, FriLayerProofAux, FriProof, FriProofAux};
 use stwo::core::pcs::quotients::CommitmentSchemeProof;
 use stwo::core::poly::line::LinePoly;
@@ -42,16 +43,28 @@ fn the_frozen_preprocessing_is_accepted() {
     assert_eq!(verdict_after(|_| ()), Ok(()));
 }
 
-/// A padding claim that names the trusted root, over a proof that commits to
-/// `fixed_root`. The verifier compares the roots before it reads the rest.
-fn is_refused_for_its_fixed_columns(fixed_root: fn(Poseidon2M31Hash) -> Poseidon2M31Hash) -> bool {
-    let profile = frozen_protocol_profile().expect("frozen profile is valid");
-    let preprocessing = RecursionPreprocessing::without_fixed_columns(&profile);
-    let protocol = profile.manifest().protocol_id();
-    let trusted = preprocessing.root().expect("the root is canonical");
+/// What the verifier is asked, and the proof it is given. Nothing is proved: the
+/// verifier reads the STARK part only after the checks tested here.
+struct Attempt {
+    trusted: RecursionPreprocessedRoot,
+    expected_protocol: ProtocolId,
+    expected_statement: SpanStatement,
+    proof: RecursionProof,
+}
+
+impl Attempt {
+    /// The verifier and the prover agree on another statement.
+    fn state(&mut self, statement: SpanStatement) {
+        self.expected_statement = statement;
+        self.proof.statement = statement;
+    }
+}
+
+/// The padding leaf of a job of three segments.
+fn padding(protocol: ProtocolId, root: RecursionPreprocessedRoot, program: u16) -> SpanStatement {
     let complete = CompleteExecutionStatement::new(
         protocol,
-        ProgramDigest::from(digest(2)),
+        ProgramDigest::from(digest(program)),
         state(0),
         state(3),
         IoDigest::from(digest(3)),
@@ -59,9 +72,18 @@ fn is_refused_for_its_fixed_columns(fixed_root: fn(Poseidon2M31Hash) -> Poseidon
         12,
     )
     .expect("fixture execution is nonempty");
-    let job = JobContext::new(complete, 3, trusted).expect("fixture job has three segments");
-    let statement = SpanStatement::empty_leaf(job, 3).expect("slot three is canonical padding");
+    let job = JobContext::new(complete, 3, root).expect("fixture job has three segments");
+    SpanStatement::empty_leaf(job, 3).expect("slot three is canonical padding")
+}
 
+/// A proof whose claims all agree with the verifier, over an empty STARK proof.
+fn claims_that_agree(
+    profile: &FrozenProtocolProfile,
+    preprocessing: &RecursionPreprocessing,
+) -> Attempt {
+    let protocol = profile.manifest().protocol_id();
+    let trusted = preprocessing.root().expect("the root is canonical");
+    let statement = padding(protocol, trusted, 2);
     let opening = || MerkleDecommitmentLifted {
         hash_witness: Vec::new(),
     };
@@ -69,7 +91,7 @@ fn is_refused_for_its_fixed_columns(fixed_root: fn(Poseidon2M31Hash) -> Poseidon
         all_node_values: Vec::new(),
     };
     let hash = Poseidon2M31Hash([1; 8]);
-    let fixed = fixed_root(preprocessing.committed.commitment.root());
+    let fixed = preprocessing.committed.commitment.root();
     let proof = RecursionProof {
         protocol,
         statement,
@@ -112,19 +134,121 @@ fn is_refused_for_its_fixed_columns(fixed_root: fn(Poseidon2M31Hash) -> Poseidon
         },
         interaction_pow: 0,
     };
-    matches!(
-        verify_recursion_proof(&profile, &preprocessing, protocol, &statement, proof),
-        Err(RecursionProofError::PreprocessingCommitmentMismatch)
-    )
+    Attempt {
+        trusted,
+        expected_protocol: protocol,
+        expected_statement: statement,
+        proof,
+    }
 }
 
-/// The statement alone does not show which fixed columns a proof uses.
+/// Why the verifier refuses the claims after `change`.
+fn refusal_after(change: fn(&mut Attempt)) -> String {
+    let profile = frozen_protocol_profile().expect("frozen profile is valid");
+    let preprocessing = RecursionPreprocessing::without_fixed_columns(&profile);
+    let mut attempt = claims_that_agree(&profile, &preprocessing);
+    change(&mut attempt);
+    verify_recursion_proof(
+        &profile,
+        &preprocessing,
+        attempt.expected_protocol,
+        &attempt.expected_statement,
+        attempt.proof,
+    )
+    .expect_err("an empty STARK proof is never accepted")
+    .to_string()
+}
+
+const fn not_canonical(field: &'static str) -> RecursionProofError {
+    RecursionProofError::Shape(ProofShapeError::NonCanonical { field })
+}
+
+/// Claims that agree pass every comparison: the first refusal is the proof of work.
+#[test]
+fn claims_that_agree_reach_the_proof_of_work() {
+    assert_eq!(
+        refusal_after(|_| ()),
+        RecursionProofError::InteractionPow.to_string()
+    );
+}
+
+/// Each case breaks one check, and the refusal names that check.
 #[rstest]
-#[case::trusted(|root| root, false)]
-#[case::foreign(|_| Poseidon2M31Hash([7; 8]), true)]
-fn a_proof_over_other_fixed_columns_is_refused(
-    #[case] fixed_root: fn(Poseidon2M31Hash) -> Poseidon2M31Hash,
-    #[case] refused: bool,
+#[case::protocol_asked_for(
+    |attempt: &mut Attempt| {
+        let foreign = ProtocolId::from(digest(90));
+        attempt.expected_protocol = foreign;
+        attempt.proof.protocol = foreign;
+        attempt.state(padding(foreign, attempt.trusted, 2));
+    },
+    RecursionProofError::ProtocolMismatch
+)]
+#[case::protocol_claimed(
+    |attempt: &mut Attempt| attempt.proof.protocol = ProtocolId::from(digest(90)),
+    RecursionProofError::ProtocolMismatch
+)]
+#[case::protocol_of_the_statement(
+    |attempt: &mut Attempt| {
+        attempt.state(padding(ProtocolId::from(digest(90)), attempt.trusted, 2));
+    },
+    RecursionProofError::StatementProtocolMismatch
+)]
+#[case::statement(
+    |attempt: &mut Attempt| {
+        attempt.proof.statement = padding(attempt.expected_protocol, attempt.trusted, 5);
+    },
+    RecursionProofError::StatementMismatch
+)]
+#[case::recursion_root(
+    |attempt: &mut Attempt| {
+        let foreign = RecursionPreprocessedRoot::from(digest(91));
+        attempt.state(padding(attempt.expected_protocol, foreign, 2));
+    },
+    RecursionProofError::RecursionRootMismatch
+)]
+#[case::proof_kind(
+    |attempt: &mut Attempt| {
+        attempt.proof.component_claim.proof_kind = ProofKind::SegmentLeaf;
+    },
+    RecursionProofError::ProofKindMismatch
+)]
+#[case::component_sizes(
+    |attempt: &mut Attempt| attempt.proof.component_claim.log_sizes.control += 1,
+    RecursionProofError::ComponentLogSizesMismatch
+)]
+#[case::interaction_sizes(
+    |attempt: &mut Attempt| attempt.proof.interaction_claim.log_sizes[0] += 1,
+    RecursionProofError::InteractionLogSizesMismatch
+)]
+#[case::pcs_config(
+    |attempt: &mut Attempt| attempt.proof.stark_proof.0.config.pow_bits += 1,
+    RecursionProofError::PcsConfigMismatch
+)]
+#[case::commitment_count(
+    |attempt: &mut Attempt| {
+        attempt.proof.stark_proof.0.commitments.pop();
+    },
+    RecursionProofError::CommitmentCountMismatch
+)]
+#[case::hash_words(
+    |attempt: &mut Attempt| attempt.proof.stark_proof.0.commitments[1].0[0] = P,
+    not_canonical("hashes")
+)]
+#[case::claimed_sum_words(
+    |attempt: &mut Attempt| {
+        attempt.proof.interaction_claim.claimed_sums.control.0.0.0 = P;
+    },
+    not_canonical("claimed sums")
+)]
+#[case::fixed_columns(
+    |attempt: &mut Attempt| {
+        attempt.proof.stark_proof.0.commitments[0] = Poseidon2M31Hash([7; 8]);
+    },
+    RecursionProofError::PreprocessingCommitmentMismatch
+)]
+fn a_claim_is_refused_by_the_check_it_breaks(
+    #[case] change: fn(&mut Attempt),
+    #[case] expected: RecursionProofError,
 ) {
-    assert_eq!(is_refused_for_its_fixed_columns(fixed_root), refused);
+    assert_eq!(refusal_after(change), expected.to_string());
 }

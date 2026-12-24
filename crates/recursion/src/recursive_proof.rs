@@ -1182,14 +1182,16 @@ mod tests {
 
         let mut claimed_sum = proof.clone();
         claimed_sum.interaction_claim.claimed_sums.control += SecureField::one();
-        let claimed_sum_rejected =
-            verify_recursion_proof(&profile, &preprocessing, protocol, &statement, claimed_sum)
-                .is_err();
+        let claimed_sum_rejected = matches!(
+            verify_recursion_proof(&profile, &preprocessing, protocol, &statement, claimed_sum),
+            Err(RecursionProofError::GlobalRelationSum)
+        );
         let mut public_sum = proof.clone();
         public_sum.interaction_claim.public_relation_sum += SecureField::one();
-        let public_sum_rejected =
-            verify_recursion_proof(&profile, &preprocessing, protocol, &statement, public_sum)
-                .is_err();
+        let public_sum_rejected = matches!(
+            verify_recursion_proof(&profile, &preprocessing, protocol, &statement, public_sum),
+            Err(RecursionProofError::PublicRelationSumMismatch)
+        );
 
         let mut pcs_config = proof.clone();
         pcs_config.stark_proof.0.config.pow_bits += 1;
@@ -1198,14 +1200,16 @@ mod tests {
                 .is_err();
         let mut interaction_pow = proof.clone();
         interaction_pow.interaction_pow = interaction_pow.interaction_pow.wrapping_add(1);
-        let interaction_pow_rejected = verify_recursion_proof(
-            &profile,
-            &preprocessing,
-            protocol,
-            &statement,
-            interaction_pow,
-        )
-        .is_err();
+        let interaction_pow_rejected = matches!(
+            verify_recursion_proof(
+                &profile,
+                &preprocessing,
+                protocol,
+                &statement,
+                interaction_pow
+            ),
+            Err(RecursionProofError::InteractionPow)
+        );
         let mut commitment_count = proof.clone();
         commitment_count.stark_proof.0.commitments.pop();
         let commitment_count_rejected = verify_recursion_proof(

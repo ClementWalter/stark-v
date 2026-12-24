@@ -196,6 +196,8 @@ SUITES = {
     "recursive_proof": Suite(
         "recursion", ("--lib",), (EMPTY_PROOF,), threads=1, broken=r"left: \[false"
     ),
+    # The claims compared before the transcript: no proof is made.
+    "recursive_claims": Suite("recursion", ("--lib",), ("preprocessing_tests::",)),
     "air_trees": Suite(
         "prover", tuple(part for name in FORGED for part in ("--test", name))
     ),
@@ -1129,24 +1131,19 @@ def tree() -> Iterator[Mutation]:
     )
 
 
-def flag(index: int) -> str:
-    """The honest proof still verifies and the forgery of this index is accepted, in
-    the verdicts that EMPTY_PROOF compares at once."""
-    return rf"left: \[true(?:, (?:true|false)){{{index - 1}}}, false"
-
-
 def recursive_proof() -> Iterator[Mutation]:
     scope = "pub fn verify_recursion_proof("
     protocol = "if expected_protocol != preprocessing.protocol || proof.protocol != expected_protocol {"
     total = "        .is_zero()\n    {\n        return Err(RecursionProofError::GlobalRelationSum);"
     hashes = "    check_canonical_hashes(&proof.stark_proof).map_err(RecursionProofError::Shape)?;\n"
-    for name, edit, accepted in (
+    claims = "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks"
+    for name, edit, claim in (
         (
             "protocol.expected",
             Edit(
                 RECURSIVE, protocol, "if proof.protocol != expected_protocol {", scope
             ),
-            1,
+            "protocol_asked_for",
         ),
         (
             "protocol.claimed",
@@ -1156,14 +1153,13 @@ def recursive_proof() -> Iterator[Mutation]:
                 "if expected_protocol != preprocessing.protocol {",
                 scope,
             ),
-            2,
+            "protocol_claimed",
         ),
         (
             "statement",
             never(RECURSIVE, "expected_statement != &proof.statement", scope),
-            4,
+            "statement",
         ),
-        # The verdicts of these three pin an error: they do not show an acceptance.
         (
             "recursion_root",
             drop(
@@ -1171,20 +1167,20 @@ def recursive_proof() -> Iterator[Mutation]:
                 "    check_recursion_root(preprocessing, expected_statement)?;\n",
                 scope,
             ),
-            0,
+            "recursion_root",
         ),
-        ("canonical_hashes", drop(RECURSIVE, hashes, scope), 0),
+        ("canonical_hashes", drop(RECURSIVE, hashes, scope), "hash_words"),
         (
             "canonical_sums",
             never(RECURSIVE, "!sums.into_iter().all(is_canonical)", scope),
-            0,
+            "claimed_sum_words",
         ),
         (
             "proof_kind",
             never(
                 RECURSIVE, "proof.component_claim.proof_kind != expected_kind", scope
             ),
-            6,
+            "proof_kind",
         ),
         (
             "component_sizes",
@@ -1193,7 +1189,7 @@ def recursive_proof() -> Iterator[Mutation]:
                 "proof.component_claim.log_sizes != preprocessing.component_log_sizes",
                 scope,
             ),
-            8,
+            "component_sizes",
         ),
         (
             "interaction_sizes",
@@ -1202,12 +1198,12 @@ def recursive_proof() -> Iterator[Mutation]:
                 "proof.interaction_claim.log_sizes != preprocessing.column_log_sizes[2]",
                 scope,
             ),
-            9,
+            "interaction_sizes",
         ),
         (
             "pcs_config",
             never(RECURSIVE, "proof.stark_proof.config != config", scope),
-            12,
+            "pcs_config",
         ),
         (
             "commitment_count",
@@ -1216,7 +1212,7 @@ def recursive_proof() -> Iterator[Mutation]:
                 "proof.stark_proof.commitments.len() != crate::kernel::COMMITMENT_TREE_COUNT",
                 scope,
             ),
-            14,
+            "commitment_count",
         ),
         (
             "preprocessing_commitment",
@@ -1225,7 +1221,7 @@ def recursive_proof() -> Iterator[Mutation]:
                 "proof.stark_proof.commitments[0] != preprocessing.committed.commitment.root()",
                 scope,
             ),
-            15,
+            "fixed_columns",
         ),
         (
             "interaction_pow",
@@ -1234,7 +1230,7 @@ def recursive_proof() -> Iterator[Mutation]:
                 "!channel.verify_pow_nonce(interaction_pow_bits, proof.interaction_pow)",
                 scope,
             ),
-            13,
+            "",
         ),
         (
             "public_sum",
@@ -1243,7 +1239,7 @@ def recursive_proof() -> Iterator[Mutation]:
                 "public_relation_sum != proof.interaction_claim.public_relation_sum",
                 scope,
             ),
-            11,
+            "",
         ),
         (
             "global_sum",
@@ -1253,15 +1249,14 @@ def recursive_proof() -> Iterator[Mutation]:
                 total.replace("\n    {", "\n        && false\n    {"),
                 scope,
             ),
-            10,
+            "",
         ),
     ):
         yield Mutation(
             f"native.recursive_proof.{name}",
             (edit,),
-            f"{EMPTY_PROOF}$",
-            "recursive_proof",
-            shown=flag(accepted) if accepted else "",
+            case(claims, claim) if claim else f"{EMPTY_PROOF}$",
+            "recursive_claims" if claim else "recursive_proof",
         )
     yield Mutation(
         "native.recursive_proof.statement_protocol",
@@ -1272,10 +1267,8 @@ def recursive_proof() -> Iterator[Mutation]:
                 scope,
             ),
         ),
-        None,
-        "recursive_proof",
-        note="a statement whose complete execution names another protocol than "
-        "the expected one, which the preprocessing also names",
+        case(claims, "protocol_of_the_statement"),
+        "recursive_claims",
     )
 
 
