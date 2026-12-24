@@ -54,12 +54,14 @@ impl IoEntries {
             return self.input_len == 0;
         };
         // Number of bytes used in the last word.
-        let tail = length % 4;
+        let tail = length % air::WORD_BYTES;
         let padding = match data.last() {
             Some(last) if tail != 0 => last >> (8 * tail),
             _ => 0,
         };
-        length == self.input_len && data.len() == length.div_ceil(4) as usize && padding == 0
+        length == self.input_len
+            && data.len() == length.div_ceil(air::WORD_BYTES) as usize
+            && padding == 0
     }
 }
 
@@ -117,7 +119,7 @@ impl PublicData {
         let output_data_end = run_result
             .output_data_addr
             .wrapping_add(run_result.output_len);
-        let output_len_word_addr = run_result.output_len_addr & !3;
+        let output_len_word_addr = air::word_base(run_result.output_len_addr);
         let mut output_words = Vec::new();
         for word in &run_result.output_words {
             if let Some(&clock) = tracer.mem_clock.get(&word.addr) {
@@ -325,6 +327,51 @@ mod tests {
                 output_words: vec![],
             },
         }
+    }
+
+    #[test]
+    fn native_claim_transcript_follows_the_commitment_order() {
+        use crate::components::{COMPONENT_COUNT, Claim, ClaimedSum};
+        use crate::poseidon2_channel::Poseidon2M31Channel;
+        use crate::prover::{NativeVmClaimTranscript, bind_vm_interaction, bind_vm_main};
+
+        let public = empty_public_data();
+        let claim = Claim::from_component_log_sizes([8; COMPONENT_COUNT]);
+        let interaction = crate::InteractionClaim {
+            claimed_sum: ClaimedSum::from_component_values([QM31::zero(); COMPONENT_COUNT]),
+            shared_relation_sum: QM31::zero(),
+            log_sizes: vec![8],
+        };
+        // Distinct markers make the order observable without building trees.
+        let mut expected = Poseidon2M31Channel::default();
+        public.mix_into(&mut expected);
+        expected.mix_u64(1);
+        expected.mix_u64(2);
+        claim.mix_into(&mut expected);
+        interaction.mix_into(&mut expected);
+        expected.mix_u64(3);
+
+        let mut actual = Poseidon2M31Channel::default();
+        bind_vm_main(
+            &NativeVmClaimTranscript,
+            &mut actual,
+            &public,
+            &claim,
+            &mut (),
+            |(), channel| channel.mix_u64(1),
+            |(), channel| channel.mix_u64(2),
+        )
+        .expect("native claim encoding is infallible");
+        bind_vm_interaction(
+            &NativeVmClaimTranscript,
+            &mut actual,
+            &interaction,
+            |channel| {
+                channel.mix_u64(3);
+            },
+        )
+        .expect("native interaction encoding is infallible");
+        assert_eq!(actual.digest(), expected.digest());
     }
 
     fn output_clock_run_result(with_output_len_clock: bool) -> RunResult {

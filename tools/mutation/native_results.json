@@ -1,0 +1,867 @@
+{
+  "native.public.canonical.initial_pc": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::an_alias_of_a_field_element_is_rejected::case_\\d+_(?:initial_pc)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.canonical.final_pc": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::an_alias_of_a_field_element_is_rejected::case_\\d+_(?:final_pc)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.canonical.clock": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::an_alias_of_a_field_element_is_rejected::case_\\d+_(?:clock)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.canonical.journal_count": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::an_alias_of_a_field_element_is_rejected::case_\\d+_(?:journal_count)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.canonical.journal_timestamp": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::an_alias_of_a_field_element_is_rejected::case_\\d+_(?:journal_timestamp)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.canonical.register_timestamp": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::an_alias_of_a_field_element_is_rejected::case_\\d+_(?:register_timestamp)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.canonical.program_root": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::an_alias_of_a_field_element_is_rejected::case_\\d+_(?:program_root)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.canonical.initial_root": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::an_alias_of_a_field_element_is_rejected::case_\\d+_(?:initial_root)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.canonical.final_root": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::an_alias_of_a_field_element_is_rejected::case_\\d+_(?:final_root)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.canonical.initial_journal": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::an_alias_of_a_field_element_is_rejected::case_\\d+_(?:initial_journal)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.canonical.final_journal": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::an_alias_of_a_field_element_is_rejected::case_\\d+_(?:final_journal)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.canonical.output_timestamp": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::an_alias_of_a_field_element_is_rejected::case_\\d+_(?:output_timestamp)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.missing_root.program": {
+    "outcome": "caught",
+    "test": "public_checks::tests::a_missing_root_is_rejected::case_\\d+_(?:program)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.missing_root.initial_memory": {
+    "outcome": "caught",
+    "test": "public_checks::tests::a_missing_root_is_rejected::case_\\d+_(?:initial_memory)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.missing_root.final_memory": {
+    "outcome": "caught",
+    "test": "public_checks::tests::a_missing_root_is_rejected::case_\\d+_(?:final_memory)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.canonical.call": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::an_alias_of_a_field_element_is_rejected::|public_checks::tests::a_missing_root_is_rejected::",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.io_layout.call": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::another_io_layout_is_rejected::",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.output.call": {
+    "outcome": "caught",
+    "test": "public_checks::tests::malformed_output_words_are_rejected::",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.final_pc": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::a_final_pc_past_the_limit_is_rejected::",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.x0.initial": {
+    "outcome": "caught",
+    "test": "public_checks::tests::a_nonzero_x0_is_rejected::case_\\d+_(?:initial)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.x0.final": {
+    "outcome": "caught",
+    "test": "public_checks::tests::a_nonzero_x0_is_rejected::case_\\d+_(?:at_exit)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.late_access.registers": {
+    "outcome": "caught",
+    "test": "public_checks::tests::an_access_after_the_last_cycle_is_rejected::case_\\d+_(?:register)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.late_access.outputs": {
+    "outcome": "caught",
+    "test": "public_checks::tests::an_access_after_the_last_cycle_is_rejected::case_\\d+_(?:output)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.io_layout.ordered": {
+    "outcome": "caught",
+    "test": "public_checks::tests::another_io_layout_is_rejected::case_\\d+_(?:input_overlaps_the_output_length|input_after_the_output)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.io_layout.aligned": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::another_io_layout_is_rejected::case_\\d+_(?:misaligned_input|misaligned_output)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.io_layout.in_range": {
+    "outcome": "own assertion",
+    "test": "public_checks::tests::another_io_layout_is_rejected::case_\\d+_(?:output_past_the_address_limit)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.io_layout.data_follows_length": {
+    "outcome": "caught",
+    "test": "public_checks::tests::another_io_layout_is_rejected::case_\\d+_(?:gap_before_the_output_data)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.input_canonical": {
+    "outcome": "caught",
+    "test": "public_checks::tests::an_input_length_other_than_the_length_word_is_rejected$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.output.length_word": {
+    "outcome": "caught",
+    "test": "public_checks::tests::malformed_output_words_are_rejected::case_\\d+_(?:length_word_disagrees)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.output.no_words": {
+    "outcome": "caught",
+    "test": "public_checks::tests::malformed_output_words_are_rejected::case_\\d+_(?:length_without_words)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.output.count": {
+    "outcome": "caught",
+    "test": "public_checks::tests::malformed_output_words_are_rejected::case_\\d+_(?:missing_data_word)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.public.output.contiguous": {
+    "outcome": "caught",
+    "test": "public_checks::tests::malformed_output_words_are_rejected::case_\\d+_(?:repeated_address|aliased_address)$",
+    "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
+  },
+  "native.verifier.clock.segment": {
+    "outcome": "caught",
+    "test": "verifier::tests::clock_range_rejects::case_\\d+_(?:segment_too_long)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.clock.rows": {
+    "outcome": "caught",
+    "test": "verifier::tests::clock_range_rejects::case_\\d+_(?:rows_reach_the_field)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.clock.overflow": {
+    "outcome": "caught",
+    "test": "verifier::tests::clock_range_rejects::case_\\d+_(?:log_size_overflows)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.terms.bound": {
+    "outcome": "own assertion",
+    "test": "verifier::tests::a_relation_with_as_many_terms_as_the_field_order_is_refused$|verifier::tests::a_tree_table_at_the_domain_limit_is_refused::|verifier::tests::terms_outside_the_vm_tables_count::",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.terms.public": {
+    "outcome": "caught",
+    "test": "verifier::tests::terms_outside_the_vm_tables_count::case_\\d+_(?:public_terms)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.terms.poseidon2": {
+    "outcome": "caught",
+    "test": "verifier::tests::terms_outside_the_vm_tables_count::case_\\d+_(?:poseidon2_table|poseidon2_size_overflows)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.terms.vm_tables": {
+    "outcome": "own assertion",
+    "test": "verifier::tests::a_relation_with_as_many_terms_as_the_field_order_is_refused$|verifier::tests::a_tree_table_at_the_domain_limit_is_refused::",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.terms.size_overflow": {
+    "outcome": "caught",
+    "test": "verifier::tests::terms_outside_the_vm_tables_count::case_\\d+_(?:poseidon2_size_overflows)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.clock.call": {
+    "outcome": "own assertion",
+    "test": "the_verifier_bounds_the_segment_clock$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.public_data.call": {
+    "outcome": "own assertion",
+    "test": "the_verifier_checks_public_data::",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.claim.component_sums": {
+    "outcome": "own assertion",
+    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:non_canonical_component_sum)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.claim.shared_sum": {
+    "outcome": "own assertion",
+    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:non_canonical_sum)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.claim.fixed_columns": {
+    "outcome": "own assertion",
+    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:another_fixed_table_size)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.claim.interaction_sizes": {
+    "outcome": "own assertion",
+    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:no_interaction_sizes|one_interaction_size_missing|one_interaction_size_more|another_interaction_size)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.vm_stark": {
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:configuration|one_commitment_more|one_decommitment_missing|one_sampled_tree_missing|one_queried_tree_missing|one_composition_sample_missing|one_composition_query_missing|one_point_missing|two_coefficients|overstated_last_layer|non_canonical_sample|non_canonical_query|non_canonical_fri_value)$|an_opening_of_another_length_is_refused::",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.lookup_total": {
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_(?:register_read|final_register|committed_word|commit_selector|load_linked)",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.preprocessing_root": {
+    "outcome": "own assertion",
+    "test": "test_verify_rejects_mismatched_preprocessing_commitment$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.terms.call": {
+    "outcome": "own assertion",
+    "test": "a_claim_with_as_many_terms_as_the_field_order_is_refused$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.shared_sum_claim": {
+    "outcome": "own assertion",
+    "test": "another_shared_sum_than_the_one_of_the_tables_is_refused$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.verifier.joint_pow": {
+    "outcome": "own assertion",
+    "test": "a_joint_nonce_without_work_is_refused$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.trace_size.empty": {
+    "outcome": "own assertion",
+    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:empty_poseidon2_trace)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.trace_size.huge": {
+    "outcome": "own assertion",
+    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:huge_poseidon2_trace)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.columns.fixed": {
+    "outcome": "caught",
+    "test": "proof_shape::tests::committed_columns_match_the_components::case_\\d+_(?:a_smaller_fixed_column)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.columns.tree_count": {
+    "outcome": "other verdict",
+    "test": "proof_shape::tests::committed_columns_match_the_components::case_\\d+_(?:no_interaction_tree)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.columns.sizes": {
+    "outcome": "caught",
+    "test": "proof_shape::tests::committed_columns_match_the_components::case_\\d+_(?:a_larger_main_column|one_main_column_missing)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.fixed_columns": {
+    "outcome": "own assertion",
+    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:another_fixed_table_size)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.shape.config": {
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:configuration)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.count.commitments": {
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:one_commitment_more)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.count.sampled_trees": {
+    "outcome": "other verdict",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:one_sampled_tree_missing)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.count.queried_trees": {
+    "outcome": "other verdict",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:one_queried_tree_missing)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.shape.count.decommitments": {
+    "outcome": "other verdict",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:one_decommitment_missing)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.sampled_columns": {
+    "outcome": "other verdict",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:one_composition_sample_missing)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.queried_columns": {
+    "outcome": "other verdict",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:one_composition_query_missing|a_query_column_in_an_empty_tree)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.empty_tree_witness": {
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:a_witness_for_an_empty_tree)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.shape.composition_domain": {
+    "outcome": "own assertion",
+    "test": "poseidon2_precompile::tests::a_table_that_no_domain_or_fold_fits_is_refused::case_\\d+_(?:composition_past_the_largest_domain)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.samples": {
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:one_point_missing)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.fri.layers": {
+    "outcome": "own assertion",
+    "test": "an_opening_of_another_length_is_refused::case_\\d+_(?:one_layer_missing)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.fri.last_layer_count": {
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:two_coefficients)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.fri.last_layer_length": {
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:overstated_last_layer)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.shape.fri.degree": {
+    "outcome": "own assertion",
+    "test": "poseidon2_precompile::tests::a_table_that_no_domain_or_fold_fits_is_refused::case_\\d+_(?:trace_below_one_fold)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.canonical.samples": {
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:non_canonical_sample)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.canonical.queries": {
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:non_canonical_query)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.canonical.fri": {
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:non_canonical_fri_value)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.pow": {
+    "outcome": "survived",
+    "test": "a_stark_nonce_without_work_is_refused$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.queried_values.count": {
+    "outcome": "other verdict",
+    "test": "an_opening_of_another_length_is_refused::case_\\d+_(?:one_query_value_missing|one_query_value_more)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.shape.queried_values.agree": {
+    "outcome": "caught",
+    "test": "proof_shape::tests::queries_at_one_position_agree::case_\\d+_(?:different)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.canonical_hashes.call": {
+    "outcome": "own assertion",
+    "test": "poseidon2_precompile::tests::a_hash_with_a_non_canonical_word_is_refused::",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.canonical_hashes.commitments": {
+    "outcome": "own assertion",
+    "test": "poseidon2_precompile::tests::a_hash_with_a_non_canonical_word_is_refused::case_\\d+_(?:commitment)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.canonical_hashes.tree_witness": {
+    "outcome": "own assertion",
+    "test": "poseidon2_precompile::tests::a_hash_with_a_non_canonical_word_is_refused::case_\\d+_(?:tree_witness)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.shape.canonical_hashes.fri_commitment": {
+    "outcome": "own assertion",
+    "test": "poseidon2_precompile::tests::a_hash_with_a_non_canonical_word_is_refused::case_\\d+_(?:fri_commitment)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.canonical_hashes.fri_witness": {
+    "outcome": "own assertion",
+    "test": "poseidon2_precompile::tests::a_hash_with_a_non_canonical_word_is_refused::case_\\d+_(?:fri_witness)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.shape.stwo_verify": {
+    "outcome": "own assertion",
+    "test": "value_outside_its_commitment_is_refused",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.security.pow_bits": {
+    "outcome": "own assertion",
+    "test": "tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.security.log_blowup": {
+    "outcome": "own assertion",
+    "test": "tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.security.query_count": {
+    "outcome": "own assertion",
+    "test": "tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.security.fold_step": {
+    "outcome": "other verdict",
+    "test": "tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.security.last_layer": {
+    "outcome": "other verdict",
+    "test": "tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.poseidon2.trace_size.call": {
+    "outcome": "own assertion",
+    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:empty_poseidon2_trace|huge_poseidon2_trace)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.poseidon2.canonical_sum": {
+    "outcome": "own assertion",
+    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:non_canonical_poseidon2_sum)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.poseidon2.interaction_sizes": {
+    "outcome": "own assertion",
+    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:no_poseidon2_interaction_sizes|one_poseidon2_interaction_size_missing)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.poseidon2.stark": {
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:a_query_column_in_an_empty_tree|a_witness_for_an_empty_tree)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.poseidon2.standalone_joint_pow": {
+    "outcome": "own assertion",
+    "test": "precompile::tests::test_(?:hash_)?binding_rejects_invalid_joint_interaction_pow$",
+    "measured": "sources of the commit `fe80563b9`"
+  },
+  "native.poseidon2.bound_seed": {
+    "outcome": "own assertion",
+    "test": "poseidon2_precompile::tests::a_joint_transcript_over_another_seed_is_refused$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.continuation.empty_chain": {
+    "outcome": "own assertion",
+    "test": "tests::empty_chain_is_rejected$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.continuation.boundary.pc": {
+    "outcome": "own assertion",
+    "test": "tests::program_counter_mismatch_is_rejected$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.continuation.boundary.registers": {
+    "outcome": "own assertion",
+    "test": "tests::register_mismatch_is_rejected$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.continuation.boundary.memory_root": {
+    "outcome": "own assertion",
+    "test": "tests::memory_root_mismatch_is_rejected$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.continuation.boundary.journal": {
+    "outcome": "own assertion",
+    "test": "tests::public_io_state_mismatch_is_rejected$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.continuation.boundary.program_root": {
+    "outcome": "own assertion",
+    "test": "tests::program_root_mismatch_is_rejected$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.continuation.each_proof": {
+    "outcome": "own assertion",
+    "test": "continuation_rejects_(?:a_missing_poseidon2_tuple_set|an_extra_poseidon2_tuple)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.continuation.chain.call": {
+    "outcome": "caught",
+    "test": "segments_in_another_order_are_rejected$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.continuation.execution.proofs": {
+    "outcome": "caught",
+    "test": "an_execution_with_an_invalid_proof_is_rejected$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root.expected.protocol": {
+    "outcome": "own assertion",
+    "test": "root::tests::every_changed_application_field_is_rejected::case_\\d+_(?:protocol)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root.expected.program": {
+    "outcome": "own assertion",
+    "test": "root::tests::every_changed_application_field_is_rejected::case_\\d+_(?:program)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root.expected.initial_state": {
+    "outcome": "own assertion",
+    "test": "root::tests::every_changed_application_field_is_rejected::case_\\d+_(?:initial_state)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root.expected.final_state": {
+    "outcome": "own assertion",
+    "test": "root::tests::every_changed_application_field_is_rejected::case_\\d+_(?:final_state)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root.expected.public_input": {
+    "outcome": "own assertion",
+    "test": "root::tests::every_changed_application_field_is_rejected::case_\\d+_(?:public_input)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root.expected.public_output": {
+    "outcome": "own assertion",
+    "test": "root::tests::every_changed_application_field_is_rejected::case_\\d+_(?:public_output)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root.expected.total_cycles": {
+    "outcome": "own assertion",
+    "test": "root::tests::every_changed_application_field_is_rejected::case_\\d+_(?:total_cycles)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root.expected.call": {
+    "outcome": "own assertion",
+    "test": "root_refusal_tests::a_root_of_another_execution_than_expected_is_refused$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root.proof": {
+    "outcome": "own assertion",
+    "test": "root_refusal_tests::a_root_without_its_proof_is_refused$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root_execution.input_shape": {
+    "outcome": "caught",
+    "test": "root_execution::tests::a_root_over_malformed_input_words_is_rejected::",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root_execution.output_shape": {
+    "outcome": "caught",
+    "test": "root_execution::tests::a_root_over_malformed_output_words_is_rejected::",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root_execution.program": {
+    "outcome": "caught",
+    "test": "root_execution::tests::a_root_of_another_execution_is_rejected::case_\\d+_(?:program)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root_execution.initial_state": {
+    "outcome": "caught",
+    "test": "root_execution::tests::a_root_of_another_execution_is_rejected::case_\\d+_(?:initial_memory|initial_pc)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root_execution.public_input": {
+    "outcome": "caught",
+    "test": "root_execution::tests::a_root_of_another_execution_is_rejected::case_\\d+_(?:input)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root_execution.public_output": {
+    "outcome": "caught",
+    "test": "root_execution::tests::a_root_of_another_execution_is_rejected::case_\\d+_(?:output)$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root_execution.protocol": {
+    "outcome": "caught",
+    "test": "root_execution::tests::a_root_of_another_protocol_is_rejected$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.root_execution.root.call": {
+    "outcome": "own assertion",
+    "test": "root_refusal_tests::an_execution_without_its_root_proof_is_refused$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.tree.empty_run": {
+    "outcome": "own assertion",
+    "test": "tree::tests::tree_plan_rejects_an_empty_run$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.tree.leaf_count": {
+    "outcome": "own assertion",
+    "test": "root_refusal_tests::a_tree_with_a_leaf_missing_is_refused$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.tree.leaf": {
+    "outcome": "own assertion",
+    "test": "root_refusal_tests::a_tree_over_another_leaf_is_refused::",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "native.recursive_proof.protocol.expected": {
+    "outcome": "own assertion",
+    "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:protocol_asked_for)$",
+    "measured": "sources of the commit `c0d399296`"
+  },
+  "native.recursive_proof.protocol.claimed": {
+    "outcome": "own assertion",
+    "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:protocol_claimed)$",
+    "measured": "sources of the commit `c0d399296`"
+  },
+  "native.recursive_proof.statement": {
+    "outcome": "own assertion",
+    "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:statement)$",
+    "measured": "sources of the commit `c0d399296`"
+  },
+  "native.recursive_proof.recursion_root": {
+    "outcome": "own assertion",
+    "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:recursion_root)$",
+    "measured": "sources of the commit `c0d399296`"
+  },
+  "native.recursive_proof.canonical_hashes": {
+    "outcome": "other verdict",
+    "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:hash_words)$",
+    "measured": "sources of the commit `c0d399296`"
+  },
+  "native.recursive_proof.canonical_sums": {
+    "outcome": "own assertion",
+    "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:claimed_sum_words)$",
+    "measured": "sources of the commit `c0d399296`"
+  },
+  "native.recursive_proof.proof_kind": {
+    "outcome": "own assertion",
+    "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:proof_kind)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.recursive_proof.component_sizes": {
+    "outcome": "own assertion",
+    "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:component_sizes)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.recursive_proof.interaction_sizes": {
+    "outcome": "own assertion",
+    "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:interaction_sizes)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.recursive_proof.pcs_config": {
+    "outcome": "own assertion",
+    "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:pcs_config)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.recursive_proof.commitment_count": {
+    "outcome": "own assertion",
+    "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:commitment_count)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.recursive_proof.preprocessing_commitment": {
+    "outcome": "own assertion",
+    "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:fixed_columns)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.recursive_proof.interaction_pow": {
+    "outcome": "other verdict",
+    "test": "recursive_proof::tests::empty_proof_binds_every_public_claim_and_stark_region$",
+    "measured": "sources of the commit `c0d399296`"
+  },
+  "native.recursive_proof.public_sum": {
+    "outcome": "own assertion",
+    "test": "recursive_proof::tests::empty_proof_binds_every_public_claim_and_stark_region$",
+    "measured": "sources of the commit `c0d399296`"
+  },
+  "native.recursive_proof.global_sum": {
+    "outcome": "own assertion",
+    "test": "recursive_proof::tests::empty_proof_binds_every_public_claim_and_stark_region$",
+    "measured": "sources of the commit `c0d399296`"
+  },
+  "native.recursive_proof.statement_protocol": {
+    "outcome": "own assertion",
+    "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:protocol_of_the_statement)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.recursive_proof.stark": {
+    "outcome": "own assertion",
+    "test": "recursive_proof::tests::an_opened_value_outside_its_commitment_is_refused$",
+    "measured": "sources of the commit `fe80563b9`"
+  },
+  "native.program.late_input": {
+    "outcome": "caught",
+    "test": "a_partial_execution_is_rejected::case_\\d+_(?:late_input)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.early_output": {
+    "outcome": "caught",
+    "test": "a_partial_execution_is_rejected::case_\\d+_(?:early_output)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.output.call": {
+    "outcome": "own assertion",
+    "test": "a_partial_execution_is_rejected::case_\\d+_(?:missing_last)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.halted": {
+    "outcome": "caught",
+    "test": "a_run_stopped_before_the_flag_store_is_rejected$|a_final_pc_that_can_move_is_not_halted::",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.entry.program_root": {
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:program_root|missing_program_root)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.entry.initial_memory": {
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:initial_memory|missing_initial_memory)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.entry.initial_pc": {
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:initial_pc)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.entry.registers": {
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:zero_register|register)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.entry.journal": {
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:journal)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.input.address": {
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:input_address)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.input.length_word": {
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:no_length_word)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.input.canonical": {
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:input_length|extra_input_word|input_tail|length_word)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.input.capacity": {
+    "outcome": "caught",
+    "test": "a_changed_entry_field_is_rejected::case_\\d+_(?:input_beyond_buffer)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.output.length_address": {
+    "outcome": "caught",
+    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:length_address)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.output.data_address": {
+    "outcome": "caught",
+    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:data_address)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.output.capacity": {
+    "outcome": "caught",
+    "test": "an_output_fits_in_its_buffer::case_\\d+_(?:one_word_more)$",
+    "measured": "sources of the commit `fe80563b9`"
+  },
+  "native.program.output.length_word_address": {
+    "outcome": "caught",
+    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:length_word_address)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.output.length_word_value": {
+    "outcome": "caught",
+    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:length|length_word)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "native.program.output.data_words": {
+    "outcome": "caught",
+    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:missing_data_word|repeated_data_word|data_word_address)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "air.commit.selector_clock_gap": {
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_commit_selector_linked_to_itself$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "air.commit.argument_clock_gap": {
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_committed_word_the_register_never_held$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "air.program.instruction_boundary": {
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_program_row_between_two_instructions$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "air.program.multiplicity_needs_enabler": {
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_program_word_emitted_by_a_disabled_row$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "air.memory.role_enables": {
+    "outcome": "own assertion",
+    "test": "test_full_proof_rejects_(?:a_final_word_consumed_by_a_disabled_row|a_second_word_under_a_public_input_word_closed_by_a_disabled_row)$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "air.memory.multiplicity_follows_role": {
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_zero_word_emitted_by_its_final_row$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "air.memory.public_word_leaf_0": {
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_nonzero_leaf_under_a_public_(?:output|input)_word$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "air.memory.initial_clock_zero": {
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_an_initial_memory_word_dated_after_the_start$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "air.clock_update.start_high_bound": {
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_register_read_closed_by_wrapping_clock_gaps$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "air.binary_u32.add_carry_is_a_bit": {
+    "outcome": "caught",
+    "test": "a_sum_off_by_one$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "air.base_alu_imm.rs1_clock_gap": {
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_register_read_linked_to_itself$",
+    "measured": "sources of the commit `f9077ef63`"
+  },
+  "air.base_alu_imm.rd_clock_gap": {
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_final_register_that_omits_its_last_write$",
+    "measured": "sources of the commit `b8ad4f472`"
+  },
+  "air.load_store.source_clock_gap": {
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_load_linked_to_itself$",
+    "measured": "sources of the commit `f9077ef63`"
+  }
+}

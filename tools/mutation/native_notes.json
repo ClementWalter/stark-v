@@ -1,0 +1,8 @@
+{
+  "air.memory.role_enables": "of its two forged proofs the verifier accepts one without the rule; the other is still refused, by lookups that do not cancel",
+  "native.recursive_proof.interaction_pow": "noticed: without the check of the verifier the channel still stops the nonce, by a panic (`InvalidProofOfWork`) instead of a refusal. The check is what makes it an error and not a panic",
+  "native.security.fold_step": "one owner passed: `test_secure_pcs_config_matches_expected_parameters` fails on its assertion (1 against 4), `test_secure_pcs_config_security_bits` passes with the changed fold step",
+  "native.shape.count.queried_trees": "noticed: without the check `proof_shape.rs` indexes past the end of the queried trees (length 3, index 3), a panic instead of a refusal",
+  "native.shape.pow": "STWO's own verification repeats the check, with the same error",
+  "native.shape.queried_values.count": "noticed by both cases, by a panic instead of a refusal: with one value missing `proof_shape.rs` indexes past the end, with one value more an assertion of STWO's Merkle verifier fails (4 against 3)"
+}

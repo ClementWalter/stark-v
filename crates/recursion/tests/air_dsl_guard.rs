@@ -427,7 +427,7 @@ fn recursion_relations_are_declared_only_in_the_registry() {
 
 /// Facts that every hash, transcript and proof layout must agree on, each with
 /// the only file that may define it.
-const SHARED_CONSTANTS: [(&str, &str); 20] = [
+const SHARED_CONSTANTS: [(&str, &str); 22] = [
     ("COMMITMENT_TREE_COUNT", "recursion/src/kernel.rs"),
     ("COMMIT_HASH_DOMAIN", "air/src/instructions.rs"),
     ("DIGEST_WORDS", "air/src/poseidon2.rs"),
@@ -438,6 +438,8 @@ const SHARED_CONSTANTS: [(&str, &str); 20] = [
     ("FRI_QUERY_COUNT", "prover/src/security.rs"),
     ("LEAF_TAG", "prover/src/poseidon2_channel.rs"),
     ("M31_BITS", "recursion/src/protocol.rs"),
+    ("MAX_LOG_SIZE", "recursion/src/fixed_columns.rs"),
+    ("MIN_LOG_SIZE", "recursion/src/fixed_columns.rs"),
     ("PCS_POW_BITS", "prover/src/security.rs"),
     (
         "PUBLIC_INPUT_HASH_DOMAIN",
@@ -616,6 +618,48 @@ fn roster_entries_are_never_addressed_by_position() {
     assert!(
         violations.is_empty(),
         "positional roster access: {violations:?}"
+    );
+}
+
+#[test]
+fn recursive_witnesses_use_named_activations() {
+    #[derive(Default)]
+    struct PositionalRows(bool);
+
+    impl VisitMut for PositionalRows {
+        fn visit_expr_method_call_mut(&mut self, call: &mut syn::ExprMethodCall) {
+            let receiver = match call.receiver.as_ref() {
+                syn::Expr::Path(path) => path.path.get_ident(),
+                syn::Expr::Field(field) => match &field.member {
+                    syn::Member::Named(name) => Some(name),
+                    syn::Member::Unnamed(_) => None,
+                },
+                _ => None,
+            };
+            let table = receiver.is_some_and(|name| {
+                let name = name.to_string();
+                name == "table"
+                    || name.ends_with("_table")
+                    || UNIVERSAL_COMPONENT_NAMES.contains(&name.as_str())
+            });
+            // Circuit vectors can share a component name. Vec::push takes one value.
+            self.0 |= call.method == "push_row"
+                || (table && call.method == "push" && call.args.len() > 1);
+            visit_mut::visit_expr_method_call_mut(self, call);
+        }
+    }
+
+    let violations = recursion_sources()
+        .into_iter()
+        .filter_map(|(file, source)| {
+            let mut rows = PositionalRows::default();
+            rows.visit_file_mut(&mut syn::parse_file(&source).expect("valid Rust source"));
+            rows.0.then_some(file)
+        })
+        .collect::<Vec<_>>();
+    assert!(
+        violations.is_empty(),
+        "positional witness rows: {violations:?}"
     );
 }
 

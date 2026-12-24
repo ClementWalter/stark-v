@@ -181,15 +181,29 @@ table doubles: 92 bits at 2^22 rows, 85 at 2^29.
   `range_check_20` checks the word index of each. A negative offset can bring
   the effective address into range while the base still fails its check.
 
-The guest runner alone reports two memory faults. In `crates/runner/src/lib.rs`,
+The guest runner alone reports memory faults. In `crates/runner/src/lib.rs`,
 `memory_fault` returns `RunError::MemoryFault` with one of the following
 `MemoryFaultKind` values.
 
 - `StoreIntoText` means a store overlaps the read-only code (TEXT) region.
 - `NullPage` means a load or store touches the null page below the TEXT origin.
+- `OutOfRange` means the base register or the address is at or above 4 MiB.
 
-The AIR treats these addresses as ordinary read-write memory. Instruction
-fetches use the separately committed program tree.
+The AIR has no row for the last kind. It treats the other addresses as ordinary
+read-write memory. Instruction fetches use the separately committed program
+tree, so a store cannot change what executes.
+
+The first segment's initial memory tree holds the ELF image, including code,
+with zeroes outside the image and in the words supplied by the host as public
+input. The public input includes its length word. Later segments carry these
+words in memory. Only the last segment's final tree zeroes public output words.
+
+The trees open the words of the read-write regions and every accessed word.
+Other words contribute to both roots without a row of their own. A guest can
+read its own code even if an earlier segment never opened it.
+
+In the program tree, an address without an instruction has zero leaves. No
+opcode has the number zero, so no row executes such an address.
 
 ## Why access chains cannot close on themselves
 

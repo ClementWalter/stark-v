@@ -145,6 +145,30 @@ source states a column position.
 
 ## Embedded verifier components
 
+For an embedded verifier function with committed cells, the macro generates a
+named activation. A witness supplies the arguments by name. For example,
+`pow_frame` receives its draw words as a single array.
+
+```rust
+table.activate(pow_frame_dsl::PowFrameActivation {
+    verifier_id,
+    sequence,
+    pow_kind: kind.as_u32(),
+    hash_id: frame.hash_id,
+    call_id: check.call_id,
+    bits: check.bits,
+    word: frame.output.map(air::digest::M31Word::as_u32),
+});
+```
+
+The compiler groups consecutive arguments `word_0`, `word_1`, … into `word` when
+the stem is free. Arrays in the DSL flatten to the same names. The generated
+writer sets the enabler and evaluates hints and materialized expressions in
+dependency order. A fixed or verifier parameter appears in the activation only
+if a committed computation reads it. `activate_if` sets the enabler
+independently of the supplied arguments. `push_padding` writes zeros to every
+committed column.
+
 The universal roster calls the generated `eval` and `gen_interaction_trace`
 constructors with the same relation bundle and proof kind. For example, the DEEP
 input component declares these parameters alongside its fixed columns.
@@ -195,14 +219,18 @@ AIR checks against the instruction's committed program row.
 
 Opcode compiler capabilities, in dependency order:
 
-1. **External relation statements.** ✅ _Implemented._ A system declares
-   `relation name(arity);` at the top and function bodies use `emit name(args)`
-   / `consume name(args)`. The generated `evaluation()` produces the entries.
-   Standalone functions draw an `AirFnRelations` bundle. Embedded components use
-   the relation bundle named by their host. In
+1. **External relation statements.** ✅ _Implemented._ VM and recursion
+   components import a registered relation with `relation name;`. Bodies use
+   `emit name(args)` or `consume name(args)`. The compiler counts flattened
+   values in the first entry, including entries from built-ins. It rejects
+   inconsistent calls, unused imports and explicit widths. A constant assertion
+   compares the inferred width with the registry. Standalone functions and
+   custom bundles without a registry use `relation name(arity);`. The generated
+   `evaluation()` produces the entries. In
    `crates/stwo-macros/tests/air_fns.rs`, the test
    `test_external_relation_balances_across_functions` pairs a `source` that
-   emits `pass(x)` with a `sink` that consumes it. LUI uses the same syntax.
+   emits `pass(x)` with a `sink` that consumes it. LUI imports the program
+   relation from the VM registry.
 
    ```text
    fn lui(clock, pc, rd_addr, imm_0, imm_1, imm_2) {
@@ -307,6 +335,30 @@ on. Opcode-specific `define_air!` tables and handwritten runner semantics are
 gone. `runner/src/ops/` remains as the decode-to-generated-fill adapter layer;
 deleting it would require moving instruction dispatch, not removing duplicate
 AIR semantics.
+
+## Relation names and domain tags
+
+The VM schema names each relation once. Recursion's `universal_relations!`
+declaration pairs a field name with a Rust relation type. Both registries
+generate descriptor names with `stringify!`. Components refer to fields by name
+in imports and lookups. The statement boundary resolves
+`descriptor("statement_word")` at compile time. The independent name lists in
+`vm_registry_matches_the_relation_draw_order` and the word-flow tests pin
+transcript order and identify which reads to inspect.
+
+Hash domains belong to the encoding they distinguish. The channel owns the leaf,
+draw and native PoW tags, `instructions.rs` the COMMIT domain and
+`vm_public_claim.rs` the public claim and I/O domains. The manifest, profile,
+plan and operation encoders own their tags in `protocol.rs`, `profile.rs`,
+`kernel.rs` and `transcript_program.rs`. `shared_constants_are_defined_once`
+checks the shared names. `hash_domain_values_are_written_once` checks the draw
+and public claim domain literals. The manifest hash test uses an independent
+literal as a conformance check.
+
+Both PoW witness tables read the same verifier steps. The frame AIR derives its
+affine map from the two step encodings in `kernel.rs`. The test
+`pow_tables_follow_the_encoded_step` checks both kinds and the transcript lookup
+tag against the control plan.
 
 ## Open questions
 

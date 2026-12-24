@@ -180,7 +180,9 @@ pub fn load_elf(bytes: &[u8]) -> Result<LoadedElf, ElfError> {
 
 /// The length word and the data are one run of public input words.
 fn check_input_layout(input_len: u32, input_start: u32) -> Result<(), ElfError> {
-    if !input_len.is_multiple_of(4) || input_len.checked_add(4) != Some(input_start) {
+    if !input_len.is_multiple_of(air::WORD_BYTES)
+        || input_len.checked_add(air::WORD_BYTES) != Some(input_start)
+    {
         return Err(ElfError::MisplacedInput {
             input_len,
             input_start,
@@ -191,8 +193,8 @@ fn check_input_layout(input_len: u32, input_start: u32) -> Result<(), ElfError> 
 
 /// The output follows the input, so no word is both public input and output.
 fn check_output_layout(input_end: u32, output_len: u32, output_data: u32) -> Result<(), ElfError> {
-    if !output_len.is_multiple_of(4)
-        || output_len.checked_add(4) != Some(output_data)
+    if !output_len.is_multiple_of(air::WORD_BYTES)
+        || output_len.checked_add(air::WORD_BYTES) != Some(output_data)
         || input_end > output_len
     {
         return Err(ElfError::MisplacedOutput {

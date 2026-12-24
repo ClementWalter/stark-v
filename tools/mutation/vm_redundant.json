@@ -1,0 +1,114 @@
+{
+  "base_alu_imm.c016": {
+    "reason": "`binary_u32` checks that its operation selectors sum to the row's enabler; the enabler of this table is the sum of its opcode flags, which are those selectors, so the difference is the zero expression"
+  },
+  "base_alu_imm.c018": {
+    "reason": "`binary_u32` checks, for each limb, that the borrow of its subtraction is a bit, gated by the subtraction selector; this table has no subtraction and passes the literal 0 as that selector. `base_alu_reg` has the live ones"
+  },
+  "base_alu_imm.c020": {
+    "reason": "`binary_u32` checks, for each limb, that the borrow of its subtraction is a bit, gated by the subtraction selector; this table has no subtraction and passes the literal 0 as that selector. `base_alu_reg` has the live ones"
+  },
+  "base_alu_imm.c022": {
+    "reason": "`binary_u32` checks, for each limb, that the borrow of its subtraction is a bit, gated by the subtraction selector; this table has no subtraction and passes the literal 0 as that selector. `base_alu_reg` has the live ones"
+  },
+  "base_alu_imm.c024": {
+    "reason": "`binary_u32` checks, for each limb, that the borrow of its subtraction is a bit, gated by the subtraction selector; this table has no subtraction and passes the literal 0 as that selector. `base_alu_reg` has the live ones"
+  },
+  "base_alu_reg.c020": {
+    "reason": "`binary_u32` checks that its operation selectors sum to the row's enabler; the enabler of this table is the sum of its opcode flags, which are those selectors, so the difference is the zero expression"
+  },
+  "branch_eq.c000": {
+    "implied_by": [
+      "branch_eq.c001",
+      "branch_eq.c002",
+      "branch_eq.l11.registers_state",
+      "branch_eq.l12.registers_state"
+    ],
+    "reason": "the bit check of the flag sum, which is the enabler of the row. With every flag a bit, the sum counts the flags set on the row. The row takes one `registers_state` tuple and gives one, each as many times as that sum, and the chain of the run holds one state per clock: a row with two flags set takes a state twice that is given once"
+  },
+  "branch_lt.c000": {
+    "implied_by": [
+      "branch_lt.c001",
+      "branch_lt.c002",
+      "branch_lt.c003",
+      "branch_lt.c004",
+      "branch_lt.l11.registers_state",
+      "branch_lt.l12.registers_state"
+    ],
+    "reason": "the bit check of the flag sum, which is the enabler of the row. With every flag a bit, the sum counts the flags set on the row. The row takes one `registers_state` tuple and gives one, each as many times as that sum, and the chain of the run holds one state per clock: a row with two flags set takes a state twice that is given once"
+  },
+  "div.c000": {
+    "implied_by": [
+      "div.c001",
+      "div.c002",
+      "div.c003",
+      "div.c004",
+      "div.l42.registers_state",
+      "div.l43.registers_state"
+    ],
+    "reason": "the bit check of the flag sum, which is the enabler of the row. With every flag a bit, the sum counts the flags set on the row. The row takes one `registers_state` tuple and gives one, each as many times as that sum, and the chain of the run holds one state per clock: a row with two flags set takes a state twice that is given once"
+  },
+  "load_store.c000": {
+    "implied_by": [
+      "load_store.c001",
+      "load_store.c002",
+      "load_store.c003",
+      "load_store.c004",
+      "load_store.c005",
+      "load_store.c006",
+      "load_store.c007",
+      "load_store.c008",
+      "load_store.l21.registers_state",
+      "load_store.l22.registers_state"
+    ],
+    "reason": "the bit check of the flag sum, which is the enabler of the row. With every flag a bit, the sum counts the flags set on the row. The row takes one `registers_state` tuple and gives one, each as many times as that sum, and the chain of the run holds one state per clock: a row with two flags set takes a state twice that is given once"
+  },
+  "lt_imm.c000": {
+    "implied_by": [
+      "lt_imm.c001",
+      "lt_imm.c002",
+      "lt_imm.l09.registers_state",
+      "lt_imm.l10.registers_state"
+    ],
+    "reason": "the bit check of the flag sum, which is the enabler of the row. With every flag a bit, the sum counts the flags set on the row. The row takes one `registers_state` tuple and gives one, each as many times as that sum, and the chain of the run holds one state per clock: a row with two flags set takes a state twice that is given once"
+  },
+  "lt_reg.c000": {
+    "implied_by": [
+      "lt_reg.c001",
+      "lt_reg.c002",
+      "lt_reg.l11.registers_state",
+      "lt_reg.l12.registers_state"
+    ],
+    "reason": "the bit check of the flag sum, which is the enabler of the row. With every flag a bit, the sum counts the flags set on the row. The row takes one `registers_state` tuple and gives one, each as many times as that sum, and the chain of the run holds one state per clock: a row with two flags set takes a state twice that is given once"
+  },
+  "mulh.c000": {
+    "implied_by": [
+      "mulh.c001",
+      "mulh.c002",
+      "mulh.c003",
+      "mulh.l25.registers_state",
+      "mulh.l26.registers_state"
+    ],
+    "reason": "the bit check of the flag sum, which is the enabler of the row. With every flag a bit, the sum counts the flags set on the row. The row takes one `registers_state` tuple and gives one, each as many times as that sum, and the chain of the run holds one state per clock: a row with two flags set takes a state twice that is given once"
+  },
+  "shifts_imm.c000": {
+    "implied_by": [
+      "shifts_imm.c001",
+      "shifts_imm.c002",
+      "shifts_imm.c003",
+      "shifts_imm.l20.registers_state",
+      "shifts_imm.l21.registers_state"
+    ],
+    "reason": "the bit check of the flag sum, which is the enabler of the row. With every flag a bit, the sum counts the flags set on the row. The row takes one `registers_state` tuple and gives one, each as many times as that sum, and the chain of the run holds one state per clock: a row with two flags set takes a state twice that is given once"
+  },
+  "shifts_reg.c000": {
+    "implied_by": [
+      "shifts_reg.c001",
+      "shifts_reg.c002",
+      "shifts_reg.c003",
+      "shifts_reg.l24.registers_state",
+      "shifts_reg.l25.registers_state"
+    ],
+    "reason": "the bit check of the flag sum, which is the enabler of the row. With every flag a bit, the sum counts the flags set on the row. The row takes one `registers_state` tuple and gives one, each as many times as that sum, and the chain of the run holds one state per clock: a row with two flags set takes a state twice that is given once"
+  }
+}

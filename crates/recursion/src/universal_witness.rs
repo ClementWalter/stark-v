@@ -21,6 +21,7 @@ use stwo::core::fields::qm31::SecureField;
 use stwo::core::pcs::TreeVec;
 use stwo::core::pcs::quotients::{PointSample, fri_answers};
 use stwo::core::poly::circle::CanonicCoset;
+use stwo::prover::backend::Column;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
@@ -52,7 +53,6 @@ use crate::pcs_deep_circuit::{
     build_pcs_deep_reference,
 };
 use crate::pcs_deep_input_air::PcsDeepInputPreprocessed;
-use crate::pow::PowKind;
 use crate::profile::{
     FrozenProtocolProfile, POSEIDON2_COMPONENT_LOG_SIZE, RECURSION_MAX_MERKLE_DEPTH, RootProofWire,
     recursion_component_log_sizes, recursion_preprocessed_column_ids,
@@ -120,8 +120,10 @@ use crate::vm_public_logup_control_air::VmPublicLogupControlPreprocessed;
 use crate::vm_public_logup_input_air::VmPublicLogupInputPreprocessed;
 use crate::wire::{MerklePathWire, ProofKind};
 
+pub type UniversalColumn = CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>;
+
 /// One SIMD base-field trace tree used by the universal prover.
-pub type UniversalTrace = ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>;
+pub type UniversalTrace = ColumnVec<UniversalColumn>;
 
 /// Fully assembled columns and public terms for one universal proof.
 #[derive(Clone, Debug)]
@@ -145,9 +147,12 @@ pub(crate) struct UniversalMainWitness {
 }
 
 impl UniversalMainWitness {
-    /// Clones the main columns only for the transcript precommit that derives LogUp challenges.
-    pub(crate) fn original_trace_cloned(&self) -> UniversalTrace {
-        self.original_components.iter().flatten().cloned().collect()
+    pub(crate) const fn proof_kind(&self) -> ProofKind {
+        self.proof_kind
+    }
+
+    pub(crate) fn original_columns(&self) -> Vec<&UniversalColumn> {
+        self.original_components.iter().flatten().collect()
     }
 }
 
@@ -180,10 +185,6 @@ impl UniversalWitness {
     pub fn preprocessing_ids(&self) -> &[PreProcessedColumnId] {
         &self.preprocessing_ids
     }
-
-    pub(crate) fn into_traces(self) -> TreeVec<UniversalTrace> {
-        self.traces
-    }
 }
 
 /// Assembles every universal component for one authenticated VM segment.
@@ -192,17 +193,16 @@ pub fn assemble_segment_leaf(
     leaf: &VmSegmentLeafWire,
     relations: &UniversalRelations,
 ) -> Result<UniversalWitness, UniversalWitnessError> {
-    let preprocessing = UniversalPreprocessing::new(profile)?;
-    let main = prepare_segment_leaf(profile, leaf, &preprocessing)?;
-    finish_prepared_witness(&preprocessing, main, relations)
+    let main = prepare_segment_leaf(profile, leaf)?;
+    finish_prepared_witness(main, relations)
 }
 
 /// Builds the segment branch before the outer Fiat-Shamir relation draw.
 pub(crate) fn prepare_segment_leaf(
     profile: &FrozenProtocolProfile,
     leaf: &VmSegmentLeafWire,
-    preprocessing: &UniversalPreprocessing,
 ) -> Result<UniversalMainWitness, UniversalWitnessError> {
+    let preprocessing = &UniversalPreprocessing::new(profile)?;
     let component_log_sizes = recursion_component_log_sizes();
     if profile.recursion_program().component_log_sizes() != &component_log_sizes {
         return Err(stage(
@@ -651,9 +651,8 @@ pub fn assemble_binary_node(
     right: &RootProofWire,
     relations: &UniversalRelations,
 ) -> Result<UniversalWitness, UniversalWitnessError> {
-    let preprocessing = UniversalPreprocessing::new(profile)?;
-    let main = prepare_binary_node(profile, left, right, &preprocessing)?;
-    finish_prepared_witness(&preprocessing, main, relations)
+    let main = prepare_binary_node(profile, left, right)?;
+    finish_prepared_witness(main, relations)
 }
 
 /// Builds the binary branch before the outer Fiat-Shamir relation draw.
@@ -661,8 +660,8 @@ pub(crate) fn prepare_binary_node(
     profile: &FrozenProtocolProfile,
     left: &RootProofWire,
     right: &RootProofWire,
-    preprocessing: &UniversalPreprocessing,
 ) -> Result<UniversalMainWitness, UniversalWitnessError> {
+    let preprocessing = &UniversalPreprocessing::new(profile)?;
     let component_log_sizes = recursion_component_log_sizes();
     if profile.recursion_program().component_log_sizes() != &component_log_sizes {
         return Err(stage(
@@ -982,23 +981,22 @@ pub fn assemble_empty_leaf(
     statement: &SpanStatement,
     relations: &UniversalRelations,
 ) -> Result<UniversalWitness, UniversalWitnessError> {
-    let preprocessing = UniversalPreprocessing::new(profile)?;
-    let main = prepare_empty_leaf(profile, statement, &preprocessing)?;
-    finish_prepared_witness(&preprocessing, main, relations)
+    let main = prepare_empty_leaf(profile, statement)?;
+    finish_prepared_witness(main, relations)
 }
 
 /// Builds the empty branch before the outer Fiat-Shamir relation draw.
 pub(crate) fn prepare_empty_leaf(
     profile: &FrozenProtocolProfile,
     statement: &SpanStatement,
-    preprocessing: &UniversalPreprocessing,
 ) -> Result<UniversalMainWitness, UniversalWitnessError> {
-    if statement.slots().height() != 0 || !statement.body().is_empty() {
+    if ProofKind::for_statement(statement) != ProofKind::EmptyLeaf {
         return Err(stage(
             "empty-leaf statement",
             "the empty branch requires one canonical height-zero padding slot",
         ));
     }
+    let preprocessing = &UniversalPreprocessing::new(profile)?;
     let component_log_sizes = recursion_component_log_sizes();
     if profile.recursion_program().component_log_sizes() != &component_log_sizes {
         return Err(stage(
@@ -1437,18 +1435,15 @@ fn last_layer_positions(
         .collect()
 }
 
-fn push_pow_checks(
+pub(crate) fn push_pow_checks(
     table: &mut crate::pow::PowCheckTable,
     verifier_id: u32,
     plan: &VerifierControlPlan,
     trace: &TranscriptTrace,
 ) -> Result<(), UniversalWitnessError> {
-    let kinds = plan.steps().iter().filter_map(|step| match step {
-        VerifierStep::VerifyAndAbsorbInteractionPow { .. } => Some(PowKind::Interaction),
-        VerifierStep::VerifyAndAbsorbPcsPow { .. } => Some(PowKind::Pcs),
-        _ => None,
-    });
-    let kinds = kinds.collect::<Vec<_>>();
+    let kinds = crate::pow::pow_steps(plan)
+        .map(|(_, kind, _)| kind)
+        .collect::<Vec<_>>();
     if kinds.len() != trace.pow_checks.len() {
         return Err(stage(
             "PoW checks",
@@ -1506,11 +1501,13 @@ fn pad_preprocessed_column(
     if actual_log_size == expected_log_size {
         return Ok(column);
     }
-    let mut values = column.values.into_cpu_vec();
-    values.resize(1_usize << expected_log_size, BaseField::zero());
+    // Keep ownership in SIMD storage so deallocation uses the packed alignment.
+    let mut values = BaseColumn::zeros(1_usize << expected_log_size);
+    let source = column.values.as_slice();
+    values.as_mut_slice()[..source.len()].copy_from_slice(source);
     Ok(CircleEvaluation::new(
         CanonicCoset::new(expected_log_size).circle_domain(),
-        BaseColumn::from_cpu(&values),
+        values,
     ))
 }
 
@@ -1531,83 +1528,91 @@ fn ensure_trace_log_size(
     Ok(())
 }
 
-fn ensure_universal_trace_layout(
-    traces: &TreeVec<UniversalTrace>,
+/// Checks one commitment tree against the compiled program geometry.
+fn ensure_tree_layout<'a>(
+    tree: usize,
+    columns: impl Iterator<Item = &'a CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>,
     expected: &TreeVec<Vec<u32>>,
 ) -> Result<(), UniversalWitnessError> {
-    // STWO appends the composition tree during proving, so witness assembly
-    // owns exactly the preprocessing, original, and interaction trees.
-    if expected.len() != traces.len() + 1 {
+    let actual = columns
+        .map(|column| column.domain.log_size())
+        .collect::<Vec<_>>();
+    if expected.get(tree) != Some(&actual) {
         return Err(stage(
             "universal trace layout",
             format_args!(
-                "program has {} trees while the witness owns {} pre-composition trees",
-                expected.len(),
-                traces.len(),
+                "tree {tree} has log sizes {actual:?}, expected {:?}",
+                expected.get(tree)
             ),
         ));
-    }
-    for (tree, (columns, expected_log_sizes)) in traces.iter().zip(expected.iter()).enumerate() {
-        if columns.len() != expected_log_sizes.len() {
-            return Err(stage(
-                "universal trace layout",
-                format_args!(
-                    "tree {tree} has {} columns, expected {}",
-                    columns.len(),
-                    expected_log_sizes.len(),
-                ),
-            ));
-        }
-        for (column, (evaluation, expected_log_size)) in
-            columns.iter().zip(expected_log_sizes).enumerate()
-        {
-            let actual_log_size = evaluation.domain.log_size();
-            if actual_log_size != *expected_log_size {
-                return Err(stage(
-                    "universal trace layout",
-                    format_args!(
-                        "tree {tree} column {column} has log size {actual_log_size}, expected {expected_log_size}",
-                    ),
-                ));
-            }
-        }
     }
     Ok(())
 }
 
 pub(crate) fn finish_prepared_witness(
-    preprocessing: &UniversalPreprocessing,
     main: UniversalMainWitness,
     relations: &UniversalRelations,
 ) -> Result<UniversalWitness, UniversalWitnessError> {
-    let public_relation_sum =
-        universal_public_relation_sum(preprocessing, &main.statement, main.proof_kind, relations)?;
-    finalize_universal_witness(main, relations, public_relation_sum)
+    let proof_kind = main.proof_kind;
+    let component_log_sizes = main.component_log_sizes;
+    let preprocessing_ids = universal_preprocessed_column_ids(&component_log_sizes);
+    // Full AIR checks need all three trees in the same roster order.
+    let mut preprocessed_trace = UniversalTrace::new();
+    let mut original_trace = UniversalTrace::new();
+    let interactions = finish_components(main, relations, |original, fixed| {
+        original_trace.extend(original);
+        preprocessed_trace.extend(fixed);
+    })?;
+    Ok(UniversalWitness {
+        proof_kind,
+        traces: TreeVec::new(vec![preprocessed_trace, original_trace, interactions.trace]),
+        claimed_sums: interactions.claimed_sums,
+        public_relation_sum: interactions.public_relation_sum,
+        component_log_sizes,
+        preprocessing_ids,
+    })
 }
 
 /// Computes every verifier-owned LogUp term for one universal public claim.
 pub(crate) fn universal_public_relation_sum(
-    preprocessing: &UniversalPreprocessing,
     statement: &SpanStatement,
-    proof_kind: ProofKind,
     relations: &UniversalRelations,
 ) -> Result<SecureField, UniversalWitnessError> {
-    let sum = crate::statement_input_air::public_statement_terms(statement, relations)
-        .map_err(|error| stage("public statement terms", error))?;
-    let _ = (preprocessing, proof_kind);
-    Ok(sum)
+    crate::statement_input_air::public_statement_terms(statement, relations)
+        .map_err(|error| stage("public statement terms", error))
 }
 
-fn finalize_universal_witness(
+/// Interaction tree and claimed sums of one closed universal witness.
+pub(crate) struct UniversalInteractions {
+    pub(crate) trace: UniversalTrace,
+    pub(crate) claimed_sums: PerComponent<SecureField>,
+    pub(crate) public_relation_sum: SecureField,
+}
+
+/// Turns the main witness into its interaction tree, releasing the fixed and
+/// main columns of each component as soon as its interactions exist.
+pub(crate) fn into_interactions(
     main: UniversalMainWitness,
     relations: &UniversalRelations,
-    public_relation_sum: SecureField,
-) -> Result<UniversalWitness, UniversalWitnessError> {
+) -> Result<UniversalInteractions, UniversalWitnessError> {
+    finish_components(main, relations, |_, _| {})
+}
+
+fn finish_components(
+    main: UniversalMainWitness,
+    relations: &UniversalRelations,
+    finish_component: impl FnMut(UniversalTrace, UniversalTrace),
+) -> Result<UniversalInteractions, UniversalWitnessError> {
+    let public_relation_sum = universal_public_relation_sum(&main.statement, relations)?;
+    let expected = &main.expected_column_log_sizes;
+    ensure_tree_layout(0, main.preprocessed_components.iter().flatten(), expected)?;
+    ensure_tree_layout(1, main.original_components.iter().flatten(), expected)?;
     let (interaction_components, claimed_sums) = gen_universal_interactions(
-        &main.original_components,
-        &main.preprocessed_components,
+        main.original_components,
+        main.preprocessed_components,
         main.proof_kind,
         relations,
+        finish_component,
     );
     let global_relation_sum =
         claimed_sums.iter().copied().sum::<SecureField>() + public_relation_sum;
@@ -1619,57 +1624,23 @@ fn finalize_universal_witness(
             ),
         ));
     }
-    let UniversalMainWitness {
-        proof_kind,
-        statement: _,
-        preprocessed_components,
-        original_components,
-        component_log_sizes,
-        expected_column_log_sizes,
-    } = main;
-
     for ((name, trace), expected) in UNIVERSAL_COMPONENT_NAMES
         .into_iter()
         .zip(interaction_components.iter())
-        .zip(component_log_sizes)
+        .zip(main.component_log_sizes)
     {
         ensure_trace_log_size(trace, expected, name)?;
     }
-
-    let preprocessing_ids = universal_preprocessed_column_ids(&component_log_sizes);
-    let preprocessed_trace = preprocessed_components
+    let trace = interaction_components
         .into_iter()
         .flatten()
         .collect::<Vec<_>>();
-    if preprocessing_ids.len() != preprocessed_trace.len() {
-        return Err(stage(
-            "universal preprocessing",
-            format_args!(
-                "{} identifiers describe {} columns",
-                preprocessing_ids.len(),
-                preprocessed_trace.len()
-            ),
-        ));
-    }
-    let original_trace = original_components
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-    let interaction_trace = interaction_components
-        .into_iter()
-        .flatten()
-        .collect::<Vec<_>>();
-    let traces = TreeVec::new(vec![preprocessed_trace, original_trace, interaction_trace]);
-    ensure_universal_trace_layout(&traces, &expected_column_log_sizes)?;
-    let witness = UniversalWitness {
-        proof_kind,
-        traces,
+    ensure_tree_layout(2, trace.iter(), expected)?;
+    Ok(UniversalInteractions {
+        trace,
         claimed_sums,
         public_relation_sum,
-        component_log_sizes,
-        preprocessing_ids,
-    };
-    Ok(witness)
+    })
 }
 
 fn assemble_universal_components(
@@ -1679,7 +1650,7 @@ fn assemble_universal_components(
     branch: UniversalAssemblyBranch<'_>,
 ) -> Result<UniversalMainWitness, UniversalWitnessError> {
     let proof_kind = branch.proof_kind();
-    let statement = branch.statement();
+    let statement = *branch.statement();
     let references = preprocessing.references.circuits();
     let witnesses = branch.circuits(references);
     let transcript_witness = match &branch {
@@ -2222,6 +2193,8 @@ fn assemble_universal_components(
 
     let mut circuit_traces = CircuitTraces::default();
     lower_fixed_circuits(&mut circuit_traces, &references, &witnesses, proof_kind)?;
+    // The lowered tables own their rows before padded SIMD traces are allocated.
+    drop(branch);
 
     original_components.transcript_air = table_trace(
         transcript_table.into_witness_with_log_size(component_log_sizes.transcript_air),
@@ -2389,7 +2362,7 @@ fn assemble_universal_components(
 
     Ok(UniversalMainWitness {
         proof_kind,
-        statement: *statement,
+        statement,
         preprocessed_components,
         original_components,
         component_log_sizes,
@@ -2438,7 +2411,8 @@ impl ReferenceCircuits {
     }
 }
 
-/// Trusted preprocessing and inactive circuit structure for the full roster.
+/// Per-witness schedules and inactive circuits. The main witness owns its
+/// columns so these arenas can drop before polynomial extension.
 pub(crate) struct UniversalPreprocessing {
     control: ControlPreprocessed,
     transcript_calls: TranscriptCallPreprocessed,
@@ -2844,7 +2818,7 @@ impl UniversalPreprocessing {
             linear_ops: capacities.linear_ops,
             merkle_path: 4,
             poseidon2: 4,
-            range_check_8_8: 16,
+            range_check_8_8: air::preprocessed::range_check_8_8::Table::LOG_SIZE,
         }
     }
 
@@ -2968,7 +2942,7 @@ fn natural_log_size(rows: usize) -> u32 {
         .expect("supported witness row count fits u32")
         .next_power_of_two()
         .ilog2()
-        .max(4)
+        .max(crate::fixed_columns::MIN_LOG_SIZE)
 }
 
 fn recursion_pcs_profile(
@@ -3095,7 +3069,7 @@ mod tests {
         let mut channel = prover::poseidon2_channel::Poseidon2M31Channel::default();
         let relations = UniversalRelations::draw(&mut channel);
         let witness = empty_witness(&profile, &relations);
-        let values = witness.traces.0[1][0].values.clone().into_cpu_vec();
+        let values = witness.traces.0[1][0].values.as_slice();
         assert_eq!(
             values,
             vec![BaseField::zero(); 1 << witness.component_log_sizes().transcript_air]
@@ -3120,7 +3094,7 @@ mod tests {
     }
 
     #[test]
-    fn arithmetic_capacities_cover_segment_and_binary_circuits() {
+    fn arithmetic_reference_sizes_match_the_frozen_profile() {
         let profile = frozen_protocol_profile().expect("frozen profile is valid");
         let preprocessing =
             UniversalPreprocessing::new(&profile).expect("universal preprocessing is valid");
@@ -3129,6 +3103,30 @@ mod tests {
                 .reference_arithmetic_log_sizes()
                 .expect("fixed references lower"),
             [[21, 15, 21], [22, 16, 22]]
+        );
+    }
+
+    #[test]
+    fn arithmetic_capacities_cover_segment_and_binary_circuits() {
+        let profile = frozen_protocol_profile().expect("frozen profile is valid");
+        let preprocessing =
+            UniversalPreprocessing::new(&profile).expect("universal preprocessing is valid");
+        let capacities = recursion_component_log_sizes();
+        let [segment, binary] = preprocessing
+            .reference_arithmetic_log_sizes()
+            .expect("fixed references lower");
+        let capacity = [
+            capacities.qm31_mul,
+            capacities.qm31_inv,
+            capacities.linear_ops,
+        ];
+        let required: [u32; 3] = core::array::from_fn(|i| segment[i].max(binary[i]));
+        assert!(
+            required
+                .into_iter()
+                .zip(capacity)
+                .all(|(rows, limit)| rows <= limit),
+            "arithmetic log sizes {required:?} must fit {capacity:?}"
         );
     }
 }

@@ -1309,6 +1309,7 @@ dependencies = [
  "postcard",
  "rayon",
  "rstest",
+ "rule-probe",
  "runner",
  "serde",
  "serde_json",
@@ -1406,7 +1407,9 @@ dependencies = [
  "rand 0.9.5",
  "rayon",
  "rstest",
+ "rule-probe",
  "runner",
+ "serde_json",
  "simd",
  "stwo",
  "stwo-constraint-framework",
@@ -1503,6 +1506,17 @@ dependencies = [
  "rustc_version",
  "syn 2.0.111",
  "unicode-ident",
+]
+
+[[package]]
+name = "rule-probe"
+version = "0.0.1"
+dependencies = [
+ "num-traits",
+ "serde",
+ "serde_json",
+ "stwo",
+ "stwo-constraint-framework",
 ]
 
 [[package]]

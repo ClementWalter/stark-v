@@ -19,14 +19,12 @@ use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::wire::ProofKind;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 pub const SEGMENT_VERIFIER_ID: u32 = 0;
 pub const POSEIDON2_VERIFIER_ID: u32 = 1;
 pub const LEFT_RECURSION_VERIFIER_ID: u32 = 2;
 pub const RIGHT_RECURSION_VERIFIER_ID: u32 = 3;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 /// Preprocessed control columns derived only from the two trusted verifier plans.
 #[derive(Clone, Debug)]
@@ -172,7 +170,7 @@ stwo_macros::define_air_fns! {
         binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
     },
 
-    relation verifier_step(7);
+    relation verifier_step;
 
     fn control(
         segment_mask,

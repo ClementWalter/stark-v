@@ -17,15 +17,13 @@ use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::circuit::use_counts_for_outputs;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 use crate::verifier_circuit::InputSource;
 
 use super::fixed_columns::fixed_columns;
 use super::statement::canonical_layout;
 use super::statement_semantics_circuit::{ProofKindSet, StatementSemanticsCircuit};
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 /// Fixed input-node ownership for one universal statement circuit id.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -139,9 +137,9 @@ stwo_macros::define_air_fns! {
         zero: 0,
     },
 
-    relation statement_word(3);
-    relation wire(6);
-    relation range_check_8_8(2);
+    relation statement_word;
+    relation wire;
+    relation range_check_8_8;
 
     fn statement_semantics_input(
         value, low_byte, high_byte,
@@ -292,7 +290,11 @@ pub fn push_statement_semantics_inputs(
         } else {
             (0, 0)
         };
-        table.push(value, low_byte, high_byte);
+        table.activate(StatementSemanticsInputActivation {
+            value,
+            low_byte,
+            high_byte,
+        });
     }
     Ok(())
 }

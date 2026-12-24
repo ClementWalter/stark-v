@@ -96,6 +96,8 @@ pub use qm31_inv::Qm31InvTable;
 pub use qm31_mul::Qm31MulTable;
 
 #[cfg(test)]
+mod air_content_tests;
+#[cfg(test)]
 mod fri_verifier_binding_tests;
 #[cfg(test)]
 mod padding_analysis;
@@ -105,6 +107,10 @@ mod padding_multiplicity_tests;
 mod private_wires;
 #[cfg(test)]
 mod recursion_root_tests;
+#[cfg(test)]
+mod root_refusal_tests;
+#[cfg(test)]
+mod rule_campaign;
 #[cfg(test)]
 mod schedule_padding_tests;
 #[cfg(test)]

@@ -18,6 +18,7 @@ mod syscalls;
 use thiserror::Error;
 
 use air::poseidon2::Poseidon2Digest;
+use air::preprocessed::{PreprocessedTable, range_check_20};
 use air::trace::MAX_SEGMENT_CLOCK;
 
 /// Get or decode an instruction at the given PC, caching the result.
@@ -34,7 +35,7 @@ pub(crate) fn get_or_decode(cache: &mut InstCache, mem: &Memory, pc: u32) -> Opt
 
 /// The program table only holds instructions at word boundaries.
 fn fetch(cache: &mut InstCache, mem: &Memory, pc: u32) -> Result<DecodedInst, RunError> {
-    if !pc.is_multiple_of(4) {
+    if !pc.is_multiple_of(air::WORD_BYTES) {
         return Err(RunError::MisalignedPc { pc });
     }
     get_or_decode(cache, mem, pc).ok_or(RunError::InvalidInstruction { pc })
@@ -109,6 +110,9 @@ pub enum MemoryFaultKind {
     /// A load or store touching the null page (address below the TEXT origin),
     /// which no valid pointer addresses.
     NullPage,
+    /// A load or store whose base register or address is at
+    /// [`air::MEMORY_ADDRESS_LIMIT`] or above, which no row can prove.
+    OutOfRange,
 }
 
 impl std::fmt::Display for MemoryFaultKind {
@@ -116,6 +120,7 @@ impl std::fmt::Display for MemoryFaultKind {
         match self {
             MemoryFaultKind::StoreIntoText => write!(f, "store into read-only code"),
             MemoryFaultKind::NullPage => write!(f, "null-page"),
+            MemoryFaultKind::OutOfRange => write!(f, "out-of-range"),
         }
     }
 }
@@ -417,9 +422,15 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
     Ok(segments)
 }
 
-/// Run an ELF program, splitting into segments of at most `segment_cycles`
-/// cycles each. With `segment_cycles = None` the whole execution is a single
-/// segment, identical to [`run_with_input`].
+/// COMMIT looks up the instruction clock directly. The larger
+/// `MAX_SEGMENT_CLOCK` bounds timestamps that use clock catch-up rows.
+const COMMIT_CLOCK_LIMIT: u32 = 1 << range_check_20::Table::LOG_SIZE;
+
+/// Run an ELF program, closing a segment once its clock reaches
+/// `segment_cycles`. The first store into the output region also closes the
+/// open segment, whatever its clock. The segment that starts there runs to the
+/// halt, so it can exceed `segment_cycles`. With `segment_cycles = None` the
+/// whole execution is a single segment, identical to [`run_with_input`].
 ///
 /// A fixed cycle count is a coarse proxy for capacity: different opcode/lookup
 /// mixes fill the component tables at different rates, so prefer
@@ -431,10 +442,9 @@ pub fn run_segments_with_input(
     max_cycles: u64,
 ) -> Result<Vec<RunResult>, RunError> {
     if let Some(n) = segment_cycles {
-        // COMMIT range checks the instruction clock (RangeCheck20), and a zero-length segment cannot make progress.
         assert!(
-            n > 0 && n < (1 << 20),
-            "segment_cycles must be in 1..2^20, got {n}"
+            (1..COMMIT_CLOCK_LIMIT).contains(&n),
+            "segment_cycles must be in 1..{COMMIT_CLOCK_LIMIT}, got {n}"
         );
     }
     run_segments_impl(
@@ -456,7 +466,7 @@ pub fn run_segments_with_input(
 /// each segment near the row budget regardless of the opcode/lookup mix. The
 /// clock (one row per cycle) is itself one of the monitored quantities, so the
 /// segment always closes by `clock == max_rows`, keeping the COMMIT clock
-/// range-checkable (`max_rows < 2^20`).
+/// inside the lookup domain.
 /// Finalized tables are checked again because commitment construction can add
 /// rows that were absent when the live segment reached its boundary.
 pub fn run_segments_by_capacity(
@@ -466,8 +476,8 @@ pub fn run_segments_by_capacity(
     max_cycles: u64,
 ) -> Result<Vec<RunResult>, RunError> {
     assert!(
-        max_rows > 0 && max_rows < (1 << 20),
-        "max_rows must be in 1..2^20, got {max_rows}"
+        (1..COMMIT_CLOCK_LIMIT).contains(&max_rows),
+        "max_rows must be in 1..{COMMIT_CLOCK_LIMIT}, got {max_rows}"
     );
     let budget = max_rows as usize;
     run_segments_impl(
@@ -527,9 +537,10 @@ fn writes_output_region(cpu: &Cpu, inst: &DecodedInst, io: IoAddrs) -> bool {
     };
     let addr = cpu.reg(inst.rs1).wrapping_add(inst.imm as u32);
     let end = addr.wrapping_add(width);
-    let len_word = io.output_len & !3;
+    let len_word = air::word_base(io.output_len);
     let overlaps = |lo: u32, hi: u32| addr < hi && end > lo;
-    overlaps(len_word, len_word.wrapping_add(4)) || overlaps(io.output_data, io.output_end)
+    overlaps(len_word, len_word.wrapping_add(air::WORD_BYTES))
+        || overlaps(io.output_data, io.output_end)
 }
 
 /// The effective address and access width of a load/store, or `None` for a
@@ -549,8 +560,9 @@ fn mem_access(cpu: &Cpu, inst: &DecodedInst) -> Option<(u32, u32, bool)> {
     Some((addr, width, is_store))
 }
 
-/// Reject stores into the read-only code region and any access straddling the
-/// null page. Returns the fault to raise, or `None` if the access is allowed.
+/// Reject stores into the read-only code region, any access straddling the null
+/// page, and any access that no row can prove. Returns the fault to raise, or
+/// `None` if the access is allowed.
 fn memory_fault(
     cpu: &Cpu,
     inst: &DecodedInst,
@@ -573,6 +585,13 @@ fn memory_fault(
             pc: cpu.pc,
             addr,
             kind: MemoryFaultKind::StoreIntoText,
+        });
+    }
+    if cpu.reg(inst.rs1).max(addr) >= air::MEMORY_ADDRESS_LIMIT {
+        return Some(RunError::MemoryFault {
+            pc: cpu.pc,
+            addr,
+            kind: MemoryFaultKind::OutOfRange,
         });
     }
     None
@@ -644,12 +663,22 @@ fn make_run_result(
 
 /// The input length word followed by the data, padded with zero bytes.
 pub fn public_input_words(input: &[u8]) -> Vec<u32> {
-    let data = input.chunks(4).map(|bytes| {
-        let mut word = [0; 4];
+    let data = input.chunks(air::WORD_BYTES as usize).map(|bytes| {
+        let mut word = [0; air::WORD_BYTES as usize];
         word[..bytes.len()].copy_from_slice(bytes);
         u32::from_le_bytes(word)
     });
     core::iter::once(input.len() as u32).chain(data).collect()
+}
+
+/// The runner commits and reads whole words, even for a partial final word.
+fn output_word_range(start: u32, length: u32) -> core::ops::Range<u32> {
+    let first = air::word_base(start);
+    if length == 0 {
+        return first..first;
+    }
+    let end = start.wrapping_add(length).wrapping_add(air::WORD_BYTES - 1);
+    first..air::word_base(end)
 }
 
 pub(crate) fn collect_output_words(
@@ -659,24 +688,16 @@ pub(crate) fn collect_output_words(
     output_len: u32,
 ) -> Vec<IoWord> {
     let mut words = Vec::new();
-    let len_addr = output_len_addr & !3;
+    let len_addr = air::word_base(output_len_addr);
     words.push(IoWord {
         addr: len_addr,
         value: mem.read_u32(len_addr),
     });
-    if output_len == 0 {
-        return words;
-    }
-    let start = output_data_addr & !3;
-    let end = output_data_addr.wrapping_add(output_len);
-    let end_aligned = end.wrapping_add(3) & !3;
-    let mut addr = start;
-    while addr < end_aligned {
+    for addr in output_word_range(output_data_addr, output_len).step_by(air::WORD_BYTES as usize) {
         words.push(IoWord {
             addr,
             value: mem.read_u32(addr),
         });
-        addr = addr.wrapping_add(4);
     }
     words
 }
@@ -686,12 +707,37 @@ mod tests {
     use super::*;
 
     #[rstest::rstest]
+    #[case::empty(5, 0, 4..4)]
+    #[case::last_byte(7, 1, 4..8)]
+    #[case::straddles_words(7, 2, 4..12)]
+    #[case::whole_word(8, 4, 8..12)]
+    fn output_covers_exactly_the_touched_words(
+        #[case] start: u32,
+        #[case] length: u32,
+        #[case] expected: core::ops::Range<u32>,
+    ) {
+        assert_eq!(output_word_range(start, length), expected);
+    }
+
+    #[rstest::rstest]
     #[case::no_data(&[], &[0])]
     #[case::one_byte(&[7], &[1, 7])]
     #[case::whole_word(&[1, 2, 3, 4], &[4, 0x0403_0201])]
     #[case::padded_second_word(&[1, 2, 3, 4, 5], &[5, 0x0403_0201, 5])]
     fn the_length_word_precedes_the_padded_input(#[case] input: &[u8], #[case] expected: &[u32]) {
         assert_eq!(public_input_words(input), expected);
+    }
+
+    #[test]
+    #[should_panic(expected = "segment_cycles must be in")]
+    fn cycle_budget_stops_at_the_commit_clock_limit() {
+        let _ = run_segments_with_input(&[], &[], Some(COMMIT_CLOCK_LIMIT), u64::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "max_rows must be in")]
+    fn row_budget_stops_at_the_commit_clock_limit() {
+        let _ = run_segments_by_capacity(&[], &[], COMMIT_CLOCK_LIMIT, u64::MAX);
     }
 
     #[test]

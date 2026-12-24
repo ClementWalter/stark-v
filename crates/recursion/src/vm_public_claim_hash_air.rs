@@ -30,9 +30,7 @@ use super::vm_public_claim::{
 };
 use super::vm_public_claim_input_air::VM_CLAIM_HASH_SCOPE;
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 /// Fixed sponge schedule derived from the trusted claim shape.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -147,10 +145,10 @@ stwo_macros::define_air_fns! {
         verifier_input_kind: VerifierInputKind::VmPublicClaimDigest.as_u32(),
     },
 
-    relation poseidon2_io(32);
-    relation vm_public_claim_word(3);
-    relation vm_public_claim_hash_state(17);
-    relation verifier_input_word(5);
+    relation poseidon2_io;
+    relation vm_public_claim_word;
+    relation vm_public_claim_hash_state;
+    relation verifier_input_word;
 
     fn vm_public_claim_hash(
         previous_0, previous_1, previous_2, previous_3,
@@ -374,7 +372,7 @@ pub fn push_vm_public_claim_word_hash(
     }
     if !active {
         for _ in &preprocessed.rows {
-            table.push_row_values(&[0; 41]);
+            table.push_padding();
         }
         return Ok(());
     }
@@ -394,12 +392,11 @@ pub fn push_vm_public_claim_word_hash(
                 .rem_euclid(u64::from(stwo::core::fields::m31::P)) as u32;
         }
         let output = poseidon2_traced_state(poseidon2, permutation_input, false, true);
-        let mut values = Vec::with_capacity(41);
-        values.push(1);
-        values.extend(state);
-        values.extend(chunk);
-        values.extend(output);
-        table.push_row_values(&values);
+        table.activate(VmPublicClaimHashActivation {
+            previous: state,
+            chunk,
+            output,
+        });
         state = output;
         debug_assert_eq!(row.step as usize, row_index);
     }
@@ -410,12 +407,6 @@ pub fn push_vm_public_claim_word_hash(
         return Err(VmPublicClaimHashError::DigestMismatch);
     }
     Ok(())
-}
-
-impl VmPublicClaimHashTable {
-    fn push_row_values(&mut self, values: &[u32]) {
-        self.push_row(values);
-    }
 }
 
 /// Invalid trusted hash schedule or claim witness.

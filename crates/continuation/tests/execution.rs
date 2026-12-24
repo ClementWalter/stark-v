@@ -1,6 +1,6 @@
 //! Real proofs are accepted only as one whole execution of the program.
 
-use continuation::verify_execution;
+use continuation::{verify_execution, verify_segments};
 use prover::e2e::{ensure_guest_built, guest_bin_dir, without_halt_flag_store};
 use prover::program_binding::{HaltState, VerifiedExecution};
 use prover::{PcsConfig, Preprocessing, SegmentProof, preprocess, prove_rv32im};
@@ -78,6 +78,32 @@ fn a_run_stopped_before_the_flag_store_is_rejected(mut cut_before_the_flag: Exec
     assert_eq!(
         cut_before_the_flag.verify(),
         Err("public output words do not encode the claimed output length".to_owned())
+    );
+}
+
+#[rstest]
+fn segments_in_another_order_are_rejected(mut cut_before_the_flag: Execution) {
+    cut_before_the_flag.proofs.reverse();
+    let verdict = verify_segments(
+        cut_before_the_flag.proofs,
+        PcsConfig::default(),
+        &cut_before_the_flag.preprocessing,
+    );
+    assert_eq!(
+        verdict.map_err(|error| error.to_string()),
+        Err(
+            "segment boundary mismatch between segments 0 and 1: final_pc != initial_pc".to_owned()
+        )
+    );
+}
+
+#[rstest]
+fn an_execution_with_an_invalid_proof_is_rejected(mut cut_before_the_flag: Execution) {
+    let claim = &mut cut_before_the_flag.proofs[1].vm.interaction_claim;
+    claim.shared_relation_sum = -claim.shared_relation_sum;
+    assert_eq!(
+        cut_before_the_flag.verify(),
+        Err("VM shared-relation claim does not match its committed interactions.".to_owned())
     );
 }
 

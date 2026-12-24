@@ -11,9 +11,9 @@ use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::BitReversedOrder;
 use stwo::prover::poly::circle::CircleEvaluation;
 
-use crate::linear_ops::LinearOpsPreprocessed;
-use crate::qm31_inv::Qm31InvPreprocessed;
-use crate::qm31_mul::Qm31MulPreprocessed;
+use crate::linear_ops::{LinearOpsActivation, LinearOpsPreprocessed};
+use crate::qm31_inv::{Qm31InvActivation, Qm31InvPreprocessed};
+use crate::qm31_mul::{Qm31MulActivation, Qm31MulPreprocessed};
 use crate::recorder::{Arena, Op};
 use crate::{LinearOpsTable, Qm31InvTable, Qm31MulTable};
 
@@ -161,10 +161,17 @@ pub(crate) fn lower_arena_operations(
             Op::Mul(a, b) => {
                 let av = limbs(arena.nodes[a].value);
                 let bv = limbs(arena.nodes[b].value);
-                traces.qm31_mul.push(
-                    av[0], av[1], av[2], av[3], bv[0], bv[1], bv[2], bv[3], out[0], out[1], out[2],
-                    out[3], circuit_id, node_id, a as u32, b as u32, uses[id], 1,
-                );
+                traces.qm31_mul.activate(Qm31MulActivation {
+                    a: av,
+                    b: bv,
+                    c: out,
+                    circuit_id,
+                    node_id,
+                    lhs_id: a as u32,
+                    rhs_id: b as u32,
+                    uses: uses[id],
+                    in_circuit: 1,
+                });
                 traces.qm31_mul_schedule.push(Qm31MulScheduleRow {
                     circuit_id,
                     node_id,
@@ -175,10 +182,15 @@ pub(crate) fn lower_arena_operations(
             }
             Op::Inverse(a) => {
                 let av = limbs(arena.nodes[a].value);
-                traces.qm31_inv.push(
-                    av[0], av[1], av[2], av[3], out[0], out[1], out[2], out[3], circuit_id,
-                    node_id, a as u32, uses[id], 1,
-                );
+                traces.qm31_inv.activate(Qm31InvActivation {
+                    a: av,
+                    inv: out,
+                    circuit_id,
+                    node_id,
+                    lhs_id: a as u32,
+                    uses: uses[id],
+                    in_circuit: 1,
+                });
                 traces.qm31_inv_schedule.push(Qm31InvScheduleRow {
                     circuit_id,
                     node_id,
@@ -194,11 +206,19 @@ pub(crate) fn lower_arena_operations(
                 } else {
                     (0, 1)
                 };
-                traces.linear_ops.push(
-                    circuit_id, node_id, is_add, is_sub, 0, a as u32, b as u32, av[0], av[1],
-                    av[2], av[3], bv[0], bv[1], bv[2], bv[3], out[0], out[1], out[2], out[3],
-                    uses[id],
-                );
+                traces.linear_ops.activate(LinearOpsActivation {
+                    circuit_id,
+                    node_id,
+                    is_add,
+                    is_sub,
+                    is_neg: 0,
+                    lhs_id: a as u32,
+                    rhs_id: b as u32,
+                    lhs: av,
+                    rhs: bv,
+                    out,
+                    uses: uses[id],
+                });
                 traces.linear_ops_schedule.push(LinearOpsScheduleRow {
                     circuit_id,
                     node_id,
@@ -212,10 +232,19 @@ pub(crate) fn lower_arena_operations(
             }
             Op::Neg(a) => {
                 let av = limbs(arena.nodes[a].value);
-                traces.linear_ops.push(
-                    circuit_id, node_id, 0, 0, 1, a as u32, 0, av[0], av[1], av[2], av[3], 0, 0, 0,
-                    0, out[0], out[1], out[2], out[3], uses[id],
-                );
+                traces.linear_ops.activate(LinearOpsActivation {
+                    circuit_id,
+                    node_id,
+                    is_add: 0,
+                    is_sub: 0,
+                    is_neg: 1,
+                    lhs_id: a as u32,
+                    rhs_id: 0,
+                    lhs: av,
+                    rhs: Default::default(),
+                    out,
+                    uses: uses[id],
+                });
                 traces.linear_ops_schedule.push(LinearOpsScheduleRow {
                     circuit_id,
                     node_id,

@@ -113,7 +113,7 @@ stwo_macros::define_air_fns! {
         empty_active: u32::from(proof_kind == ProofKind::EmptyLeaf),
     },
 
-    relation wire(6);
+    relation wire;
 
     fn qm31_mul(
         a_0, a_1, a_2, a_3,
@@ -172,13 +172,17 @@ pub use component::air::{Component, Eval};
 /// Record `a * b` in the trace table and return the product.
 pub fn push_mul(table: &mut Qm31MulTable, a: QM31, b: QM31) -> QM31 {
     let c = a * b;
-    let a = a.to_m31_array();
-    let b = b.to_m31_array();
-    let limbs = c.to_m31_array();
-    table.push(
-        a[0].0, a[1].0, a[2].0, a[3].0, b[0].0, b[1].0, b[2].0, b[3].0, limbs[0].0, limbs[1].0,
-        limbs[2].0, limbs[3].0, 0, 0, 0, 0, 0, 0,
-    );
+    table.activate(Qm31MulActivation {
+        a: a.to_m31_array().map(|word| word.0),
+        b: b.to_m31_array().map(|word| word.0),
+        c: c.to_m31_array().map(|word| word.0),
+        circuit_id: 0,
+        node_id: 0,
+        lhs_id: 0,
+        rhs_id: 0,
+        uses: 0,
+        in_circuit: 0,
+    });
     c
 }
 
@@ -246,30 +250,8 @@ mod tests {
         let mut table = Qm31MulTable::new();
         let a = random_qm31(&mut rng);
         let b = random_qm31(&mut rng);
-        let a_limbs = a.to_m31_array();
-        let b_limbs = b.to_m31_array();
-        let c = (a * b).to_m31_array();
-        // Corrupt one product limb.
-        table.push(
-            a_limbs[0].0,
-            a_limbs[1].0,
-            a_limbs[2].0,
-            a_limbs[3].0,
-            b_limbs[0].0,
-            b_limbs[1].0,
-            b_limbs[2].0,
-            b_limbs[3].0,
-            c[0].0 + 1,
-            c[1].0,
-            c[2].0,
-            c[3].0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-        );
+        push_mul(&mut table, a, b);
+        table.c_0[0] += 1;
         assert_table_satisfies_constraints(table);
     }
 

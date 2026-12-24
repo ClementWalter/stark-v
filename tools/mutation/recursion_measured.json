@@ -1,0 +1,30 @@
+{
+  "hardware": "x86-64, 4 cores, 16 GB; the two longer searches on an arm64 Apple laptop, 12 cores, 64 GB",
+  "runs": [
+    {
+      "commit": "b8ad4f472",
+      "command": "RULE_REPORT=all.json RULE_BUDGET=60 cargo test --release -p recursion --lib -- --ignored --exact rule_campaign::campaign",
+      "result": "ok in 757.74 s, 7,270,068 kB resident at most; 72 searches, those of `fri_merkle_leaf` and `poseidon2` cut by the budget. The probe of this run had no pass over the rows that exercise an idle constraint"
+    },
+    {
+      "commit": "b8ad4f472",
+      "command": "RULE_REPORT=eight.json RULE_BUDGET=90 RULE_ONLY=transcript_air,pow_check,relation_challenge,vm_public_claim_hash,vm_air_composition_input,qm31_mul,qm31_inv,linear_ops cargo test --release -p recursion --lib -- --ignored --exact rule_campaign::campaign",
+      "result": "ok in 442.81 s, 7,396,904 kB resident at most; 16 searches, none cut, with that pass"
+    },
+    {
+      "commit": "b8ad4f472",
+      "command": "cargo test --release -p recursion --lib -- --exact rule_campaign::the_tuples_of_a_real_leaf_cancel",
+      "result": "ok in 180.62 s, 5,392,380 kB resident at most"
+    },
+    {
+      "commit": "fed0e9820",
+      "command": "RULE_REPORT=fri_merkle_leaf.json RULE_BUDGET=1500 RULE_ONLY=fri_merkle_leaf cargo test --release -p recursion --lib -- --ignored --exact rule_campaign::campaign",
+      "result": "ok in 236.93 s; the search of `fri_merkle_leaf` ended on both units, `segment_leaf` and `empty_leaf`, within the budget"
+    },
+    {
+      "commit": "fed0e9820",
+      "command": "RULE_REPORT=poseidon2.json RULE_BUDGET=1500 RULE_ONLY=poseidon2 cargo test --release -p recursion --lib -- --ignored --exact rule_campaign::campaign",
+      "result": "ok in 258.73 s; the search of `poseidon2` ended on both units, `segment_leaf` and `empty_leaf`, within the budget"
+    }
+  ]
+}

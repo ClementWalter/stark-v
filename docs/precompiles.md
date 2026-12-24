@@ -15,8 +15,7 @@ and proves it in its own instance, binding the two proofs through their shared
 LogUp relation. The VM constituent emits `(input, output)` permutation tuples;
 the hash constituent consumes them and attests they are real permutations. The
 current prover stages the two ordered commitments around one joint transcript
-handshake. The measured scheduler uses capped outer Rayon waves for independent
-tree proofs and retains STWO parallelism for the single proof left at the root.
+handshake. The tree driver runs one proof at a time with STWO parallelism.
 Scheduling remains an optimization, not a soundness requirement. Further hash
 functions can follow the same relation-bound segment-artifact pattern.
 
@@ -90,9 +89,8 @@ before deriving the segment statement.
    extra tuple proofs at exact shared-sum cancellation. The generated Poseidon2
    AIR rejects outputs re-paired with different inputs, and the recursive leaf
    rejects independent mutations across the detached proof wire.
-7. **scheduling**: one Rayon pool proves at most two independent tree jobs at a
-   time and also serves STWO proof kernels. The cap keeps peak RSS within the
-   measured 35.56 GB envelope and descendants are discarded after every level.
+7. **Scheduling**. One Rayon pool runs the kernels of one proof at a time. The
+   prover discards descendants after every level.
 
 ## What it buys
 
@@ -100,8 +98,8 @@ before deriving the segment statement.
   permutation trace from the VM proof. The measured split improves the
   segment-leaf root but is effectively neutral for binary and padded roots; it
   is not a blanket performance win.
-- A dedicated hash instance can be sized independently. Safe outer scheduling
-  overlaps at most two independent proofs under the measured memory limit.
+- The hash instance has its own capacity. The tree driver schedules proofs
+  sequentially so their extended traces do not overlap.
 - Each additional hash precompile is the same shape: a relation, a
   `define_air_fns!` table, a prover instance, one sum check in the binder. A
   guest-visible precompile call (ecall) reduces to emitting the relation from a
@@ -117,11 +115,9 @@ The PRE-001 runs on 2026-08-06 compared these end-to-end test times.
 | Binary            | 940.10 s             | 949.04 s        | +0.95%      |
 | Padded binary     | 2,091.22 s           | 2,095.59 s      | +0.21%      |
 
-On that profile the shared scheduler proved a binary root in 949.04 seconds with
-34.62 GB peak RSS. With outer Rayon alone, the same source took 1,139.75 seconds
-and used 35.17 GB peak RSS. That was 20.10% longer and 0.55 GB more memory. The
-scheduler retains the capped outer waves and STWO inner parallelism in one Rayon
-pool.
+The packed Poseidon2 implementation hashes lifted leaves directly from committed
+columns. See [MEM-001](roadmap.md#mem-001--2026-12-24) for peak memory and the
+proof byte comparison across tree sizes.
 
 Reordering complete tuples is valid because LogUp authenticates a multiset;
 changing how inputs and outputs are paired is not.

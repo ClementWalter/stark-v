@@ -28,6 +28,7 @@ use super::control_air::{
     SEGMENT_VERIFIER_ID,
 };
 use super::fixed_columns::fixed_columns;
+use crate::fixed_columns::MIN_LOG_SIZE;
 use fri_merkle_anchor_dsl::FriMerkleAnchorFixedRow;
 use fri_merkle_leaf_dsl::{FriMerkleLeafFixedChunk, FriMerkleLeafFixedRow};
 use fri_merkle_node_dsl::FriMerkleNodeFixedRow;
@@ -42,8 +43,6 @@ use super::wire::ProofKind;
 use super::wire::{FriLayerWire, Qm31Wire};
 use crate::MerklePathTable;
 use crate::merkle_path::{PathStep, push_path_step};
-
-const MIN_LOG_SIZE: u32 = 4;
 
 /// One local-subtree node and the opening coordinates of its children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -510,12 +509,12 @@ pub mod fri_merkle_leaf_dsl {
             leaf_tag: LEAF_TAG,
         },
 
-        relation poseidon2_io(32);
-        relation fri_merkle_value_word(6);
-        relation fri_merkle_leaf_state(21);
-        relation fri_merkle_route(4);
-        relation merkle_node(11);
-        relation fri_merkle_local_root(11);
+        relation poseidon2_io;
+        relation fri_merkle_value_word;
+        relation fri_merkle_leaf_state;
+        relation fri_merkle_route;
+        relation merkle_node;
+        relation fri_merkle_local_root;
 
         fn fri_merkle_leaf(
             position, first_leaf,
@@ -711,9 +710,9 @@ pub mod fri_merkle_node_dsl {
             binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
         },
 
-        relation poseidon2_io(32);
-        relation merkle_node(11);
-        relation fri_merkle_local_root(11);
+        relation poseidon2_io;
+        relation merkle_node;
+        relation fri_merkle_local_root;
 
         fn fri_merkle_node(
             index,
@@ -838,11 +837,11 @@ pub mod fri_merkle_anchor_dsl {
             fri_merkle_kind: QueryPositionKind::FriMerkle.as_u32(),
         },
 
-        relation query_position(6);
-        relation merkle_node(11);
-        relation fri_merkle_local_root(11);
-        relation fri_merkle_route(4);
-        relation verifier_step(7);
+        relation query_position;
+        relation merkle_node;
+        relation fri_merkle_local_root;
+        relation fri_merkle_route;
+        relation verifier_step;
 
         fn fri_merkle_anchor(
             position,
@@ -1247,7 +1246,7 @@ fn push_fri_leaves(
     let mut state = [0_u32; T];
     for row in &preprocessed.leaf_rows {
         let Some(opening) = select_opening(witness, row.verifier_id)? else {
-            table.push_row(&[0; 1 + 2 + T + RATE + T]);
+            table.push_padding();
             continue;
         };
         let query_opening = opening_query(opening, row.verifier_id, row.layer, row.query)?;
@@ -1294,12 +1293,13 @@ fn push_fri_leaves(
                 .rem_euclid(u64::from(P)) as u32;
         }
         let output = poseidon2_traced_state(poseidon2, permutation_input, false, true);
-        let mut values = Vec::with_capacity(1 + 2 + T + RATE + T);
-        values.extend([1, position, first_leaf]);
-        values.extend(previous);
-        values.extend(chunks);
-        values.extend(output);
-        table.push_row(&values);
+        table.activate(fri_merkle_leaf_dsl::FriMerkleLeafActivation {
+            position,
+            first_leaf,
+            previous,
+            chunk: chunks,
+            output,
+        });
 
         if row.last_mask == 1 {
             let index = checked_mul_add_index(
@@ -1336,7 +1336,7 @@ fn push_fri_nodes(
 ) -> Result<(), FriMerkleError> {
     for row in &preprocessed.node_rows {
         let Some(opening) = select_opening(witness, row.verifier_id)? else {
-            table.push_row(&[0; 1 + 1 + DIGEST_WORDS * 4]);
+            table.push_padding();
             continue;
         };
         let geometry = layer_geometry(preprocessed, row.verifier_id, row.layer)?;
@@ -1395,13 +1395,20 @@ fn push_fri_nodes(
         let parent = output[..DIGEST_WORDS]
             .try_into()
             .expect("Merkle digest is one rate block");
-        let mut values = Vec::with_capacity(1 + 1 + DIGEST_WORDS * 4);
-        values.extend([1, index]);
-        values.extend(left);
-        values.extend(right);
-        values.extend(parent);
-        values.extend_from_slice(&output[DIGEST_WORDS..]);
-        table.push_row(&values);
+        table.activate(fri_merkle_node_dsl::FriMerkleNodeActivation {
+            index,
+            left,
+            right,
+            parent,
+            output_8: output[8],
+            output_9: output[9],
+            output_10: output[10],
+            output_11: output[11],
+            output_12: output[12],
+            output_13: output[13],
+            output_14: output[14],
+            output_15: output[15],
+        });
         insert_local_node(
             local_nodes,
             LocalNodeKey {
@@ -1429,7 +1436,7 @@ fn push_fri_anchors_and_paths(
 ) -> Result<(), FriMerkleError> {
     for row in &preprocessed.anchor_rows {
         let Some(opening) = select_opening(witness, row.verifier_id)? else {
-            anchor_table.push_row(&[0; 1 + 1 + DIGEST_WORDS]);
+            anchor_table.push_padding();
             continue;
         };
         let position = routed_root_position(
@@ -1447,10 +1454,10 @@ fn push_fri_anchors_and_paths(
             index: position,
         };
         let local_root = get_local_node(local_nodes, root_key)?;
-        let mut values = Vec::with_capacity(1 + 1 + DIGEST_WORDS);
-        values.extend([1, position]);
-        values.extend(local_root);
-        anchor_table.push_row(&values);
+        anchor_table.activate(fri_merkle_anchor_dsl::FriMerkleAnchorActivation {
+            position,
+            digest: local_root,
+        });
 
         let query_opening = opening_query(opening, row.verifier_id, row.layer, row.query)?;
         let mut child = local_root;

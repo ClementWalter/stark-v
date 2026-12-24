@@ -4,14 +4,12 @@
 //! each one must be its own residue. The IO words add one emission or one
 //! consumption at their address, so no address may appear twice.
 
-use air::JUMP_ADDRESS_LIMIT;
 use air::trace::ACCESS_SLOTS;
+use air::{JUMP_ADDRESS_LIMIT, WORD_BYTES};
 use stwo::core::fields::m31::P as M31_MODULUS;
 use thiserror::Error;
 
 use crate::public_data::{IoEntries, PublicData};
-
-const WORD_BYTES: u32 = 4;
 
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum PublicDataError {

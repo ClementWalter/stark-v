@@ -673,7 +673,7 @@ mod preprocessed_schedule {
             active: u32::from(proof_kind),
         },
 
-        relation pass(1);
+        relation pass;
 
         fn schedule(row_mask, value, active) {
             emit(row_mask * active) pass(value);
@@ -718,7 +718,7 @@ mod mixed_preprocessed_schedule {
             active: u32::from(proof_kind),
         },
 
-        relation pass(1);
+        relation pass;
 
         fn mixed_schedule(value, row_mask, expected, active) {
             constrain enabler - row_mask;
@@ -727,6 +727,93 @@ mod mixed_preprocessed_schedule {
             return value;
         }
     }
+}
+
+mod activation_schedule {
+    stwo_macros::define_air_fns! {
+        max_degree: 3,
+        embedded: [],
+        embedded_component: true,
+        embedded_relations: crate::mixed_preprocessed_schedule::Relations,
+        embedded_preprocessed: {
+            row_mask: "activation_row_mask",
+        },
+        embedded_proof_kind: bool,
+
+        relation pass;
+
+        fn named_row(value, limb: [felt; 2], row_mask) {
+            let total = limb[0] + limb[1];
+            hint result = value * total;
+            constrain result - value * total;
+            // The final factor vanishes, so only the cubic's own equality binds it.
+            constrain value * value * value * (value - 7);
+            emit(row_mask) pass(result);
+            return result;
+        }
+    }
+}
+
+#[test]
+fn named_activation_computes_the_committed_hint() {
+    use activation_schedule::{NamedRowActivation, NamedRowTable};
+    let mut table = NamedRowTable::new();
+    table.activate(NamedRowActivation {
+        limb: [2, 3],
+        value: 7,
+    });
+    assert_eq!(table.result[0], 35);
+}
+
+#[test]
+fn named_activation_materializes_the_cubic() {
+    check_named_product(false);
+}
+
+#[test]
+#[should_panic(expected = "row: #0, constraint #")]
+fn named_activation_binds_the_materialized_cubic() {
+    check_named_product(true);
+}
+
+fn check_named_product(change_cell: bool) {
+    use activation_schedule::{NamedRowActivation, NamedRowTable};
+    use stwo::core::pcs::TreeVec;
+    use stwo::core::poly::circle::CanonicCoset;
+    use stwo_constraint_framework::{FrameworkEval, assert_constraints_on_polys};
+
+    let mut table = NamedRowTable::new();
+    table.activate(NamedRowActivation {
+        limb: [2, 3],
+        value: 7,
+    });
+    if change_cell {
+        table.named_row_t0[0] += 1;
+    }
+    let trace = table.into_witness();
+    let log_size = trace[0].domain.log_size();
+    let fixed = vec![trace[0].clone()];
+    let relations = mixed_preprocessed_schedule::Relations::dummy();
+    let (interaction, sum) =
+        activation_schedule::gen_interaction_trace(&trace, &fixed, true, &relations);
+    let traces = TreeVec::new(vec![fixed, trace, interaction]);
+    let polys = traces.map_cols(|column| column.interpolate());
+    let eval = activation_schedule::eval(log_size, true, &relations);
+    assert_constraints_on_polys(
+        &polys,
+        CanonicCoset::new(log_size),
+        |row| {
+            eval.evaluate(row);
+        },
+        sum,
+    );
+}
+
+#[test]
+fn named_padding_has_no_active_or_derived_values() {
+    let mut table = activation_schedule::NamedRowTable::new();
+    table.push_padding();
+    assert!(table.into_columns().iter().all(|column| column[0] == 0));
 }
 
 mod repeated_preprocessed_schedule {
@@ -947,7 +1034,7 @@ fn test_uniform_eval_derives_params_from_the_proof_kind() {
 #[test]
 fn test_mixed_component_commits_only_witness_columns() {
     let mut table = mixed_preprocessed_schedule::MixedScheduleTable::new();
-    table.push(7);
+    table.activate(mixed_preprocessed_schedule::MixedScheduleActivation { value: 7 });
 
     assert_eq!(table.into_witness().len(), 2);
 }
@@ -994,7 +1081,7 @@ fn test_mixed_component_shares_air_and_interaction_frame() {
     };
     let preprocessed = vec![make_column(1, true), make_column(7, false)];
     let mut table = mixed_preprocessed_schedule::MixedScheduleTable::new();
-    table.push(7);
+    table.activate(mixed_preprocessed_schedule::MixedScheduleActivation { value: 7 });
     let trace = table.into_witness();
     let relations = mixed_preprocessed_schedule::Relations::dummy();
     let (interaction, claimed_sum) =

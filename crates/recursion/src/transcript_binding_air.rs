@@ -27,9 +27,7 @@ use super::transcript::{HashPurpose, RecordingTranscriptBackend, SpongeRow, Tran
 use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError};
 use super::transcript_program::VerifierTranscriptExecution;
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 /// Universal call layout derived from one VM plan and one recursion plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -263,13 +261,13 @@ stwo_macros::define_air_fns! {
         binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
     },
 
-    relation hash_call_control(7);
-    relation hash_data(11);
-    relation hash_output(12);
-    relation transcript_frame_output(10);
-    relation transcript_pow_frame(14);
-    relation verifier_step(7);
-    relation transcript_frame_word(4);
+    relation hash_call_control;
+    relation hash_data;
+    relation hash_output;
+    relation transcript_frame_output;
+    relation transcript_pow_frame;
+    relation verifier_step;
+    relation transcript_frame_word;
 
     fn transcript_call_binding(
         chunk_0, chunk_1, chunk_2, chunk_3,
@@ -434,10 +432,7 @@ pub fn push_call_bindings(
             ([0; RATE], [air::digest::M31Word::ZERO; RATE])
         };
         let output = output.map(air::digest::M31Word::as_u32);
-        table.push(
-            chunk[0], chunk[1], chunk[2], chunk[3], chunk[4], chunk[5], chunk[6], chunk[7],
-            output[0], output[1], output[2], output[3], output[4], output[5], output[6], output[7],
-        );
+        table.activate(TranscriptCallBindingActivation { chunk, output });
     }
     Ok(())
 }

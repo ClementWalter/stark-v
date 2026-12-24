@@ -28,10 +28,10 @@ use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::vm_air_composition_circuit::VmAirCompositionCircuit;
 use super::wire::ProofKind;
 use crate::circuit::{limbs, use_counts_for_outputs};
+use crate::fixed_columns::MIN_LOG_SIZE;
 use crate::recorder::{ConstraintCircuit, Op};
 use crate::verifier_circuit::InputSource;
 
-const MIN_LOG_SIZE: u32 = 4;
 const RELATION_CHALLENGE_WORD_COUNT_U32: u32 = 8;
 
 /// Universal modes in which one fixed arithmetic-circuit anchor is active.
@@ -726,11 +726,11 @@ stwo_macros::define_air_fns! {
         oods_point_kind: VerifierRandomnessKind::OodsPoint.as_u32(),
     },
 
-    relation verifier_input_word(5);
-    relation relation_challenge_word(5);
-    relation verifier_randomness_word(5);
-    relation statement_word(3);
-    relation wire(6);
+    relation verifier_input_word;
+    relation relation_challenge_word;
+    relation verifier_randomness_word;
+    relation statement_word;
+    relation wire;
 
     fn vm_air_composition_input(
         value,
@@ -975,7 +975,7 @@ pub fn push_segment_air_composition_inputs(
     }
     for row in &preprocessed.rows {
         let Some(source) = row.source else {
-            table.push(0);
+            table.activate(VmAirCompositionInputActivation { value: 0 });
             continue;
         };
         let value = values
@@ -983,7 +983,7 @@ pub fn push_segment_air_composition_inputs(
             .ok_or(VmAirCompositionInputError::InputCoordinateMismatch {
                 node_id: row.fixed.node_id,
             })?;
-        table.push(value);
+        table.activate(VmAirCompositionInputActivation { value });
     }
     if !values.is_empty() {
         return Err(VmAirCompositionInputError::InputCountMismatch {
@@ -1248,7 +1248,7 @@ impl std::error::Error for VmAirCompositionInputError {}
 mod tests {
     use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
-    use prover::components::{COMPONENT_COUNT, COMPONENT_NAMES};
+    use prover::components::COMPONENT_COUNT;
     use prover::relations::Relations;
     use rstest::rstest;
     use stwo::core::fields::qm31::SecureField;
@@ -1268,14 +1268,10 @@ mod tests {
     const CIRCUIT_ID: u32 = 43;
 
     fn component_log_sizes() -> [u32; COMPONENT_COUNT] {
-        core::array::from_fn(|index| match COMPONENT_NAMES[index] {
-            "bitwise" => 18,
-            "range_check_20" | "range_check_8_8_4" => 20,
-            "range_check_8_11" => 19,
-            "range_check_8_8" => 16,
-            "range_check_m31" => 15,
-            _ => 6,
-        })
+        prover::components::Claim::with_trace_log_size(
+            crate::profile::VM_DYNAMIC_COMPONENT_LOG_SIZE,
+        )
+        .component_log_sizes()
     }
 
     fn circuits(kind: ProofKind) -> (VmAirCompositionCircuit, VmAirCompositionCircuit) {

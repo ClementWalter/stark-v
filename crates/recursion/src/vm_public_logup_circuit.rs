@@ -480,7 +480,7 @@ fn validate_input_address_offsets(
     shape: VmPublicClaimShape,
 ) -> Result<(), VmPublicLogupCircuitError> {
     let last_index = shape.max_input_words().saturating_sub(1);
-    let offset = u64::from(last_index) * 4;
+    let offset = u64::from(last_index) * u64::from(air::WORD_BYTES);
     let largest_sum = u64::from(M31_MODULUS - 1) + offset;
     if largest_sum > u64::from(u32::MAX) {
         return Err(VmPublicLogupCircuitError::InputAddressMayWrap {

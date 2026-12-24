@@ -1373,6 +1373,7 @@ pub(crate) fn generate_prover_columns(opcode: &OpcodeDef) -> syn::Result<proc_ma
     let include_enabler = count_opcode_flags(&opcode.fields) == 0;
     let flat_fields = flatten_fields(&opcode.fields, include_enabler);
     let field_count = flat_fields.len();
+    let lookup_batches = opcode.lookups.entries.len().div_ceil(opcode.lookups.batch);
 
     let owned_fields: Vec<_> = flat_fields.iter().map(|f| quote! { pub #f: T }).collect();
 
@@ -1405,6 +1406,14 @@ pub(crate) fn generate_prover_columns(opcode: &OpcodeDef) -> syn::Result<proc_ma
         impl<T> #struct_name<T> {
             /// Number of columns in this struct.
             pub const SIZE: usize = #field_count;
+
+            /// One secure interaction column per batch in the table's lookup block.
+            pub const LOOKUP_BATCHES: usize = #lookup_batches;
+
+            /// Emit named witness columns in the same order as the evaluator's masks.
+            pub fn into_ordered_columns(self) -> Vec<T> {
+                vec![#(self.#flat_fields),*]
+            }
 
             /// Column names as strings (for debug printing).
             pub const NAMES: &'static [&'static str] = &[
@@ -1440,6 +1449,14 @@ pub(crate) fn generate_prover_columns(opcode: &OpcodeDef) -> syn::Result<proc_ma
 
 /// Generate a single table struct and impl
 pub(crate) fn generate_table(opcode: &OpcodeDef) -> proc_macro2::TokenStream {
+    generate_table_storage(opcode, true)
+}
+
+/// Embedded activations write their own columns and need no raw row API.
+pub(crate) fn generate_table_storage(
+    opcode: &OpcodeDef,
+    positional: bool,
+) -> proc_macro2::TokenStream {
     let struct_name = table_name(&opcode.name);
 
     // Determine if we should include enabler based on opcode flags
@@ -1531,6 +1548,25 @@ pub(crate) fn generate_table(opcode: &OpcodeDef) -> proc_macro2::TokenStream {
     // Generate Table column entries for to_table method
     let table_columns = generate_table_columns(&opcode.fields, include_enabler);
 
+    let writers = positional.then(|| {
+        quote! {
+            #[inline]
+            #[allow(clippy::too_many_arguments)]
+            pub fn push(&mut self, #(#push_params),*) {
+                #enabler_push_stmt
+                #(#push_stmts)*
+            }
+
+            #[inline]
+            pub fn push_row(&mut self, row: &[u32]) {
+                debug_assert_eq!(row.len(), #row_len);
+                let mut idx = 0usize;
+                #enabler_push_row_stmt
+                #(#push_row_stmts)*
+            }
+        }
+    });
+
     quote! {
         #[derive(Clone, Default)]
         pub struct #struct_name {
@@ -1587,20 +1623,7 @@ pub(crate) fn generate_table(opcode: &OpcodeDef) -> proc_macro2::TokenStream {
                 #is_empty_impl
             }
 
-            #[inline]
-            #[allow(clippy::too_many_arguments)]
-            pub fn push(&mut self, #(#push_params),*) {
-                #enabler_push_stmt
-                #(#push_stmts)*
-            }
-
-            #[inline]
-            pub fn push_row(&mut self, row: &[u32]) {
-                debug_assert_eq!(row.len(), #row_len);
-                let mut idx = 0usize;
-                #enabler_push_row_stmt
-                #(#push_row_stmts)*
-            }
+            #writers
 
             /// Consumes the table and returns columns as a Vec in canonical order.
             /// Order matches the column struct field order.
@@ -1611,8 +1634,7 @@ pub(crate) fn generate_table(opcode: &OpcodeDef) -> proc_macro2::TokenStream {
             }
 
             /// Convert table to trace columns, padding to power of 2.
-            /// Always produces columns with minimum log_size of 4 (16 rows),
-            /// even for empty tables.
+            /// Empty tables still occupy one SIMD vector.
             ///
             /// Consumes self since the table is no longer needed after trace generation.
             pub fn into_witness(
@@ -1623,7 +1645,8 @@ pub(crate) fn generate_table(opcode: &OpcodeDef) -> proc_macro2::TokenStream {
                 stwo::prover::poly::BitReversedOrder,
             >> {
                 let len = self.len() as u32;
-                let log_size = len.next_power_of_two().ilog2().max(4);
+                let log_size = len.next_power_of_two().ilog2()
+                    .max(stwo::prover::backend::simd::m31::LOG_N_LANES);
                 self.into_witness_with_log_size(log_size)
                     .expect("the natural trace log size contains every row")
             }
@@ -1646,7 +1669,7 @@ pub(crate) fn generate_table(opcode: &OpcodeDef) -> proc_macro2::TokenStream {
                 use stwo::prover::poly::circle::CircleEvaluation;
 
                 let padded_len = 1_u32.checked_shl(log_size)?;
-                if log_size < 4 || self.len() > padded_len as usize {
+                if log_size < stwo::prover::backend::simd::m31::LOG_N_LANES || self.len() > padded_len as usize {
                     return None;
                 }
                 let columns = self.into_columns();

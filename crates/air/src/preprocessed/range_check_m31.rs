@@ -94,14 +94,7 @@ impl PreprocessedTable for Table {
     }
 
     fn column_ids() -> Vec<PreProcessedColumnId> {
-        vec![
-            PreProcessedColumnId {
-                id: "range_check_m31_lsl".into(),
-            },
-            PreProcessedColumnId {
-                id: "range_check_m31_msl".into(),
-            },
-        ]
+        crate::relations::relation_types::range_check_m31::column_ids()
     }
 }
 

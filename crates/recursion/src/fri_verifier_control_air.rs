@@ -27,8 +27,7 @@ use super::fri_verifier_input_air::FriVerifierRouteField;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::query_position_air::{QueryPositionKind, QueryPositionPreprocessed};
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
+use crate::fixed_columns::MIN_LOG_SIZE;
 
 /// One verifier plan and its fixed FRI circuit geometry.
 #[derive(Clone, Copy)]
@@ -327,9 +326,9 @@ stwo_macros::define_air_fns! {
         offset_field: FriVerifierRouteField::Offset.as_u32(),
     },
 
-    relation verifier_step(7);
-    relation query_position(6);
-    relation fri_verifier_route_word(6);
+    relation verifier_step;
+    relation query_position;
+    relation fri_verifier_route_word;
 
     fn fri_verifier_control(
         position, offset,
@@ -405,7 +404,7 @@ pub fn push_fri_verifier_control(
         } else {
             (0, 0)
         };
-        table.push(position, offset);
+        table.activate(FriVerifierControlActivation { position, offset });
     }
     Ok(())
 }

@@ -1,0 +1,4 @@
+{
+  "fri_merkle_leaf": "The tests of `fri_merkle_air` that tamper with an opening (`changed_fri_opening_cannot_reach_the_committed_root`, `malformed_fri_opening_is_rejected_before_hashing`, `routed_subtree_lookup_rejects_boundary_tampering`) exercise the component through the native checks, not rule by rule",
+  "poseidon2": "No test that forges a row of this component is named here"
+}

@@ -152,10 +152,15 @@ impl UniversalRelations {
     /// Tuple size of the relation held by `field`, checked at compile time by
     /// every component that declares it.
     pub const fn arity(field: &str) -> usize {
+        Self::descriptor(field).size
+    }
+
+    /// The field selects the same formal name and width used by the recorder.
+    pub(crate) const fn descriptor(field: &str) -> RelationDescriptor {
         let mut index = 0;
         while index < LOCAL_RELATIONS.len() {
             if same_name(LOCAL_RELATIONS[index].0, field) {
-                return LOCAL_RELATIONS[index].1.size;
+                return LOCAL_RELATIONS[index].1;
             }
             index += 1;
         }
@@ -163,7 +168,7 @@ impl UniversalRelations {
         while index < Relations::DESCRIPTORS.len() {
             // VM relation types share the name of their bundle field.
             if same_name(Relations::DESCRIPTORS[index].name, field) {
-                return Relations::DESCRIPTORS[index].size;
+                return Relations::DESCRIPTORS[index];
             }
             index += 1;
         }

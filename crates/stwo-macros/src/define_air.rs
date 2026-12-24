@@ -310,6 +310,8 @@ pub fn define_air(input: TokenStream) -> TokenStream {
         })
         .collect();
     let access_slots = crate::ACCESS_SLOTS;
+    let register_space = crate::REGISTER_SPACE;
+    let memory_space = crate::MEMORY_SPACE;
     let trace_tokens =
         generate_trace_tables(&trace_def, &externals, quote!(crate::trace::ClockGapTable));
 
@@ -342,6 +344,10 @@ pub fn define_air(input: TokenStream) -> TokenStream {
 
             /// Memory accesses one instruction can order inside its cycle.
             pub const ACCESS_SLOTS: u32 = #access_slots;
+
+            /// Address tags shared by instruction rows, clock gaps and public tuples.
+            pub const REGISTER_SPACE: u32 = #register_space;
+            pub const MEMORY_SPACE: u32 = #memory_space;
 
             /// Memory-argument time of one access. Slots order the accesses
             /// of a single instruction.

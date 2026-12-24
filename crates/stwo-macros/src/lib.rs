@@ -36,6 +36,10 @@ mod trace_tables;
 /// Memory accesses one row can order inside a single instruction cycle.
 pub(crate) const ACCESS_SLOTS: u32 = 4;
 
+// A dynamic word access uses its memory selector directly as the space tag.
+pub(crate) const REGISTER_SPACE: u32 = 0;
+pub(crate) const MEMORY_SPACE: u32 = 1;
+
 // =============================================================================
 // Trace Table Macros (from runner-macros)
 // =============================================================================
@@ -282,6 +286,29 @@ pub fn relations(input: TokenStream) -> TokenStream {
 /// `max_degree` parameter drives materialization: multiplicative chains
 /// that would breach it are unrolled into committed intermediate columns,
 /// additive chains stay inline.
+///
+/// The generated constant assertion checks the flattened tuple against the
+/// registry even when all calls in this block agree.
+///
+/// ```compile_fail,E0080
+/// # stwo_constraint_framework::relation!(Pair, 2);
+/// # #[derive(Clone)]
+/// # pub struct Registry { pub pair: Pair }
+/// # impl Registry { pub const fn arity(_: &str) -> usize { 2 } }
+/// stwo_macros::define_air_fns! {
+///     max_degree: 3,
+///     embedded: [],
+///     embedded_component: true,
+///     embedded_relations: crate::Registry,
+///     embedded_proof_kind: bool,
+///     relation pair;
+///     fn row(x) {
+///         emit pair(x);
+///         return x;
+///     }
+/// }
+/// # fn main() {}
+/// ```
 ///
 /// # Example
 /// ```ignore

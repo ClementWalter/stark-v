@@ -18,10 +18,13 @@ pub const COMMIT_SYSCALL_ID: u32 = 1;
 pub const COMMIT_HASH_DOMAIN: u32 = 0x434f_4d4d;
 
 /// All RV32IM opcodes.
+///
+/// Zero is no opcode: an address without an instruction has zero leaves in the
+/// program tree, and no row can execute them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Opcode {
     // R-type ALU
-    Add,
+    Add = 1,
     Sub,
     Sll,
     Slt,
@@ -268,5 +271,66 @@ mod tests {
     #[case::ebreak(0x0010_0073, None)]
     fn system_word_decoding_is_exact(#[case] word: u32, #[case] expected: Option<Opcode>) {
         assert_eq!(DecodedInst::decode(word).map(|inst| inst.opcode), expected);
+    }
+
+    /// The program row of an absent instruction has opcode zero.
+    #[rstest]
+    fn no_opcode_is_zero(
+        #[values(
+            Opcode::Add,
+            Opcode::Sub,
+            Opcode::Sll,
+            Opcode::Slt,
+            Opcode::Sltu,
+            Opcode::Xor,
+            Opcode::Srl,
+            Opcode::Sra,
+            Opcode::Or,
+            Opcode::And,
+            Opcode::Addi,
+            Opcode::Slti,
+            Opcode::Sltiu,
+            Opcode::Xori,
+            Opcode::Ori,
+            Opcode::Andi,
+            Opcode::Slli,
+            Opcode::Srli,
+            Opcode::Srai,
+            Opcode::Lb,
+            Opcode::Lh,
+            Opcode::Lw,
+            Opcode::Lbu,
+            Opcode::Lhu,
+            Opcode::Sb,
+            Opcode::Sh,
+            Opcode::Sw,
+            Opcode::Beq,
+            Opcode::Bne,
+            Opcode::Blt,
+            Opcode::Bge,
+            Opcode::Bltu,
+            Opcode::Bgeu,
+            Opcode::Jal,
+            Opcode::Jalr,
+            Opcode::Lui,
+            Opcode::Auipc,
+            Opcode::Mul,
+            Opcode::Mulh,
+            Opcode::Mulhsu,
+            Opcode::Mulhu,
+            Opcode::Div,
+            Opcode::Divu,
+            Opcode::Rem,
+            Opcode::Remu,
+            Opcode::Ecall
+        )]
+        opcode: Opcode,
+    ) {
+        assert_ne!(opcode as u32, 0);
+    }
+
+    #[test]
+    fn a_zero_word_is_no_instruction() {
+        assert!(DecodedInst::decode(0).is_none());
     }
 }

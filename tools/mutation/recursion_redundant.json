@@ -1,0 +1,146 @@
+{
+  "control.c000": {
+    "reason": "the component commits no column: the enabler whose booleanity the macro adds is a constant, and the constraint evaluates to zero whatever the fixed cells"
+  },
+  "pow_check.c051": {
+    "implied_by": [
+      "pow_check.c047",
+      "pow_check.c050",
+      "pow_check.c109",
+      "pow_check.c125"
+    ],
+    "reason": "`active[16] * word_bit[16]` binds only when bit 16 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c054": {
+    "implied_by": [
+      "pow_check.c050",
+      "pow_check.c053",
+      "pow_check.c110",
+      "pow_check.c125"
+    ],
+    "reason": "`active[17] * word_bit[17]` binds only when bit 17 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c057": {
+    "implied_by": [
+      "pow_check.c053",
+      "pow_check.c056",
+      "pow_check.c111",
+      "pow_check.c125"
+    ],
+    "reason": "`active[18] * word_bit[18]` binds only when bit 18 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c060": {
+    "implied_by": [
+      "pow_check.c056",
+      "pow_check.c059",
+      "pow_check.c112",
+      "pow_check.c125"
+    ],
+    "reason": "`active[19] * word_bit[19]` binds only when bit 19 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c063": {
+    "implied_by": [
+      "pow_check.c059",
+      "pow_check.c062",
+      "pow_check.c113",
+      "pow_check.c125"
+    ],
+    "reason": "`active[20] * word_bit[20]` binds only when bit 20 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c066": {
+    "implied_by": [
+      "pow_check.c062",
+      "pow_check.c065",
+      "pow_check.c114",
+      "pow_check.c125"
+    ],
+    "reason": "`active[21] * word_bit[21]` binds only when bit 21 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c069": {
+    "implied_by": [
+      "pow_check.c065",
+      "pow_check.c068",
+      "pow_check.c115",
+      "pow_check.c125"
+    ],
+    "reason": "`active[22] * word_bit[22]` binds only when bit 22 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c072": {
+    "implied_by": [
+      "pow_check.c068",
+      "pow_check.c071",
+      "pow_check.c116",
+      "pow_check.c125"
+    ],
+    "reason": "`active[23] * word_bit[23]` binds only when bit 23 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c075": {
+    "implied_by": [
+      "pow_check.c071",
+      "pow_check.c074",
+      "pow_check.c117",
+      "pow_check.c125"
+    ],
+    "reason": "`active[24] * word_bit[24]` binds only when bit 24 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c078": {
+    "implied_by": [
+      "pow_check.c074",
+      "pow_check.c077",
+      "pow_check.c118",
+      "pow_check.c125"
+    ],
+    "reason": "`active[25] * word_bit[25]` binds only when bit 25 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c081": {
+    "implied_by": [
+      "pow_check.c077",
+      "pow_check.c080",
+      "pow_check.c119",
+      "pow_check.c125"
+    ],
+    "reason": "`active[26] * word_bit[26]` binds only when bit 26 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c084": {
+    "implied_by": [
+      "pow_check.c080",
+      "pow_check.c083",
+      "pow_check.c120",
+      "pow_check.c125"
+    ],
+    "reason": "`active[27] * word_bit[27]` binds only when bit 27 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c087": {
+    "implied_by": [
+      "pow_check.c083",
+      "pow_check.c086",
+      "pow_check.c121",
+      "pow_check.c125"
+    ],
+    "reason": "`active[28] * word_bit[28]` binds only when bit 28 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c090": {
+    "implied_by": [
+      "pow_check.c086",
+      "pow_check.c089",
+      "pow_check.c122",
+      "pow_check.c125"
+    ],
+    "reason": "`active[29] * word_bit[29]` binds only when bit 29 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "pow_check.c093": {
+    "implied_by": [
+      "pow_check.c089",
+      "pow_check.c092",
+      "pow_check.c123",
+      "pow_check.c125"
+    ],
+    "reason": "`active[30] * word_bit[30]` binds only when bit 30 is active. `active` is a run of ones from bit 0 whose length is `bits`, and the schedule of the verifier gives `bits`: 10 for the interaction work, 16 for the PCS work (`PCS_POW_BITS`). With the same three rules of the bits below, no bit from 16 up is active at this profile; the rule becomes live if a difficulty is raised above its bit"
+  },
+  "vm_air_composition_control.c000": {
+    "reason": "the component commits no column: the enabler whose booleanity the macro adds is a constant, and the constraint evaluates to zero whatever the fixed cells"
+  },
+  "vm_air_composition_input.c001": {
+    "reason": "`row_mask - input_mask - anchor_row_mask` relates fixed columns only, pinned by the commitment of the fixed tree: no cell of the prover enters it"
+  }
+}

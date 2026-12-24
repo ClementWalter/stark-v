@@ -14,8 +14,9 @@ use air::poseidon2::{RATE, T, poseidon2_permutation};
 use prover::poseidon2_channel::DRAW_TAG;
 use stwo::core::fields::m31::P as M31_MODULUS;
 use stwo::core::fields::qm31::SecureField;
+use stwo::core::poly::circle::{MAX_CIRCLE_DOMAIN_LOG_SIZE, MIN_CIRCLE_DOMAIN_LOG_SIZE};
 
-use super::protocol::CanonicalWords;
+use super::protocol::{CanonicalWords, MAX_POW_BITS, SECURE_WORD_COUNT};
 
 /// Monotonic coordinates at a boundary between transcript operations.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -514,7 +515,9 @@ where
 
     pub fn draw_secure_field(&mut self) -> Result<SecureField, B::Error> {
         let words = self.draw_block()?;
-        let limbs: [M31Word; 4] = words[..4].try_into().expect("QM31 has four limbs");
+        let limbs: [M31Word; SECURE_WORD_COUNT] = words[..SECURE_WORD_COUNT]
+            .try_into()
+            .expect("QM31 has four limbs");
         Ok(SecureField::from_m31_array(
             limbs.map(stwo::core::fields::m31::M31::from),
         ))
@@ -525,7 +528,7 @@ where
         &mut self,
         log_domain_size: u32,
     ) -> Result<[u32; N], B::Error> {
-        if !(1..=30).contains(&log_domain_size) {
+        if !(MIN_CIRCLE_DOMAIN_LOG_SIZE..=MAX_CIRCLE_DOMAIN_LOG_SIZE).contains(&log_domain_size) {
             return Err(TranscriptError::QueryLogSizeOutOfRange { log_domain_size }.into());
         }
         let query_mask = (1_u32 << log_domain_size) - 1;
@@ -557,7 +560,7 @@ where
         nonce: u64,
         bits: u32,
     ) -> Result<(), B::Error> {
-        if bits > 31 {
+        if bits > MAX_POW_BITS {
             return Err(TranscriptError::PowBitsOutOfRange { bits }.into());
         }
 
@@ -640,8 +643,10 @@ where
     }
 }
 
+pub(crate) const POW_NONCE_WORDS: usize = u64::BITS as usize / u16::BITS as usize;
+
 /// Encodes one unrestricted integer as four little-endian 16-bit M31 limbs.
-pub(crate) fn encode_u64_words(value: u64) -> [M31Word; 4] {
+pub(crate) fn encode_u64_words(value: u64) -> [M31Word; POW_NONCE_WORDS] {
     core::array::from_fn(|limb| {
         let value = ((value >> (16 * limb)) & 0xffff) as u16;
         M31Word::from(value)
@@ -794,11 +799,14 @@ impl fmt::Display for TranscriptError {
             Self::HashIdOverflow => write!(formatter, "transcript hash session id overflowed"),
             Self::HashStepOverflow => write!(formatter, "transcript hash step overflowed"),
             Self::PowBitsOutOfRange { bits } => {
-                write!(formatter, "PoW bits {bits} exceed the M31 maximum 31")
+                write!(
+                    formatter,
+                    "PoW bits {bits} exceed the M31 maximum {MAX_POW_BITS}"
+                )
             }
             Self::QueryLogSizeOutOfRange { log_domain_size } => write!(
                 formatter,
-                "query log domain size {log_domain_size} is outside 1..=30"
+                "query log domain size {log_domain_size} is outside {MIN_CIRCLE_DOMAIN_LOG_SIZE}..={MAX_CIRCLE_DOMAIN_LOG_SIZE}"
             ),
             Self::TraceIndexOutOfRange { index } => {
                 write!(formatter, "transcript trace index {index} does not fit u32")

@@ -27,9 +27,7 @@ use super::transcript_binding_air::{TranscriptCallPreprocessed, UniversalTranscr
 use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError};
 use super::transcript_program::{TranscriptEffect, VerifierTranscriptExecution};
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 /// Universal frame layout derived from the exact call preprocessing.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -247,10 +245,10 @@ stwo_macros::define_air_fns! {
         binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
     },
 
-    relation transcript_frame_output(10);
-    relation transcript_draw_output(15);
-    relation transcript_digest_state(10);
-    relation transcript_frame_word(4);
+    relation transcript_frame_output;
+    relation transcript_draw_output;
+    relation transcript_digest_state;
+    relation transcript_frame_word;
 
     fn transcript_frame_state(
         input_0, input_1, input_2, input_3,
@@ -391,10 +389,7 @@ pub fn push_frame_states(
             };
         let input = input.map(M31Word::as_u32);
         let output = output.map(M31Word::as_u32);
-        table.push(
-            input[0], input[1], input[2], input[3], input[4], input[5], input[6], input[7],
-            output[0], output[1], output[2], output[3], output[4], output[5], output[6], output[7],
-        );
+        table.activate(TranscriptFrameStateActivation { input, output });
     }
     Ok(())
 }

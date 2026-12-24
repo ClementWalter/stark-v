@@ -13,14 +13,14 @@ use air::digest::{Digest8, M31Word, ProtocolId, VmPublicClaimDigest};
 use stwo::core::fields::qm31::SecureField;
 
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
-use super::protocol::CanonicalWords;
+use super::protocol::{CanonicalWords, SECURE_WORD_COUNT};
 use super::statement::SpanStatement;
 use super::transcript::{TranscriptBackend, TranscriptError, TranscriptKernel, encode_u64_words};
 use super::wire::{FixedStarkProofWire, Qm31Wire};
 
 const TRANSCRIPT_OPERATION_TAG: u16 = 0x5452;
 const TRANSCRIPT_HEADER_WORDS: usize = 8;
-const TRANSCRIPT_DRAW_WORDS: usize = 8;
+const TRANSCRIPT_DRAW_WORDS: usize = air::poseidon2::RATE;
 
 /// How one trusted verifier step changes the Fiat-Shamir transcript.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -349,7 +349,7 @@ where
         )?;
         if step == VerifierStep::DrawInteractionSeed {
             let words = draw.ok_or(TranscriptProgramError::InteractionSeedDrawMissing)?;
-            let limbs: [M31Word; 4] = words[..4]
+            let limbs: [M31Word; SECURE_WORD_COUNT] = words[..SECURE_WORD_COUNT]
                 .try_into()
                 .expect("one transcript block contains one secure field");
             return Ok(SecureField::from_m31_array(
@@ -418,7 +418,7 @@ where
         if step == VerifierStep::DrawInteractionSeed {
             let joint = joint.ok_or(TranscriptProgramError::JointInteractionContextMissing)?;
             let words = draw.ok_or(TranscriptProgramError::InteractionSeedDrawMissing)?;
-            let limbs: [M31Word; 4] = words[..4]
+            let limbs: [M31Word; SECURE_WORD_COUNT] = words[..SECURE_WORD_COUNT]
                 .try_into()
                 .expect("one transcript block contains one secure field");
             let actual = SecureField::from_m31_array(limbs.map(stwo::core::fields::m31::M31::from));

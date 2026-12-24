@@ -471,18 +471,14 @@ impl std::error::Error for VmAirCompositionCircuitError {}
 mod tests {
     use super::*;
     use crate::recorder::Rec;
-    use prover::components::COMPONENT_NAMES;
+
     use stwo::core::fields::m31::{BaseField, M31};
 
     fn component_log_sizes() -> [u32; VM_AIR_COMPONENT_COUNT] {
-        core::array::from_fn(|index| match COMPONENT_NAMES[index] {
-            "bitwise" => 18,
-            "range_check_20" | "range_check_8_8_4" => 20,
-            "range_check_8_11" => 19,
-            "range_check_8_8" => 16,
-            "range_check_m31" => 15,
-            _ => 6,
-        })
+        prover::components::Claim::with_trace_log_size(
+            crate::profile::VM_DYNAMIC_COMPONENT_LOG_SIZE,
+        )
+        .component_log_sizes()
     }
 
     struct ActiveFixture {

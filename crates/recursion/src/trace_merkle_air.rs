@@ -32,10 +32,8 @@ use super::query_position_air::{QueryPositionError, QueryPositionKind, QueryPosi
 use super::wire::MerklePathWire;
 use super::wire::ProofKind;
 use crate::MerklePathTable;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 use crate::merkle_path::{PathStep, push_path_step};
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 /// One leaf-hash step and the queried-value index absorbed by each sourced chunk.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -440,12 +438,12 @@ stwo_macros::define_air_fns! {
         trace_position_kind: QueryPositionKind::TraceTree.as_u32(),
     },
 
-    relation poseidon2_io(32);
-    relation verifier_step(7);
-    relation query_position(6);
-    relation trace_leaf_hash_state(20);
-    relation trace_query_value(5);
-    relation merkle_node(11);
+    relation poseidon2_io;
+    relation verifier_step;
+    relation query_position;
+    relation trace_leaf_hash_state;
+    relation trace_query_value;
+    relation merkle_node;
 
     fn trace_merkle_leaf(
         position,
@@ -650,7 +648,7 @@ pub fn push_trace_merkle_leaves(
     for row in &preprocessed.rows {
         let opening = select_opening(witness, row.fixed.verifier_id)?;
         let Some(opening) = opening else {
-            table.push_row(&[0; 1 + 1 + T + RATE + T]);
+            table.push_padding();
             continue;
         };
         if row.fixed.first == 1 {
@@ -707,12 +705,12 @@ pub fn push_trace_merkle_leaves(
                 .rem_euclid(u64::from(P)) as u32;
         }
         let output = poseidon2_traced_state(poseidon2, permutation_input, false, true);
-        let mut values = Vec::with_capacity(1 + 1 + T + RATE + T);
-        values.extend([1, position]);
-        values.extend(previous);
-        values.extend(chunks);
-        values.extend(output);
-        table.push_row(&values);
+        table.activate(TraceMerkleLeafActivation {
+            position,
+            previous,
+            chunk: chunks,
+            output,
+        });
         if row.fixed.last == 1 {
             claims.push(TraceLeafClaim {
                 verifier_id: row.fixed.verifier_id,

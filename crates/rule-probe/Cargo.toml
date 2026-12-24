@@ -1,0 +1,15 @@
+[package]
+name = "rule-probe"
+version.workspace = true
+edition = "2024"
+publish = false
+description = "Test-only verdict of a generated AIR with one rule removed."
+
+# Only `[dev-dependencies]` of other crates may name this crate: it holds the
+# switch that takes a rule out, and no release artefact links it.
+[dependencies]
+stwo = { workspace = true, features = ["prover"] }
+stwo-constraint-framework.workspace = true
+num-traits.workspace = true
+serde = { workspace = true, features = ["derive", "std"] }
+serde_json.workspace = true

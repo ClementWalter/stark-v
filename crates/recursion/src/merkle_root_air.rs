@@ -8,7 +8,6 @@
 use core::fmt;
 
 use air::digest::{Digest8, M31Word};
-use air::poseidon2::DIGEST_WORDS;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::prover::backend::simd::SimdBackend;
@@ -24,9 +23,7 @@ use super::fixed_columns::fixed_columns;
 use super::protocol::{FixedProofShape, ProofShapeError, ValidatedPcsParameters};
 use super::transcript_payload_air::{RECURSION_ROOT_START, VerifierInputKind};
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 // The two 15-bit item spaces remain disjoint inside each 16-bit verifier lane.
 const VERIFIER_TREE_STRIDE: u32 = 1 << 16;
@@ -280,8 +277,8 @@ stwo_macros::define_air_fns! {
         binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
     },
 
-    relation verifier_input_word(5);
-    relation merkle_node(11);
+    relation verifier_input_word;
+    relation merkle_node;
 
     fn merkle_root(
         digest_0, digest_1, digest_2, digest_3,
@@ -372,10 +369,13 @@ pub fn push_merkle_roots(
     validate_witness(preprocessed, witness)?;
     for row in &preprocessed.rows {
         let digest = select_digest(witness, *row)?;
-        let mut values = Vec::with_capacity(1 + DIGEST_WORDS);
-        values.push(u32::from(digest.is_some()));
-        values.extend(digest.unwrap_or(Digest8::ZERO).words().map(M31Word::as_u32));
-        table.push_row(&values);
+        if let Some(digest) = digest {
+            table.activate(MerkleRootActivation {
+                digest: digest.words().map(M31Word::as_u32),
+            });
+        } else {
+            table.push_padding();
+        }
     }
     Ok(())
 }
