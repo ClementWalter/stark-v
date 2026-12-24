@@ -878,7 +878,11 @@ mod tests {
         let columns = binding_emit_dsl::prover_columns::BindingColumns::<()>::SIZE;
         proof.joint_interaction.pow_nonce =
             invalid_joint_pow_nonce(&proof.host, columns, &proof.precompile, columns);
-        assert!(verify_binding(proof, config()).is_err());
+        assert!(matches!(
+            verify_binding(proof, config()),
+            Err(VerificationError::InvalidStructure(reason))
+                if reason.contains("joint interaction proof of work")
+        ));
     }
 
     #[test]
@@ -943,7 +947,11 @@ mod tests {
             &proof.precompile,
             air::trace::prover_columns::Poseidon2Columns::<()>::SIZE,
         );
-        assert!(verify_hash_binding(proof, config()).is_err());
+        assert!(matches!(
+            verify_hash_binding(proof, config()),
+            Err(VerificationError::InvalidStructure(reason))
+                if reason.contains("joint interaction proof of work")
+        ));
     }
 
     #[test]
