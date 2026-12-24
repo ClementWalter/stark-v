@@ -47,9 +47,14 @@ The I/O region starts with the input length in bytes and the input buffer
 precede the output buffer (`__output_data` to `__output_end`, exclusive).
 
 The recursive proof profile allows 4 KiB each of public input and output, plus
-their length words. See
-[address limits](docs/airs.md#limits-of-the-address-space) for the load and
-store bounds and the faults the runner checks.
+their length words.
+
+A proof shows that instructions ran as the AIR defines them, including the
+[4 MiB limit](docs/airs.md#limits-of-the-address-space) on both the base and
+effective address of each load and store. The runner also rejects null-page
+accesses and stores into code, but the AIR permits proofs of those operations. A
+store into code changes memory while instruction fetches still read the
+separately committed program.
 
 ### Documentation status
 

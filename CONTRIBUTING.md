@@ -28,10 +28,12 @@ cargo build --release --workspace
 cargo nextest run --release --workspace --profile ci
 ```
 
-The `ci` nextest profile (`.config/nextest.toml`) excludes the heavy-proofs
-recursion modules, whose tests each need tens of GiB and hours of proving. Run
-those only on a large host via the default profile, which serializes them:
-`cargo nextest run --release --workspace --test-threads 4`.
+The [nextest configuration](.config/nextest.toml) selects the tests for CI. Run
+proof tests excluded from CI on a memory-monitored host, one process at a time.
+The default profile serializes the heavy proof group during
+`cargo nextest run --release --workspace --test-threads 4`. See
+[the release evidence](docs/roadmap.md#rel-002--2026-12-24) for the separately
+run tree proofs and measured peaks.
 
 If you cloned without `--recursive`:
 

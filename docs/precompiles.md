@@ -98,8 +98,8 @@ before deriving the segment statement.
   permutation trace from the VM proof. The measured split improves the
   segment-leaf root but is effectively neutral for binary and padded roots; it
   is not a blanket performance win.
-- A dedicated hash instance can be sized independently. Safe outer scheduling
-  overlaps at most two independent proofs under the measured memory limit.
+- The hash instance has its own capacity. The tree driver schedules proofs
+  sequentially so their extended traces do not overlap.
 - Each additional hash precompile is the same shape: a relation, a
   `define_air_fns!` table, a prover instance, one sum check in the binder. A
   guest-visible precompile call (ecall) reduces to emitting the relation from a
@@ -115,10 +115,9 @@ The PRE-001 runs on 2026-08-06 compared these end-to-end test times.
 | Binary            | 940.10 s             | 949.04 s        | +0.95%      |
 | Padded binary     | 2,091.22 s           | 2,095.59 s      | +0.21%      |
 
-On that profile a scheduler with two outer Rayon workers and STWO parallelism in
-one pool proved a binary root in 949.04 seconds with 34.62 GB peak RSS. With
-outer Rayon alone, the same source took 1,139.75 seconds and used 35.17 GB peak
-RSS. That was 20.10% longer and 0.55 GB more memory.
+The packed Poseidon2 implementation hashes lifted leaves directly from committed
+columns. See [MEM-001](roadmap.md#mem-001--2026-12-24) for peak memory and the
+proof byte comparison across tree sizes.
 
 Reordering complete tuples is valid because LogUp authenticates a multiset;
 changing how inputs and outputs are paired is not.

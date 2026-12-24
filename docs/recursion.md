@@ -78,8 +78,11 @@ The implemented foundation includes:
   tables;
 - component, malformed-witness, relation-closure, and leaf-binding tests.
 
-The tree driver proves one job at a time and gives it the whole Rayon pool, so
-the memory peak of a tree is that of its largest single proof.
+The tree driver gives one proof at a time the whole Rayon pool. Preprocessing is
+shared and the remaining child proofs stay live until their parent consumes
+them. The prover releases the main columns of a component once it has built the
+interaction columns. See [MEM-001](roadmap.md#mem-001--2026-12-24) for the
+measured peaks and proof byte comparisons.
 
 Segment, empty, and binary witnesses produce recursion proofs that bind the
 expected protocol, statement, component claims, interaction claims, and STWO
