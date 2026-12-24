@@ -83,18 +83,50 @@ pub const OUTPUT_WORDS: usize = {
 /// KECCAK's input words: those made of columns q_keccak's slots carry.
 pub const INPUT_WORDS: usize = KECCAK_WORDS.len() - OUTPUT_WORDS;
 
+const fn whole_lane(word: &machine::Word, lane: usize) -> bool {
+    matches!(
+        word.windows,
+        [machine::Window { source: Source::Output(l), from: 0, len: 64, to: 0 }] if *l == lane
+    )
+}
+
+// The committed middle state uses the output weights, so every lane needs its own word.
+const fn covers_state(words: &[machine::Word]) -> bool {
+    let mut lane = 0;
+    while lane < STATE_LANES {
+        let mut w = 0;
+        while w < words.len() && !whole_lane(&words[w], lane) {
+            w += 1;
+        }
+        if w == words.len() {
+            return false;
+        }
+        lane += 1;
+    }
+    true
+}
+
+const _: () = {
+    let mut table = 0;
+    while table < N_TABLES {
+        if state_carrier(table).is_some() {
+            assert!(covers_state(machine::TABLES[table].words));
+        }
+        table += 1;
+    }
+};
+
 // The reference's guest takes KECCAK's words' evaluations as two runs of columns, in the declared order.
 const _: () = {
+    assert!(OUTPUT_WORDS >= STATE_LANES);
     assert!(KECCAK_INW == KECCAK_OUT + OUTPUT_WORDS);
     let mut w = 0;
     while w < KECCAK_WORDS.len() {
         assert!(KECCAK_WORDS[w].column == KECCAK_OUT + w);
-        // `verify_keccak_batch` weighs the lanes by the first words' weights.
         if w < STATE_LANES {
-            assert!(matches!(
-                KECCAK_WORDS[w].windows,
-                [machine::Window { source: Source::Output(lane), from: 0, len: 64, to: 0 }] if *lane == w
-            ));
+            assert!(whole_lane(&KECCAK_WORDS[w], w));
+        } else {
+            assert!(is_output(&KECCAK_WORDS[w]) == (w < OUTPUT_WORDS));
         }
         w += 1;
     }
@@ -153,6 +185,7 @@ impl WordWindows {
                 let mut k = 0;
                 while k < windows.len() {
                     let machine::Window { source, from, len, to } = windows[k];
+                    assert!(len <= 64 && from <= 64 - len && to <= 64 - len);
                     let slot = match source {
                         Source::Output(lane) if is_output(&words[w]) => lane,
                         Source::Column(column) if !is_output(&words[w]) => slot_of(table, column),
@@ -540,6 +573,36 @@ pub(crate) fn verify_keccak(
 mod tests {
     use super::*;
     use crate::field::random_e;
+
+    #[rstest::rstest]
+    #[case::complete(&KECCAK_WORDS[..STATE_LANES], true)]
+    #[case::missing(&KECCAK_WORDS[1..STATE_LANES], false)]
+    fn lane_coverage(#[case] words: &[machine::Word], #[case] expected: bool) {
+        assert_eq!(covers_state(words), expected);
+    }
+
+    #[rstest::rstest]
+    fn partial_lane(#[values(false, true)] split: bool) {
+        let mut words = KECCAK_WORDS[..STATE_LANES].to_vec();
+        words[0].windows = &[machine::Window {
+            source: Source::Output(0),
+            from: 0,
+            len: 63,
+            to: 0,
+        }];
+        if split {
+            words.push(machine::Word {
+                column: KECCAK_OUT + STATE_LANES,
+                windows: &[machine::Window {
+                    source: Source::Output(0),
+                    from: 63,
+                    len: 1,
+                    to: 0,
+                }],
+            });
+        }
+        assert!(!covers_state(&words));
+    }
 
     /// `v^(2^n)`.
     fn frobenius(v: E, n: usize) -> E {

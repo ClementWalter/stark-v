@@ -48,7 +48,7 @@ fn run() -> Machine {
         let mut row = vec![E::ZERO; TABLE_WIDTHS[OP_SET]];
         (row[set::PC], row[set::FP], row[set::O]) = (g(pc), E::ONE, g(CELL));
         row[set::LANES..][..STATE_LANES].copy_from_slice(&input.map(word));
-        row[set::OUT..][..2].copy_from_slice(&[word(output[0]), word(output[1])]);
+        row[set::OUT..][..STATE_LANES].copy_from_slice(&output.map(word));
         row[set::LOW] = word(low);
         machine.rows[OP_SET].push(row);
     }

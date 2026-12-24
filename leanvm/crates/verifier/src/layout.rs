@@ -396,20 +396,56 @@ pub(crate) const fn state_carrier(table: usize) -> Option<usize> {
     }
 }
 
-// The rows of a slot are its table's, so a column rides a shared column over its own table.
+// Each boundary column opens at most once. Public limbs and the OOD point open separately.
 const _: () = {
+    let mut claims = machine::PUBLIC_LIMBS.len() + 1;
+    let mut shared = 0;
+    while shared < machine::N_SHARED {
+        if !matches!(machine::SHARED[shared].extent, Extent::Table(_)) {
+            claims += 1;
+        }
+        shared += 1;
+    }
     let mut table = 0;
     while table < N_TABLES {
-        let columns = machine::TABLES[table].columns;
+        let machine::Table { columns, words, .. } = machine::TABLES[table];
+        // A single ring opening covers all the table's words.
+        if state_carrier(table).is_some() {
+            claims += 1;
+        }
         let mut local = 0;
         while local < columns.len() {
-            if let Kind::Slot { carrier, .. } = columns[local].kind {
+            // Each slot has a single writer and the height of the table that fills it.
+            if let Kind::Slot { carrier, slot } = columns[local].kind {
                 assert!(matches!(machine::SHARED[carrier].extent, Extent::Table(owner) if owner == table));
+                assert!(slot < machine::SHARED[carrier].slots);
+                let mut prior = 0;
+                while prior < local {
+                    if let Kind::Slot {
+                        carrier: other,
+                        slot: index,
+                    } = columns[prior].kind
+                    {
+                        assert!(other != carrier || index != slot);
+                    }
+                    prior += 1;
+                }
+            }
+            if matches!(columns[local].kind, Kind::Virtual) {
+                assert!(state_carrier(table).is_some());
+                let mut w = 0;
+                while w < words.len() && words[w].column != local {
+                    w += 1;
+                }
+                assert!(w < words.len());
+            } else {
+                claims += 1;
             }
             local += 1;
         }
         table += 1;
     }
+    assert!(claims <= crate::MAX_STACKED_CLAIMS);
 };
 // What the Keccak reduction proves words against is the first state its carrier commits, lane `l` in slot `l`, whatever
 // the declaration names. Its other states are the prover's, so no column rides them. It is sized for one shape.

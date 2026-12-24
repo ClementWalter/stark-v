@@ -237,7 +237,7 @@ macro_rules! machine {
                     o in q_set[63] = ctx.g_at(offset);
                     lanes: [STATE_LANES] in q_set[0] = ctx.keccak_input(row_index);
                     permute output = keccak_f(lanes);
-                    virtual out: [2] = |w| bits(output[w], 0..64);
+                    virtual out: [STATE_LANES] = |w| bits(output[w], 0..64);
                     virtual low = bits(lanes[0], 0..32);
                     cnt: count = ctx.g_at(row.r);
                     cnt_bc: count = ctx.g_at(row.bytecode_read);
