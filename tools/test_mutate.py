@@ -151,7 +151,7 @@ def longer(
         done = list(first if "add" in report["cut"] else other)
         paths.append(tmp_path / f"night-{index}of2.json")
         paths[-1].write_text(json.dumps(report | {"done": done}))
-    found = {"sub.c001": record("caught")}
+    found = {"sub.c000": record("caught")}
     again = {
         "done": ["sub"],
         "attacked": ["add"],
@@ -187,7 +187,7 @@ def test_a_longer_search_with_a_shard_missing_lifts_no_time_limit(vm, tmp_path):
 
 def test_a_longer_search_with_a_shard_missing_still_adds_its_forgeries(vm, tmp_path):
     results = longer(vm, tmp_path, [], shards=2)
-    assert results["rules"]["sub.c001"]["status"] == "caught"
+    assert results["rules"]["sub.c000"]["status"] == "caught"
 
 
 def test_a_longer_search_without_a_guest_of_the_cut_report_lifts_nothing(vm, tmp_path):
@@ -219,16 +219,109 @@ def test_the_reason_names_the_shard_of_a_longer_search_that_is_missing(vm, tmp_p
 def test_the_reason_names_the_guests_a_longer_shard_left(vm, tmp_path):
     longer(vm, tmp_path, [])
     reason = mutate.partial(vm, [tmp_path / "long-0of1.json"], "sub,h")
-    assert reason == "shard 0 of 1 did not end: h left"
+    assert reason == "shard 0 of 1 lacks h"
 
 
-def test_the_longer_reports_of_the_recursion_lift_no_time_limit(tmp_path):
-    reason = mutate.partial(
-        mutate.MACHINES["recursion"], [tmp_path / "l-0of1.json"], "g"
-    )
-    assert (
-        reason == "a recursion shard keeps components, which its report does not list"
-    )
+def run_again(
+    tmp_path: Path,
+    name: str,
+    cut: list[str],
+    done: tuple[str, ...] = ("sub",),
+    found: dict | None = None,
+) -> Path:
+    """Shard 0 of 1 of the longer run `name`, which searched `add` on `done`."""
+    path = tmp_path / f"{name}-0of1.json"
+    ledger = {"rules": found or {}}
+    report = {"done": list(done), "attacked": ["add"], "cut": cut, "ledger": ledger}
+    path.write_text(json.dumps(report))
+    return path
+
+
+def two_runs(vm, tmp_path: Path, long: Path, more: Path) -> dict:
+    """The stored results of the two reports and of two longer runs, `long` first,
+    with `sub` as the guest of a run."""
+    paths = []
+    for index, report in enumerate(REPORTS):
+        paths.append(tmp_path / f"night-{index}of2.json")
+        paths[-1].write_text(json.dumps(report))
+    mutate.merge(vm, paths, [long, more], "sub")
+    return json.loads(vm.results.read_text())
+
+
+def test_of_two_longer_runs_the_later_one_lifts_the_time_limit(vm, tmp_path):
+    long = run_again(tmp_path, "long", ["add"])
+    results = two_runs(vm, tmp_path, long, run_again(tmp_path, "more", []))
+    assert results["rules"]["add.c001"]["status"] == "joint"
+
+
+def test_of_two_longer_runs_the_later_one_keeps_the_time_limit(vm, tmp_path):
+    long = run_again(tmp_path, "long", [])
+    results = two_runs(vm, tmp_path, long, run_again(tmp_path, "more", ["add"]))
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_longer_run_on_other_guests_lifts_no_time_limit(vm, tmp_path):
+    long = run_again(tmp_path, "long", ["add"])
+    more = run_again(tmp_path, "more", [], done=("mul",))
+    results = two_runs(vm, tmp_path, long, more)
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_longer_run_on_other_guests_leaves_the_verdict_of_a_whole_one(vm, tmp_path):
+    long = run_again(tmp_path, "long", [])
+    more = run_again(tmp_path, "more", [], done=("mul",))
+    results = two_runs(vm, tmp_path, long, more)
+    assert results["rules"]["add.c001"]["status"] == "joint"
+
+
+def test_a_longer_run_on_other_guests_adds_its_forgeries(vm, tmp_path):
+    long = run_again(tmp_path, "long", [])
+    found = {"sub.c000": record("caught")}
+    more = run_again(tmp_path, "more", [], done=("mul",), found=found)
+    results = two_runs(vm, tmp_path, long, more)
+    assert results["rules"]["sub.c000"]["status"] == "caught"
+
+
+@pytest.fixture
+def recursion(vm):
+    """The recursion machine over the rule list, in the same empty directory."""
+    machine = mutate.MACHINES["recursion"]
+    machine.rules.write_text(vm.rules.read_text())
+    return machine
+
+
+def units(recursion, tmp_path: Path, done: list[str], cut: list[str]) -> dict:
+    """The stored results of a recursion report that cut `add` on two units and
+    of a longer one that ended the pieces `done`."""
+    found = {"add.c001": record("joint", "add.c000")}
+    first = {
+        "done": ["leaf/add", "pair/add", "leaf/sub"],
+        "attacked": ["add", "sub"],
+        "cut": ["add"],
+        "ledger": {"rules": found},
+    }
+    again = {"done": done, "attacked": ["add"], "cut": cut, "ledger": {"rules": {}}}
+    (tmp_path / "first.json").write_text(json.dumps(first))
+    (tmp_path / "again.json").write_text(json.dumps(again))
+    mutate.merge(recursion, [tmp_path / "first.json"], [tmp_path / "again.json"])
+    return json.loads(recursion.results.read_text())
+
+
+def test_a_longer_recursion_search_of_the_same_units_lifts_the_limit(
+    recursion, tmp_path
+):
+    results = units(recursion, tmp_path, ["leaf/add", "pair/add"], [])
+    assert results["rules"]["add.c001"]["status"] == "joint"
+
+
+def test_a_longer_recursion_search_that_left_a_unit_lifts_nothing(recursion, tmp_path):
+    results = units(recursion, tmp_path, ["leaf/add", "pair/sub"], [])
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_longer_recursion_search_that_was_cut_lifts_nothing(recursion, tmp_path):
+    results = units(recursion, tmp_path, ["leaf/add", "pair/add"], ["add"])
+    assert results["rules"]["add.c001"]["status"] == "undecided"
 
 
 def test_without_a_longer_search_the_time_limit_stands(merged):
@@ -262,8 +355,14 @@ def test_the_joint_verdict_with_fewer_rules_wins():
     assert fewer["with"] == ["x"]
 
 
-def test_the_forgery_that_keeps_the_public_values_wins():
-    kept = mutate.better(record("caught", restated=True), record("caught"))
+def test_the_forgery_of_a_false_claim_wins_over_the_honest_public_values():
+    shown = mutate.better(record("caught", restated=True), record("caught"))
+    assert shown["evidence"]["claim"] == "false"
+
+
+def test_the_forgery_that_keeps_the_public_values_wins_over_another_claim():
+    other = record("caught", restated=True, claim="other")
+    kept = mutate.better(other, record("caught"))
     assert kept["evidence"]["restated"] is False
 
 

@@ -24,12 +24,15 @@ Usage::
     uv run tools/mutate.py --check                         # every rule has a verdict, no build
 
 `--machine recursion` does the same for the recursion components. `--longer`
-takes the reports of a second search of some components with a larger budget:
-every forgery of both searches counts. The second search alone says which of
-its components the time limit stopped, when its reports are every shard
-`-IofN.json` of one run and each holds all the guests of its shard, read from
-`--guests`; and for a component only when `--guests` holds every guest of each
-first report that cut it. Anything else adds its forgeries and lifts no limit.
+takes the reports of later searches of some components with a larger budget,
+oldest run first: every forgery of every search counts. A run says which of its
+components the time limit stopped when it is complete: for the VM, every shard
+`NAME-IofN.json` of one name and count, each with all the guests of its shard,
+read from `--guests`; for the recursion, one report. It decides for a component
+only when it searched it on every witness of each earlier report that cut it:
+the guests of a VM report, the units a recursion report lists for the component.
+Of several such runs the last decides. Anything else adds its forgeries and
+lifts no limit.
 """
 
 from __future__ import annotations
@@ -326,15 +329,21 @@ def claim(record: dict) -> int:
     return 1 if evidence.get("claim") == "false" else 2
 
 
+# A false claim that gets through says most, then a forgery under the honest
+# public values, then other values nobody compared.
+STRENGTH = (1, 0, 2)
+
+
 def better(left: dict, right: dict) -> dict:
     """The record with the better outcome; of two joint ones, the fewer rules; of
-    two caught ones, the forgery that keeps the public values, then the one whose
-    other values are shown to be false."""
+    two caught ones, the forgery whose public values are shown to be false, then
+    the one that keeps the public values."""
     ranks = FOUND.index(left["status"]), FOUND.index(right["status"])
     if ranks[0] != ranks[1]:
         return left if ranks[0] < ranks[1] else right
-    if claim(left) != claim(right):
-        return left if claim(left) < claim(right) else right
+    claims = STRENGTH.index(claim(left)), STRENGTH.index(claim(right))
+    if claims[0] != claims[1]:
+        return left if claims[0] < claims[1] else right
     return left if len(left["with"]) <= len(right["with"]) else right
 
 
@@ -349,15 +358,36 @@ def outcome(record: dict | None, attacked: bool, cut: bool) -> str:
     return "undecided" if cut and status in ("joint", "survived") else status
 
 
+SHARD = re.compile(r"(.+)-(\d+)of(\d+)\.json")
+
+
+def runs_of(machine: Machine, longer: Sequence[Path]) -> list[list[Path]]:
+    """The longer reports by run, in the order given: the VM shards of one name
+    and count are one run, any other report is a run of its own."""
+    runs: dict[object, list[Path]] = {}
+    for path in longer:
+        name = SHARD.fullmatch(path.name)
+        shards = machine.name == "vm" and name
+        runs.setdefault((name[1], name[3]) if shards else path, []).append(path)
+    return list(runs.values())
+
+
+def searched(machine: Machine, report: dict, name: str) -> set[str]:
+    """The witnesses on which a report ended its search of a component."""
+    if machine.name == "vm":
+        return set(report["done"])
+    pieces = (piece.rsplit("/", 1) for piece in report["done"])
+    return {unit for unit, component in pieces if component == name}
+
+
 def partial(machine: Machine, longer: Sequence[Path], guests: str) -> str:
     """Why the reports are not every ended shard of one run; empty when they are."""
     if machine.name != "vm":
-        return (
-            f"a {machine.name} shard keeps components, which its report does not list"
-        )
+        # Its report lists each component with the units it was searched on.
+        return "" if len(longer) == 1 else "a recursion report is a run of its own"
     if not guests:
         return "without --guests the guests of a shard are not known"
-    names = [re.fullmatch(r"(.+)-(\d+)of(\d+)\.json", path.name) for path in longer]
+    names = [SHARD.fullmatch(path.name) for path in longer]
     if not all(names):
         return "a report does not name its shard as -IofN.json"
     if len({(name[1], name[3]) for name in names}) != 1:
@@ -370,7 +400,7 @@ def partial(machine: Machine, longer: Sequence[Path], guests: str) -> str:
         done = json.loads(held[index].read_text())["done"]
         left = [guest for guest in guests.split(",")[index::count] if guest not in done]
         if left:
-            return f"shard {index} of {count} did not end: {', '.join(left)} left"
+            return f"shard {index} of {count} lacks {', '.join(left)}"
     return ""
 
 
@@ -388,24 +418,29 @@ def merge(
     reads: dict[str, set[str]] = {}
     attacked: set[str] = set()
     cut: set[str] = set()
-    searched_longer: set[str] = set()
-    cut_longer: set[str] = set()
-    # Guests of the first reports that cut a component: its search on them
-    # was stopped, and only a longer search of the same guests ends it.
+    # Witnesses of the reports that cut a component: its search on them was
+    # stopped, and only a longer search of the same witnesses ends it.
     owed: dict[str, set[str]] = {}
-    reason = partial(machine, longer, guests) if longer else ""
-    if reason:
-        LOGGER.warning("the longer reports lift no time limit: %s", reason)
+    complete: list[list[Path]] = []
+    lifting: set[Path] = set()
+    for run in runs_of(machine, longer):
+        reason = partial(machine, run, guests)
+        if reason:
+            LOGGER.warning(
+                "the longer reports %s lift no time limit: %s",
+                ", ".join(path.name for path in run),
+                reason,
+            )
+        else:
+            complete.append(run)
+            lifting |= set(run)
     for path in [*reports, *longer]:
         report = json.loads(path.read_text())
         attacked |= set(report["attacked"])
-        if path in longer and not reason:
-            searched_longer |= set(report["attacked"])
-            cut_longer |= set(report["cut"])
-        else:
+        if path not in lifting:
             cut |= set(report["cut"])
             for name in report["cut"]:
-                owed.setdefault(name, set()).update(report["done"])
+                owed.setdefault(name, set()).update(searched(machine, report, name))
         for rule, record in report["ledger"]["rules"].items():
             found[rule] = better(found[rule], record) if rule in found else record
         for rule, evidence in report["ledger"].get("local", {}).items():
@@ -418,17 +453,26 @@ def merge(
         for rule, columns in report["ledger"].get("reads", {}).items():
             reads.setdefault(rule, set()).update(columns)
     # A longer search of a component replaces the time limit of the shorter
-    # one on the guests it repeats: all of them, or the limit stands.
-    for name in sorted(searched_longer):
-        left = sorted(owed.get(name, set()) - set(guests.split(",")))
-        if left:
-            LOGGER.warning(
-                "the longer search of %s leaves out %s: its time limit stands",
-                name,
-                ", ".join(left),
-            )
-            searched_longer.discard(name)
-    cut = (cut - searched_longer) | cut_longer
+    # ones on the witnesses it repeats: all of them, or the limit stands. Of
+    # two longer runs the later decides.
+    for run in complete:
+        shards = [json.loads(path.read_text()) for path in run]
+        for name in sorted({name for shard in shards for name in shard["attacked"]}):
+            ended = {
+                unit for shard in shards for unit in searched(machine, shard, name)
+            }
+            left = sorted(owed.get(name, set()) - ended)
+            if left:
+                LOGGER.warning(
+                    "the longer search of %s leaves out %s: its time limit stands",
+                    name,
+                    ", ".join(left),
+                )
+            elif any(name in shard["cut"] for shard in shards):
+                cut.add(name)
+                owed.setdefault(name, set()).update(ended)
+            else:
+                cut.discard(name)
     unknown = sorted(set(found) - set(rules))
     for rule in unknown:
         LOGGER.error("a report names %s, which the rule list does not hold", rule)
@@ -949,7 +993,7 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=[],
         metavar="REPORT",
-        help="with --merge and --guests: every ended shard of a longer search",
+        help="with --merge: the reports of longer searches, oldest run first",
     )
     parser.add_argument(
         "--native",
