@@ -120,6 +120,10 @@ class Machine:
     def unbound(self) -> Path:
         return UNTRACKED / f"{self.name}_unbound.json"
 
+    @property
+    def evidence(self) -> Path:
+        return UNTRACKED / f"{self.name}_evidence.json"
+
 
 MACHINES = {
     "vm": Machine(
@@ -176,7 +180,7 @@ OUTCOMES = {
     "to what it takes, not that a false public value is reachable. No forgery of "
     "the whole witness was found",
     "joint": "a forgery is rejected with every rule, accepted without this rule and "
-    "the ones named with it, and rejected again with any one of them put back. No "
+    "the ones named with it, and rejected when any one of them alone is removed. No "
     "forgery was found that this rule alone rejects. The forgery is one the search "
     "built, or the one of a test named in `tools/mutation/<machine>_fixed.json`",
     "honest only": "a lookup entry that the honest run needs, with a part that is "
@@ -392,10 +396,14 @@ def merge(machine: Machine, reports: list[Path]) -> int:
         if rule in results and results[rule]["status"] not in SETTLED:
             results[rule] |= {"status": "joint", "with": entry["with"]}
             results[rule]["fixed"] = entry["test"]
-    stored = {"cut": sorted(cut), "rules": results}
+    # The forged cells are large: the committed results keep where each
+    # forgery is and what it claims, the cells stay outside the tracked tree.
+    machine.unbound.parent.mkdir(parents=True, exist_ok=True)
+    machine.evidence.write_text(json.dumps(results))
+    kept = {rule: summary(record) for rule, record in results.items()}
+    stored = {"cut": sorted(cut), "rules": kept}
     machine.results.write_text(json.dumps(stored, indent=1) + "\n")
     # A column that no rule of its row binds is a lead to follow, not a result.
-    machine.unbound.parent.mkdir(parents=True, exist_ok=True)
     machine.unbound.write_text(json.dumps(dict(sorted(chosen.items())), indent=1))
     LOGGER.info(
         "%d columns no rule of their row binds: %s", len(chosen), machine.unbound
@@ -406,6 +414,19 @@ def merge(machine: Machine, reports: list[Path]) -> int:
     return int(bool(unknown))
 
 
+def summary(record: dict) -> dict:
+    """A record without the cells of its forgery."""
+    kept = dict(record)
+    for part in ("evidence", "local"):
+        if isinstance(kept.get(part), dict):
+            kept[part] = {
+                name: value
+                for name, value in kept[part].items()
+                if not isinstance(value, list | dict)
+            }
+    return kept
+
+
 def table() -> str:
     """The outcomes of every machine that has results."""
     lines = [
@@ -413,13 +434,18 @@ def table() -> str:
         "",
         "Written by `uv run tools/mutate.py --merge`: do not edit. A rule is a",
         "constraint, a lookup entry, or the multiplicity or one value of an entry. The",
-        "forgery behind each outcome is in `tools/mutation/`.",
+        "outcome of every rule is in `tools/mutation/<machine>_results.json`, with the",
+        "witness its forgery was built on; the merge writes the forged cells under",
+        "`target/mutation/`.",
         "",
         "The probe is a search on traces, not on proofs: it evaluates the constraints",
-        "and sums the lookup tuples of a witness with chosen rules left out. It is",
-        "calibrated against the stock prover and verifier: on the runs of",
-        "`calibration::` in `crates/prover/tests/rule_campaign.rs`, the honest one and",
-        "forged ones, its verdict is the verdict of a real proof.",
+        "and sums the lookup tuples of a witness with chosen rules left out. Its",
+        "refusals are calibrated on whole runs with every rule in place: on the runs",
+        "of `calibration::` in `crates/prover/tests/rule_campaign.rs`, the honest one",
+        "and forged ones, its verdict is the verdict of the stock prover and verifier.",
+        "Its acceptances are calibrated by the `air.*` rules of",
+        "`tools/mutate_native.py`, which remove an AIR rule in the source and run a",
+        f"real proof: {calibrated(load(NATIVE))}.",
         "",
         "## Outcomes",
         "",
@@ -443,6 +469,13 @@ def table() -> str:
             lines += reasons(machine, stored["rules"])
     lines += native_section(load(NATIVE))
     return "\n".join(lines) + "\n"
+
+
+def calibrated(native: dict[str, dict]) -> str:
+    """How many of the AIR rules removed in the source have run."""
+    removed = [record for rule, record in native.items() if rule.startswith("air.")]
+    ran = sum(record["outcome"] != NOT_RUN for record in removed)
+    return f"{ran} of {len(removed)} ran" if removed else "none ran"
 
 
 def family(rule: str) -> str:
@@ -477,8 +510,11 @@ def merge_native(reports: list[Path]) -> int:
             record = kept.get(entry["rule"])
             if record is not None and record["outcome"] not in NATIVE_KILLS:
                 record["outcome"] = entry["outcome"]
-                # The revision an outcome was measured at, when the report says.
-                record |= {"commit": entry["commit"]} if entry.get("commit") else {}
+                # The sources an outcome was measured on, when the report says.
+                commit = entry.get("commit")
+                where = f"sources of the commit `{commit}`" if commit else ""
+                where = entry.get("measured") or where
+                record |= {"measured": where} if where else {}
     NATIVE.write_text(json.dumps(kept, indent=1) + "\n")
     TABLE.write_text(table())
     tally = collections.Counter(record["outcome"] for record in kept.values())
@@ -525,7 +561,7 @@ def native_section(results: dict[str, dict]) -> list[str]:
     counts = " | ".join(str(total[outcome]) for outcome in seen)
     lines.append(f"| all | {sum(total.values())} | {counts} |")
     lines += revisions(results)
-    lines += ["", "### Native checks whose removal no test notices", ""]
+    lines += ["", "### Native checks that no test catches on an assertion", ""]
     lines += [
         f"- `{rule}`: {record['outcome']}; {owned(record)}"
         + (f"; {notes[rule]}" if rule in notes else "")
@@ -545,15 +581,14 @@ def native_section(results: dict[str, dict]) -> list[str]:
 
 
 def revisions(results: dict[str, dict]) -> list[str]:
-    """The commit each outcome was measured at, with the verifiers it covers."""
+    """The sources each outcome was measured on, with the verifiers it covers."""
     measured: dict[str, list[str]] = {}
     for rule, record in results.items():
-        if record.get("commit"):
-            measured.setdefault(record["commit"], []).append(family(rule))
+        if record.get("measured"):
+            measured.setdefault(record["measured"], []).append(family(rule))
     return [""] * bool(measured) + [
-        f"- at the commit `{commit}`: {len(names)} checks"
-        f" ({', '.join(dict.fromkeys(names))})"
-        for commit, names in measured.items()
+        f"- {where}: {len(names)} checks ({', '.join(dict.fromkeys(names))})"
+        for where, names in measured.items()
     ]
 
 
@@ -762,7 +797,18 @@ def reasons(machine: Machine, results: dict[str, dict]) -> list[str]:
         for rule in pending
         if not explained(machine, rule, results[rule])
     ] or ["None."]
-    return lines
+    return lines + again(machine, results)
+
+
+def again(machine: Machine, results: dict[str, dict]) -> list[str]:
+    """What to search again first: the rules the time limit left undecided."""
+    undecided = sum(record["status"] == "undecided" for record in results.values())
+    if not undecided:
+        return []
+    budget = load(machine.measured).get("budget")
+    spent = f" than the {budget} s of this run" if budget else ""
+    first = f"The {undecided} undecided rules are the ones to search again first"
+    return ["", f"{first}, with a larger `--budget`{spent}."]
 
 
 def release_tables() -> list[str]:

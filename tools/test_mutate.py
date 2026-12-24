@@ -289,12 +289,41 @@ def test_a_report_that_names_an_unbound_column_alone_is_still_read(unbound):
     assert unbound["sub.old"] is None
 
 
+def test_the_stored_results_do_not_hold_the_forged_cells(merged):
+    assert "cells" not in merged["rules"]["add.c000"]["evidence"]
+
+
+def test_the_forged_cells_are_kept_outside_the_tracked_tree(merged, vm):
+    assert "cells" in json.loads(vm.evidence.read_text())["add.c000"]["evidence"]
+
+
 def test_the_stored_results_do_not_hold_the_unbound_columns(merged):
     assert set(merged) == {"cut", "rules"}
 
 
+def test_without_native_results_no_removed_air_rule_ran():
+    assert mutate.calibrated({}) == "none ran"
+
+
+def test_the_table_counts_the_removed_air_rules_that_ran(native_table):
+    assert "real proof: 1 of 1 ran." in native_table
+
+
 def test_the_table_does_not_name_the_unbound_columns(merged, tmp_path: Path):
     assert "sub.hint" not in (tmp_path / "table.md").read_text()
+
+
+def test_undecided_rules_are_the_ones_to_search_again_first(vm):
+    vm.measured.write_text(json.dumps({"hardware": "4 cores", "runs": [], "budget": 9}))
+    line = (
+        "The 1 undecided rules are the ones to search again first, "
+        "with a larger `--budget` than the 9 s of this run."
+    )
+    assert mutate.again(vm, {"add.c000": {"status": "undecided"}})[-1] == line
+
+
+def test_a_machine_with_every_rule_decided_names_nothing_to_search_again(vm):
+    assert mutate.again(vm, {"add.c000": {"status": "caught"}}) == []
 
 
 def test_the_table_says_how_the_results_were_measured(vm, tmp_path: Path):
@@ -527,7 +556,11 @@ NATIVE_RULES = {
 NATIVE_REPORTS = [
     [
         {"rule": "native.root.kind", "outcome": "caught", "evidence": {"t": "boom"}},
-        {"rule": "native.root.span", "outcome": "no test", "evidence": {}},
+        {
+            "rule": "native.root.span",
+            "outcome": "no test",
+            "measured": "an earlier revision",
+        },
         {"rule": "native.gone.check", "outcome": "caught", "evidence": {}},
     ],
     [
@@ -575,6 +608,10 @@ def test_the_kept_native_outcomes_hold_no_test_output(native):
     assert set(native["native.root.kind"]) == {"outcome", "test"}
 
 
+def test_a_report_may_say_in_words_what_an_outcome_was_measured_on(native):
+    assert native["native.root.span"]["measured"] == "an earlier revision"
+
+
 def test_the_table_counts_the_native_checks_of_a_verifier(native_table):
     assert "| root | 2 | 1 | 0 | 1 | 0 |" in native_table
 
@@ -584,7 +621,8 @@ def test_the_table_counts_the_calibration_rules_apart(native_table):
 
 
 def test_the_table_names_the_commit_an_outcome_was_measured_at(native_table):
-    assert "- at the commit `abc123`: 1 checks (air (calibration))" in native_table
+    line = "- sources of the commit `abc123`: 1 checks (air (calibration))"
+    assert line in native_table
 
 
 def test_the_table_names_a_native_check_without_a_test_and_its_note(native_table):
