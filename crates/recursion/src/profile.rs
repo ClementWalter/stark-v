@@ -30,8 +30,8 @@ use crate::air_program::COMPOSITION_SAMPLE_COUNT;
 pub use crate::kernel::COMMITMENT_TREE_COUNT;
 use crate::kernel::{BoundVerifierPlans, VerifierControlPlan, VerifierProgramSpec, VerifierSchema};
 use crate::protocol::{
-    FixedProofShape, OptionalM31Word, PcsParameters, ProtocolManifest, ProtocolVersion,
-    ValidatedProtocolManifest, fri_packed_leaf_log_size,
+    FixedProofShape, FriGeometry, OptionalM31Word, PcsParameters, ProtocolManifest,
+    ProtocolVersion, ValidatedProtocolManifest,
 };
 use crate::recursion_air_program::{RecursionAirProgram, universal_preprocessed_column_ids};
 use crate::roster::{PerComponent, UNIVERSAL_COMPONENT_COUNT, UniversalComponentLogSizes};
@@ -70,9 +70,13 @@ const fn largest_log_size(sizes: &[u32]) -> u32 {
 
 const VM_LOG_DEGREE: u32 = largest_log_size(&vm_component_log_sizes());
 const RECURSION_LOG_DEGREE: u32 = largest_log_size(&recursion_component_log_sizes().log_sizes());
-const _: () = assert!(FRI_LOG_LAST_LAYER_DEGREE_BOUND == 0);
-pub const VM_FRI_LAYER_COUNT: usize = VM_LOG_DEGREE.div_ceil(FRI_FOLD_STEP) as usize;
-pub const RECURSION_FRI_LAYER_COUNT: usize = RECURSION_LOG_DEGREE.div_ceil(FRI_FOLD_STEP) as usize;
+const fn fri_layer_count(degree: u32) -> usize {
+    FriGeometry::new(degree, FRI_LOG_LAST_LAYER_DEGREE_BOUND, FRI_FOLD_STEP)
+        .expect("fixed profile admits a full first fold")
+        .layer_count()
+}
+pub const VM_FRI_LAYER_COUNT: usize = fri_layer_count(VM_LOG_DEGREE);
+pub const RECURSION_FRI_LAYER_COUNT: usize = fri_layer_count(RECURSION_LOG_DEGREE);
 /// Largest fold subset carried by one fixed FRI query slot.
 pub const MAX_FRI_FOLD_WIDTH: usize = 1 << FRI_FOLD_STEP;
 /// Exact largest authentication path in the fixed VM proof.
@@ -126,8 +130,7 @@ pub const POSEIDON2_TABLE_COUNT: usize =
     air::poseidon2::component::TRACE_COLUMN_COUNT + COMPOSITION_SAMPLE_COUNT;
 /// Detached Poseidon2 OODS samples in STWO order.
 pub const POSEIDON2_SAMPLED_VALUE_COUNT: usize = sampled_values(POSEIDON2_TABLE_COUNT, 1);
-pub const POSEIDON2_FRI_LAYER_COUNT: usize =
-    POSEIDON2_COMPONENT_LOG_SIZE.div_ceil(FRI_FOLD_STEP) as usize;
+pub const POSEIDON2_FRI_LAYER_COUNT: usize = fri_layer_count(POSEIDON2_COMPONENT_LOG_SIZE);
 /// The detached proof has no preprocessing columns.
 pub const POSEIDON2_TRACE_PATH_COUNT: usize = (COMMITMENT_TREE_COUNT - 1) * FRI_QUERY_COUNT;
 /// Flat detached queried values across every raw query.
@@ -708,7 +711,13 @@ fn derive_fri_geometry<const N_FRI_LAYERS: usize>(
     let column_log_degree = lifting_log_size
         .checked_sub(FRI_LOG_BLOWUP_FACTOR)
         .ok_or_else(|| ProfileError::at("FRI geometry", "blowup exceeds lifting domain"))?;
-    let layer_count = column_log_degree.div_ceil(FRI_FOLD_STEP) as usize;
+    let geometry = FriGeometry::new(
+        column_log_degree,
+        FRI_LOG_LAST_LAYER_DEGREE_BOUND,
+        FRI_FOLD_STEP,
+    )
+    .ok_or_else(|| ProfileError::at("FRI geometry", "invalid degree range"))?;
+    let layer_count = geometry.layer_count();
     if layer_count != N_FRI_LAYERS {
         return Err(ProfileError::mismatch(
             "FRI layer count",
@@ -718,18 +727,9 @@ fn derive_fri_geometry<const N_FRI_LAYERS: usize>(
     }
     let mut widths = [M31Word::ZERO; N_FRI_LAYERS];
     let mut heights = [M31Word::ZERO; N_FRI_LAYERS];
-    let mut remaining_folds = column_log_degree;
-    let mut layer_domain_log_size = lifting_log_size;
-    for layer in 0..N_FRI_LAYERS {
-        let layer_fold_step = remaining_folds.min(FRI_FOLD_STEP);
-        let width = 1_u32
-            .checked_shl(layer_fold_step)
-            .ok_or_else(|| ProfileError::at("FRI fold width", "overflow"))?;
-        let packed_leaf_log_size = fri_packed_leaf_log_size(layer_fold_step);
+    for (layer, (width, height)) in geometry.layers(lifting_log_size).enumerate() {
         widths[layer] = profile_word(width)?;
-        heights[layer] = profile_word(layer_domain_log_size - packed_leaf_log_size)?;
-        layer_domain_log_size -= layer_fold_step;
-        remaining_folds -= layer_fold_step;
+        heights[layer] = profile_word(height)?;
     }
     Ok((widths, heights))
 }

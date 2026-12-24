@@ -164,6 +164,9 @@ sources.
 last LogUp accumulator needs the previous row as well as the current one.
 `generated_profile_geometry_matches_the_checked_in_dimensions` and
 `detached_dimensions_match_the_conformance_vector` pin the resulting counts.
+`FriGeometry` in `protocol.rs` computes the layer count, fold widths and heights
+for profile construction and manifest validation.
+`fri_geometry_stops_at_the_last_layer_degree` covers a partial final fold.
 `wire_depths_cover_the_largest_extended_domains` checks the depths against the
 extended tables. The frozen profile compares the compiled programs with
 framework layouts. Its digest vectors belong in conformance tests.
