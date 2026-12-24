@@ -154,6 +154,7 @@ words:
   - regs
   - remu
   - repr
+  - retarget
   - revm
   - risc0
   - riscv
@@ -161,6 +162,7 @@ words:
   - rngs
   - rodata
   - roundtrips
+  - rposition
   - rsplit
   - rstest
   - rustc
