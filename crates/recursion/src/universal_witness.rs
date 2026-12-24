@@ -3120,6 +3120,19 @@ mod tests {
     }
 
     #[test]
+    fn arithmetic_reference_sizes_match_the_frozen_profile() {
+        let profile = frozen_protocol_profile().expect("frozen profile is valid");
+        let preprocessing =
+            UniversalPreprocessing::new(&profile).expect("universal preprocessing is valid");
+        assert_eq!(
+            preprocessing
+                .reference_arithmetic_log_sizes()
+                .expect("fixed references lower"),
+            [[21, 15, 21], [22, 16, 22]]
+        );
+    }
+
+    #[test]
     fn arithmetic_capacities_cover_segment_and_binary_circuits() {
         let profile = frozen_protocol_profile().expect("frozen profile is valid");
         let preprocessing =

@@ -70,6 +70,7 @@ const fn largest_log_size(sizes: &[u32]) -> u32 {
 
 const VM_LOG_DEGREE: u32 = largest_log_size(&vm_component_log_sizes());
 const RECURSION_LOG_DEGREE: u32 = largest_log_size(&recursion_component_log_sizes().log_sizes());
+const _: () = assert!(FRI_LOG_LAST_LAYER_DEGREE_BOUND == 0);
 pub const VM_FRI_LAYER_COUNT: usize = VM_LOG_DEGREE.div_ceil(FRI_FOLD_STEP) as usize;
 pub const RECURSION_FRI_LAYER_COUNT: usize = RECURSION_LOG_DEGREE.div_ceil(FRI_FOLD_STEP) as usize;
 /// Largest fold subset carried by one fixed FRI query slot.

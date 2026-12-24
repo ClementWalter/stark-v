@@ -37,14 +37,14 @@ The main workspace boundaries are:
 
 ### Memory Layout
 
-The [guest linker script](guest/guest-bin/linker.ld) defines the byte
-addresses. The runner reads the ELF symbols. From low addresses to high,
-the guest has program text, public I/O, a stack guard, a downward-growing
-stack, then static data and the heap.
+The [guest linker script](guest/guest-bin/linker.ld) defines the byte addresses.
+The runner reads the ELF symbols. From low addresses to high, the guest has
+program text, public I/O, a stack guard, a downward-growing stack, then static
+data and the heap.
 
 The I/O region starts with the input length in bytes and the input buffer
-(`__input_start` to `__input_end`, exclusive). The halt flag and output
-length precede the output buffer (`__output_data` to `__output_end`, exclusive).
+(`__input_start` to `__input_end`, exclusive). The halt flag and output length
+precede the output buffer (`__output_data` to `__output_end`, exclusive).
 
 The recursive proof profile allows 4 KiB each of public input and output, plus
 their length words. See
