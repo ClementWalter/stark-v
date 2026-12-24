@@ -89,8 +89,8 @@ before deriving the segment statement.
    extra tuple proofs at exact shared-sum cancellation. The generated Poseidon2
    AIR rejects outputs re-paired with different inputs, and the recursive leaf
    rejects independent mutations across the detached proof wire.
-7. **Scheduling**. One Rayon pool runs the kernels of one proof at a time.
-   The prover discards descendants after every level.
+7. **Scheduling**. One Rayon pool runs the kernels of one proof at a time. The
+   prover discards descendants after every level.
 
 ## What it buys
 
@@ -116,9 +116,9 @@ The PRE-001 runs on 2026-08-06 compared these end-to-end test times.
 | Padded binary     | 2,091.22 s           | 2,095.59 s      | +0.21%      |
 
 On that profile a scheduler with two outer Rayon workers and STWO parallelism in
-one pool proved a binary root in 949.04 seconds with
-34.62 GB peak RSS. With outer Rayon alone, the same source took 1,139.75 seconds
-and used 35.17 GB peak RSS. That was 20.10% longer and 0.55 GB more memory.
+one pool proved a binary root in 949.04 seconds with 34.62 GB peak RSS. With
+outer Rayon alone, the same source took 1,139.75 seconds and used 35.17 GB peak
+RSS. That was 20.10% longer and 0.55 GB more memory.
 
 Reordering complete tuples is valid because LogUp authenticates a multiset;
 changing how inputs and outputs are paired is not.
