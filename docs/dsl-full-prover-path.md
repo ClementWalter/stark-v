@@ -92,6 +92,13 @@ table has `test_index_roundtrip`. The profile test
 
 ## Recursion and binary aggregation
 
+The [compiler](felt-air-compiler.md#embedded-verifier-components) emits named
+activations. `named_activation_computes_the_committed_hint` tests the fill on a
+component with fixed columns. The `recursive_witnesses_use_named_activations`
+guard checks callers. `statement_word_tuple` in `statement_input_air.rs` orders
+the public statement coordinates for both native and recursive sums.
+`child_public_statement_sum_matches_native_terms` compares their evaluation.
+
 [The roster](../crates/recursion/src/roster.rs) gives each component's exact
 module path, commitment position, interaction call and claimed-sum slot.
 `universal_relations.rs` draws the VM bundle followed by local relations. Each

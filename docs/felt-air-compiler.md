@@ -145,6 +145,30 @@ source states a column position.
 
 ## Embedded verifier components
 
+For an embedded verifier function with committed cells, the macro generates a
+named activation. A witness supplies the arguments by name. For example,
+`pow_frame` receives its draw words as a single array.
+
+```rust
+table.activate(pow_frame_dsl::PowFrameActivation {
+    verifier_id,
+    sequence,
+    pow_kind: kind.as_u32(),
+    hash_id: frame.hash_id,
+    call_id: check.call_id,
+    bits: check.bits,
+    word: frame.output.map(air::digest::M31Word::as_u32),
+});
+```
+
+The compiler groups consecutive arguments `word_0`, `word_1`, … into `word` when
+the stem is free. Arrays in the DSL flatten to the same names. The generated
+writer sets the enabler and evaluates hints and materialized expressions in
+dependency order. A fixed or verifier parameter appears in the activation only
+if a committed computation reads it. `activate_if` sets the enabler
+independently of the supplied arguments. `push_padding` writes zeros to every
+committed column.
+
 The universal roster calls the generated `eval` and `gen_interaction_trace`
 constructors with the same relation bundle and proof kind. For example, the DEEP
 input component declares these parameters alongside its fixed columns.
