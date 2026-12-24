@@ -18,6 +18,7 @@ mod syscalls;
 use thiserror::Error;
 
 use air::poseidon2::Poseidon2Digest;
+use air::preprocessed::{PreprocessedTable, range_check_20};
 use air::trace::MAX_SEGMENT_CLOCK;
 
 /// Get or decode an instruction at the given PC, caching the result.
@@ -417,6 +418,10 @@ fn run_segments_impl<F: Fn(&Tracer) -> bool>(
     Ok(segments)
 }
 
+/// COMMIT looks up the instruction clock directly. The larger
+/// `MAX_SEGMENT_CLOCK` bounds timestamps that use clock catch-up rows.
+const COMMIT_CLOCK_LIMIT: u32 = 1 << range_check_20::Table::LOG_SIZE;
+
 /// Run an ELF program, closing a segment once its clock reaches
 /// `segment_cycles`. The first store into the output region also closes the
 /// open segment, whatever its clock. The segment that starts there runs to the
@@ -433,10 +438,9 @@ pub fn run_segments_with_input(
     max_cycles: u64,
 ) -> Result<Vec<RunResult>, RunError> {
     if let Some(n) = segment_cycles {
-        // COMMIT range checks the instruction clock (RangeCheck20), and a zero-length segment cannot make progress.
         assert!(
-            n > 0 && n < (1 << 20),
-            "segment_cycles must be in 1..2^20, got {n}"
+            (1..COMMIT_CLOCK_LIMIT).contains(&n),
+            "segment_cycles must be in 1..{COMMIT_CLOCK_LIMIT}, got {n}"
         );
     }
     run_segments_impl(
@@ -458,7 +462,7 @@ pub fn run_segments_with_input(
 /// each segment near the row budget regardless of the opcode/lookup mix. The
 /// clock (one row per cycle) is itself one of the monitored quantities, so the
 /// segment always closes by `clock == max_rows`, keeping the COMMIT clock
-/// range-checkable (`max_rows < 2^20`).
+/// inside the lookup domain.
 /// Finalized tables are checked again because commitment construction can add
 /// rows that were absent when the live segment reached its boundary.
 pub fn run_segments_by_capacity(
@@ -468,8 +472,8 @@ pub fn run_segments_by_capacity(
     max_cycles: u64,
 ) -> Result<Vec<RunResult>, RunError> {
     assert!(
-        max_rows > 0 && max_rows < (1 << 20),
-        "max_rows must be in 1..2^20, got {max_rows}"
+        (1..COMMIT_CLOCK_LIMIT).contains(&max_rows),
+        "max_rows must be in 1..{COMMIT_CLOCK_LIMIT}, got {max_rows}"
     );
     let budget = max_rows as usize;
     run_segments_impl(
@@ -694,6 +698,18 @@ mod tests {
     #[case::padded_second_word(&[1, 2, 3, 4, 5], &[5, 0x0403_0201, 5])]
     fn the_length_word_precedes_the_padded_input(#[case] input: &[u8], #[case] expected: &[u32]) {
         assert_eq!(public_input_words(input), expected);
+    }
+
+    #[test]
+    #[should_panic(expected = "segment_cycles must be in")]
+    fn cycle_budget_stops_at_the_commit_clock_limit() {
+        let _ = run_segments_with_input(&[], &[], Some(COMMIT_CLOCK_LIMIT), u64::MAX);
+    }
+
+    #[test]
+    #[should_panic(expected = "max_rows must be in")]
+    fn row_budget_stops_at_the_commit_clock_limit() {
+        let _ = run_segments_by_capacity(&[], &[], COMMIT_CLOCK_LIMIT, u64::MAX);
     }
 
     #[test]
