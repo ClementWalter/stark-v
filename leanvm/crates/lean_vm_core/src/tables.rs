@@ -6,7 +6,7 @@
 //! Copyright (c) 2026 leanEthereum (its LICENSE-MIT).
 //! Copyright 2026 Succinct Labs, Benedikt Bunz, and William Wang (its LICENSE-APACHE).
 
-use crate::cpu::{Cell, Op, from_scalar};
+use crate::cpu::{Cell, Op};
 use crate::leaf::Coord::{self, Col, Const, Prod, Scaled};
 use fill::{RUN, inverse_run, keccak_f_run};
 use primitives::field::F64;

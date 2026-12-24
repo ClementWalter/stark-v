@@ -18,5 +18,13 @@ fn the_pinned_executor_cannot_prove_the_second_machine() {
         fn_ranges: vec![],
         src_lines: vec![],
     });
-    let _ = prove(&program, &[], [F192::ZERO; 2], crate::pcs::TEST_LOG_INV_RATE);
+    let public = [F192::ZERO; 2];
+    let mut blocks = crate::keccak::Blocks::default();
+    let mut run = execute::execute_with(&program, &[], public, &mut blocks.0).unwrap();
+    // Even the correct SET value in memory cannot supply its missing state trace.
+    let mut lanes = [0; primitives::hash::STATE_LANES];
+    lanes[0] = 1;
+    primitives::hash::keccak_f(&mut lanes);
+    run.mem.cell_mut(2).word = F192::new(lanes[0], lanes[1], 1);
+    let _ = prove_execution(&program, run, blocks, public, crate::pcs::TEST_LOG_INV_RATE);
 }
