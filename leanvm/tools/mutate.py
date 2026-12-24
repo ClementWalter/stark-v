@@ -60,10 +60,22 @@ BUS = f"{VERIFIER}/bus.rs"
 REDUCTION = f"{VERIFIER}/keccak.rs"
 PROTOCOL = f"{VERIFIER}/lib.rs"
 PROVER = "leanvm/crates/lean_vm_core/src/cpu/mod.rs"
+# The workspace of the machine whose SET permutes too: the copy holds its own files.
+SECOND = "leanvm/two_carriers"
 
 # Each package's test targets and filter, so the reference's own tests stay out.
-TARGETS = {"soundness": ["--tests"], "lean_vm_core": ["--lib"]}
-FILTERS = {"soundness": [], "lean_vm_core": ["cpu::forged::"]}
+TARGETS = {
+    "soundness": ["--tests"],
+    "lean_vm_core": ["--lib"],
+    "two_carriers": ["--lib"],
+}
+FILTERS = {
+    "soundness": [],
+    "lean_vm_core": ["cpu::forged::"],
+    "two_carriers": ["cpu::forged::"],
+}
+# Where a package's tests run, and its name there.
+WORKSPACES = {"two_carriers": (SECOND, "lean_vm_core")}
 # Rules whose removal rejects honest runs and lets no forgery in.
 HONEST_ONLY = {
     f"boundary.{array}.{part}"
@@ -706,9 +718,75 @@ def protocol() -> Iterator[Mutation]:
         yield Mutation(f"protocol.public_input_{i}", edits, owner, "lean_vm_core")
 
 
+def carriers() -> Iterator[Mutation]:
+    """What ties a second permuting table to its own shared column, dropped on both sides of the proof."""
+    source = {
+        name: path.replace("leanvm/crates", f"{SECOND}/crates")
+        for name, path in {
+            "words": REDUCTION,
+            "layout": LAYOUT,
+            "protocol": PROTOCOL,
+            "prover": PROVER,
+        }.items()
+    }
+
+    def second(rule: str, owner: str, *edits: tuple[str, str, str]) -> Mutation:
+        changed = tuple(Edit(source[name], old, new) for name, old, new in edits)
+        return Mutation(f"carrier.set.{rule}", changed, owner, "two_carriers")
+
+    batched = "add_word(weights, WINDOWS.get(table, w), scale);"
+    for index, owner in enumerate(
+        (
+            case("forged::an_output_word", "first"),
+            case("forged::an_output_word", "second"),
+            "forged::an_input_word",
+        )
+    ):
+        dropped = f"let scale = if table == crate::layout::OP_SET && w == {index} {{ E::ZERO }} else {{ scale }};"
+        yield second(
+            f"word_{index}", owner, ("words", batched, f"{dropped} {batched}")
+        )
+    located = "claims.iter().filter_map(|claim| claim.on_stack(&layout))"
+    skipped = "if column_kind(col) == Kind::Virtual {"
+    for column, name in (("PC", "first_spare"), ("O", "last_spare")):
+        local = f"layout::machine::set::{column}"
+        base = "layout::GLOBAL_COLUMN_BASES[layout::OP_SET]"
+        kept = located.replace(
+            ".iter()", f".iter().filter(|claim| claim.column != {base} + {local})"
+        )
+        either = f"if column_kind(col) == Kind::Virtual || col == GLOBAL_COLUMN_BASES[verifier::layout::OP_SET] + verifier::{local} {{"
+        yield second(
+            f"slot_{column.lower()}",
+            case("forged::a_slot_that_is_not", name),
+            ("protocol", located, kept),
+            ("prover", skipped, either),
+        )
+    carrier = "state_carrier(table).map(|carrier|"
+    yield second(
+        "reduction",
+        "forged::a_state_off_the_permutation",
+        (
+            "layout",
+            carrier,
+            carrier.replace(".map", ".filter(|_| table != OP_SET).map"),
+        ),
+    )
+    placed = "let carrier = layout.placements[reduction.carrier]"
+    yield second(
+        "slices",
+        "forged::slices_off_the_commitment",
+        (
+            "protocol",
+            placed,
+            f"if reduction.table == layout::OP_SET {{ continue; }} {placed}",
+        ),
+        ("prover", "claims: claims.collect()", "claims: claims.skip(1).collect()"),
+    )
+
+
 FAMILIES = (state, fetches, cells, stores, constraints, keccak, words, counts)
 FAMILIES += (masks, products, arrays)
-FAMILIES += (boundaries, programs, protocol)
+FAMILIES += (boundaries, programs, protocol, carriers)
 
 
 def paths(mutations: list[Mutation]) -> set[str]:
@@ -755,13 +833,14 @@ BUILD = {
 
 
 def cargo_test(root: Path, package: str, *arguments: str) -> tuple[int, str, str]:
+    workspace, name = WORKSPACES.get(package, ("leanvm", package))
     command = ["cargo", "test", "--release", "--locked", "--no-fail-fast"]
-    command += ["-p", package, *TARGETS[package], *arguments]
+    command += ["-p", name, *TARGETS[package], *arguments]
     environment = os.environ | BUILD | {"CARGO_TARGET_DIR": str(root.parent / "target")}
     done = subprocess.run(
         command,
         check=False,
-        cwd=root / "leanvm",
+        cwd=root / workspace,
         env=environment,
         capture_output=True,
         text=True,
@@ -901,7 +980,7 @@ def mutate(
     done = resumed(report, sources)
     results = []
     # The rules that need no proof first.
-    for package in ("soundness", "lean_vm_core"):
+    for package in TARGETS:
         of_package = [m for m in selected if m.package == package]
         known = [m for m in of_package if fingerprint(m, sources) in done]
         results += [done[fingerprint(m, sources)] for m in known]

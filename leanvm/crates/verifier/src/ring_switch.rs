@@ -11,11 +11,11 @@ use crate::multilinear::poly_eval;
 use crate::transcript::Transcript;
 
 /// Phi's challenges come in two rows of this many: `f_p` then `g_b`.
-const RING_MAP_WIDTH: usize = 8;
+const RING_MAP_ROW: usize = 8;
 
 /// `value^(2^(8 p))`.
 fn frobenius_8(value: E, p: usize) -> E {
-    (0..RING_MAP_WIDTH * p).fold(value, |v, _| v.square())
+    (0..RING_MAP_ROW * p).fold(value, |v, _| v.square())
 }
 
 /// The inner stage `Psi(v) = sum_b g_b v^(2^b)`; then `Phi(v) = sum_p f_p Psi(v)^(2^(8p))`.
@@ -35,7 +35,7 @@ fn ring_target(s: &[E], f: &[E], g: &[E]) -> E {
     let images: Vec<E> = s.iter().map(|&value| ring_psi(value, g)).collect();
     let mut target = E::ZERO;
     let mut z = E::GEN;
-    for p in (0..RING_MAP_WIDTH).rev() {
+    for p in (0..RING_MAP_ROW).rev() {
         z = frobenius_8(z, 1);
         target += f[p] * frobenius_8(poly_eval(&images, z), p);
     }
@@ -80,8 +80,8 @@ pub struct RingMap {
 
 impl RingMap {
     pub fn sample(transcript: &mut Transcript) -> Self {
-        let f = transcript.samples(RING_MAP_WIDTH);
-        let g = transcript.samples(RING_MAP_WIDTH);
+        let f = transcript.samples(RING_MAP_ROW);
+        let g = transcript.samples(RING_MAP_ROW);
         let coefficients = ring_coefficients(&f, &g);
         Self { f, g, coefficients }
     }
@@ -106,12 +106,12 @@ mod tests {
     #[test]
     fn target_and_coefficients_expand_the_map() {
         let mut next = random_e(0x9E37_79B9_7F4A_7C15);
-        let challenges: Vec<E> = (0..2 * RING_MAP_WIDTH).map(|_| next()).collect();
-        let (f, g) = challenges.split_at(RING_MAP_WIDTH);
+        let challenges: Vec<E> = (0..2 * RING_MAP_ROW).map(|_| next()).collect();
+        let (f, g) = challenges.split_at(RING_MAP_ROW);
         let coefficients = ring_coefficients(f, g);
         let phi = |value: E| -> E {
             let psi = ring_psi(value, g);
-            (0..RING_MAP_WIDTH).map(|p| f[p] * frobenius_8(psi, p)).sum()
+            (0..RING_MAP_ROW).map(|p| f[p] * frobenius_8(psi, p)).sum()
         };
         let s: Vec<E> = (0..K_BITS).map(|_| next()).collect();
         let mut expanded = Vec::new();
