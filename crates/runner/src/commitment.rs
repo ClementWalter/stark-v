@@ -230,7 +230,7 @@ pub(crate) fn insert_word_leaves(
     openings: u32,
 ) {
     let bytes = word.to_le_bytes();
-    for limb in 0..4u32 {
+    for limb in 0..air::WORD_BYTES {
         leaves.insert(
             addr + limb,
             MerkleValue::leaf(bytes[limb as usize] as u32, openings),
@@ -241,7 +241,7 @@ pub(crate) fn insert_word_leaves(
 pub(crate) fn collect_program_leaves(program_rows: &[ProgramRow]) -> FxHashMap<u32, MerkleValue> {
     let mut leaves = FxHashMap::default();
     for row in program_rows {
-        for limb in 0..4u32 {
+        for limb in 0..air::WORD_BYTES {
             leaves.insert(
                 row.addr + limb,
                 MerkleValue::leaf(row.values[limb as usize], 1),
@@ -349,7 +349,7 @@ pub struct WordOpening {
 }
 
 /// Depth of the node whose four leaves are the bytes of one word.
-const WORD_DEPTH: u32 = MAX_TREE_HEIGHT - 3;
+const WORD_DEPTH: u32 = MAX_TREE_HEIGHT - 1 - air::WORD_BYTES.ilog2();
 
 impl WordOpening {
     pub(crate) fn from_nodes(nodes: &[NodeData], addr: u32, value: u32) -> Option<Self> {
@@ -357,7 +357,7 @@ impl WordOpening {
             .iter()
             .map(|node| ((node.depth, node.index), node))
             .collect();
-        let mut index = addr >> 2;
+        let mut index = addr / air::WORD_BYTES;
         let mut siblings = Vec::with_capacity(WORD_DEPTH as usize);
         for depth in (1..=WORD_DEPTH).rev() {
             let node = by_position.get(&(depth, index & !1))?;
@@ -374,8 +374,8 @@ impl WordOpening {
     /// Whether the word at `addr` is `self.value` in the tree under `root`.
     pub fn opens(&self, addr: u32, root: &Poseidon2Digest) -> bool {
         let is_canonical = self.siblings.iter().flatten().all(|word| *word < M31_P);
-        if addr & 3 != 0
-            || addr >> (MAX_TREE_HEIGHT - 1) != 0
+        if !addr.is_multiple_of(air::WORD_BYTES)
+            || addr >= TREE_ADDRESS_LIMIT
             || self.siblings.len() != WORD_DEPTH as usize
             || !is_canonical
         {
@@ -386,17 +386,17 @@ impl WordOpening {
             .to_le_bytes()
             .map(|byte| MerkleValue::leaf(u32::from(byte), 1).value);
         let word = poseidon2_hash_digest(poseidon2_hash_digest(a, b), poseidon2_hash_digest(c, d));
-        let (_, opened) = self
-            .siblings
-            .iter()
-            .fold((addr >> 2, word), |(index, node), sibling| {
-                let parent = if index & 1 == 0 {
-                    poseidon2_hash_digest(node, *sibling)
-                } else {
-                    poseidon2_hash_digest(*sibling, node)
-                };
-                (index >> 1, parent)
-            });
+        let (_, opened) =
+            self.siblings
+                .iter()
+                .fold((addr / air::WORD_BYTES, word), |(index, node), sibling| {
+                    let parent = if index & 1 == 0 {
+                        poseidon2_hash_digest(node, *sibling)
+                    } else {
+                        poseidon2_hash_digest(*sibling, node)
+                    };
+                    (index >> 1, parent)
+                });
         opened == *root
     }
 }

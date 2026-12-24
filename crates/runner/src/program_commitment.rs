@@ -184,12 +184,13 @@ fn check_committed_memory(memory: &Memory) -> Result<(), ProgramCommitmentError>
 }
 
 /// Every byte the ELF loads, code included: a guest can read its own code.
+/// The verifier keeps only the root, so no memory row opens these leaves.
 fn initial_rw_leaves(loaded: &LoadedElf, layout: &MemoryLayout) -> FxHashMap<u32, MerkleValue> {
     let mut leaves = FxHashMap::default();
     for addr in loaded.memory.keys() {
         let word_addr = air::word_base(addr);
         if !layout.is_input_addr(word_addr) {
-            insert_word_leaves(&mut leaves, word_addr, loaded.memory.read_u32(word_addr), 1);
+            insert_word_leaves(&mut leaves, word_addr, loaded.memory.read_u32(word_addr), 0);
         }
     }
     leaves
