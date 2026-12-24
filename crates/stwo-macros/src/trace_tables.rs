@@ -1449,6 +1449,14 @@ pub(crate) fn generate_prover_columns(opcode: &OpcodeDef) -> syn::Result<proc_ma
 
 /// Generate a single table struct and impl
 pub(crate) fn generate_table(opcode: &OpcodeDef) -> proc_macro2::TokenStream {
+    generate_table_storage(opcode, true)
+}
+
+/// Embedded activations write their own columns and need no raw row API.
+pub(crate) fn generate_table_storage(
+    opcode: &OpcodeDef,
+    positional: bool,
+) -> proc_macro2::TokenStream {
     let struct_name = table_name(&opcode.name);
 
     // Determine if we should include enabler based on opcode flags
@@ -1540,6 +1548,25 @@ pub(crate) fn generate_table(opcode: &OpcodeDef) -> proc_macro2::TokenStream {
     // Generate Table column entries for to_table method
     let table_columns = generate_table_columns(&opcode.fields, include_enabler);
 
+    let writers = positional.then(|| {
+        quote! {
+            #[inline]
+            #[allow(clippy::too_many_arguments)]
+            pub fn push(&mut self, #(#push_params),*) {
+                #enabler_push_stmt
+                #(#push_stmts)*
+            }
+
+            #[inline]
+            pub fn push_row(&mut self, row: &[u32]) {
+                debug_assert_eq!(row.len(), #row_len);
+                let mut idx = 0usize;
+                #enabler_push_row_stmt
+                #(#push_row_stmts)*
+            }
+        }
+    });
+
     quote! {
         #[derive(Clone, Default)]
         pub struct #struct_name {
@@ -1596,20 +1623,7 @@ pub(crate) fn generate_table(opcode: &OpcodeDef) -> proc_macro2::TokenStream {
                 #is_empty_impl
             }
 
-            #[inline]
-            #[allow(clippy::too_many_arguments)]
-            pub fn push(&mut self, #(#push_params),*) {
-                #enabler_push_stmt
-                #(#push_stmts)*
-            }
-
-            #[inline]
-            pub fn push_row(&mut self, row: &[u32]) {
-                debug_assert_eq!(row.len(), #row_len);
-                let mut idx = 0usize;
-                #enabler_push_row_stmt
-                #(#push_row_stmts)*
-            }
+            #writers
 
             /// Consumes the table and returns columns as a Vec in canonical order.
             /// Order matches the column struct field order.

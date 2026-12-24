@@ -44,7 +44,6 @@ pub(super) fn generate(function: &LoweredFn, committed: &OpcodeDef) -> syn::Resu
     let table = table_name(&function.name);
     let activation = format_ident!("{}Activation", to_pascal_case(&function.name.to_string()));
     let columns = &committed.fields;
-    let width = columns.len() + 1;
     // Only traverse expressions needed for committed cells. Evaluation-only
     // expressions may reference fixed columns absent from a witness row.
     let mut inputs = Inputs(columns.iter().cloned().collect());
@@ -93,11 +92,13 @@ pub(super) fn generate(function: &LoweredFn, committed: &OpcodeDef) -> syn::Resu
                 let enabler = stwo::core::fields::m31::BaseField::from(u32::from(__enabled));
                 #(let #args = stwo::core::fields::m31::BaseField::from_u32_unchecked(#values);)*
                 #(#steps)*
-                self.push_row(&[enabler.0, #(#columns.0),*]);
+                self.enabler.push(enabler.0);
+                #(self.#columns.push(#columns.0);)*
             }
 
             pub fn push_padding(&mut self) {
-                self.push_row(&[0; #width]);
+                self.enabler.push(0);
+                #(self.#columns.push(0);)*
             }
         }
     })

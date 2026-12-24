@@ -65,7 +65,7 @@ use syn::{Expr, Ident, LitStr, Path, Token, braced, bracketed, parenthesized, pa
 use crate::fixed_columns::FixedColumns;
 use crate::trace_tables::{
     LookupsDef, OpcodeDef, column_struct_name, const_eval, count_opcode_flags,
-    generate_prover_columns, generate_table, table_name,
+    generate_prover_columns, generate_table, generate_table_storage, table_name,
 };
 
 fn to_pascal_case(s: &str) -> String {
@@ -3321,7 +3321,7 @@ fn generate_embedded_preprocessed(
             lookups: LookupsDef::default(),
             air_only: false,
         };
-        let table = generate_table(&committed_table);
+        let table = generate_table_storage(&committed_table, false);
         let activation = activation::generate(function, &committed_table)
             .unwrap_or_else(|error| error.to_compile_error());
         quote!(#table #activation)
@@ -3635,19 +3635,17 @@ fn generate_embedded(
     }
     function.table.fields.extend(flags.iter().cloned());
 
-    let table = generate_table(&function.table);
-    let activation = if options.named_activation && flags.is_empty() && options.vm_access.is_none()
-    {
+    let named = options.named_activation && flags.is_empty() && options.vm_access.is_none();
+    let table = generate_table_storage(&function.table, !named);
+    let fill = if named {
         activation::generate(function, &function.table)
-            .unwrap_or_else(|error| error.to_compile_error())
     } else {
-        quote!()
-    };
+        generate_embedded_fill(function, flags, options.vm_access)
+    }
+    .unwrap_or_else(|error| error.to_compile_error());
     let prover_columns =
         generate_prover_columns(&function.table).unwrap_or_else(|e| e.to_compile_error());
     let evaluation = generate_evaluation_impl(function).unwrap_or_else(|e| e.to_compile_error());
-    let fill = generate_embedded_fill(function, flags, options.vm_access)
-        .unwrap_or_else(|e| e.to_compile_error());
     let component = if options.component {
         if function.relation_entries.is_empty() {
             // No emit/consume statements: the Poseidon2 adapter, which emits
@@ -3680,8 +3678,6 @@ fn generate_embedded(
         #evaluation
 
         #fill
-
-        #activation
 
         #component
     }
