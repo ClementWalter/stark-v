@@ -160,8 +160,9 @@
     "measured": "an earlier revision of the sources, based on the commit `a6fc9d724`; since then `public_checks.rs`, the file of these checks, changed only in where it takes the constant `WORD_BYTES` from"
   },
   "native.verifier.clock.segment": {
-    "outcome": "not run",
-    "test": "verifier::tests::clock_range_rejects::case_\\d+_(?:segment_too_long)$"
+    "outcome": "caught",
+    "test": "verifier::tests::clock_range_rejects::case_\\d+_(?:segment_too_long)$",
+    "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.clock.rows": {
     "outcome": "caught",
@@ -169,8 +170,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.clock.overflow": {
-    "outcome": "not run",
-    "test": "verifier::tests::clock_range_rejects::case_\\d+_(?:log_size_overflows)$"
+    "outcome": "caught",
+    "test": "verifier::tests::clock_range_rejects::case_\\d+_(?:log_size_overflows)$",
+    "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.terms.bound": {
     "outcome": "own assertion",
@@ -178,8 +180,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.terms.public": {
-    "outcome": "not run",
-    "test": "verifier::tests::terms_outside_the_vm_tables_count::case_\\d+_(?:public_terms)$"
+    "outcome": "caught",
+    "test": "verifier::tests::terms_outside_the_vm_tables_count::case_\\d+_(?:public_terms)$",
+    "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.terms.poseidon2": {
     "outcome": "caught",
@@ -187,8 +190,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.terms.vm_tables": {
-    "outcome": "not run",
-    "test": "verifier::tests::a_relation_with_as_many_terms_as_the_field_order_is_refused$|verifier::tests::a_tree_table_at_the_domain_limit_is_refused::"
+    "outcome": "own assertion",
+    "test": "verifier::tests::a_relation_with_as_many_terms_as_the_field_order_is_refused$|verifier::tests::a_tree_table_at_the_domain_limit_is_refused::",
+    "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.terms.size_overflow": {
     "outcome": "caught",
@@ -196,8 +200,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.clock.call": {
-    "outcome": "not run",
-    "test": "the_verifier_bounds_the_segment_clock$"
+    "outcome": "own assertion",
+    "test": "the_verifier_bounds_the_segment_clock$",
+    "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.public_data.call": {
     "outcome": "own assertion",
@@ -205,8 +210,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.claim.component_sums": {
-    "outcome": "not run",
-    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:non_canonical_component_sum)$"
+    "outcome": "own assertion",
+    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:non_canonical_component_sum)$",
+    "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.claim.shared_sum": {
     "outcome": "own assertion",
@@ -214,8 +220,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.claim.fixed_columns": {
-    "outcome": "not run",
-    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:another_fixed_table_size)$"
+    "outcome": "own assertion",
+    "test": "a_claim_of_another_shape_is_refused::case_\\d+_(?:another_fixed_table_size)$",
+    "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.claim.interaction_sizes": {
     "outcome": "own assertion",
@@ -223,8 +230,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.vm_stark": {
-    "outcome": "not run",
-    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:configuration|one_commitment_more|one_decommitment_missing|one_sampled_tree_missing|one_queried_tree_missing|one_composition_sample_missing|one_composition_query_missing|one_point_missing|two_coefficients|overstated_last_layer|non_canonical_sample|non_canonical_query|non_canonical_fri_value)$|an_opening_of_another_length_is_refused::"
+    "outcome": "own assertion",
+    "test": "a_stark_proof_of_another_shape_is_refused::case_\\d+_(?:configuration|one_commitment_more|one_decommitment_missing|one_sampled_tree_missing|one_queried_tree_missing|one_composition_sample_missing|one_composition_query_missing|one_point_missing|two_coefficients|overstated_last_layer|non_canonical_sample|non_canonical_query|non_canonical_fri_value)$|an_opening_of_another_length_is_refused::",
+    "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.lookup_total": {
     "outcome": "caught",
@@ -232,8 +240,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.preprocessing_root": {
-    "outcome": "not run",
-    "test": "test_verify_rejects_mismatched_preprocessing_commitment$"
+    "outcome": "own assertion",
+    "test": "test_verify_rejects_mismatched_preprocessing_commitment$",
+    "measured": "sources of the commit `b8ad4f472`"
   },
   "native.verifier.terms.call": {
     "outcome": "own assertion",
@@ -410,8 +419,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.security.log_blowup": {
-    "outcome": "not run",
-    "test": "tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)$"
+    "outcome": "own assertion",
+    "test": "tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)$",
+    "measured": "sources of the commit `b8ad4f472`"
   },
   "native.security.query_count": {
     "outcome": "own assertion",
@@ -419,8 +429,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "native.security.fold_step": {
-    "outcome": "not run",
-    "test": "tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)$"
+    "outcome": "other verdict",
+    "test": "tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)$",
+    "measured": "sources of the commit `b8ad4f472`"
   },
   "native.security.last_layer": {
     "outcome": "other verdict",

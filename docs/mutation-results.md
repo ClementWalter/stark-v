@@ -7566,9 +7566,9 @@ recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
 | verifier          | checks | caught | own assertion | other verdict | survived | not run |
 | ----------------- | -----: | -----: | ------------: | ------------: | -------: | ------: |
 | public            |     32 |     15 |            17 |             0 |        0 |       0 |
-| verifier          |     20 |      4 |             7 |             0 |        0 |       9 |
+| verifier          |     20 |      7 |            13 |             0 |        0 |       0 |
 | shape             |     32 |      3 |            17 |             5 |        1 |       6 |
-| security          |      5 |      0 |             2 |             1 |        0 |       2 |
+| security          |      5 |      0 |             3 |             2 |        0 |       0 |
 | poseidon2         |      6 |      0 |             5 |             0 |        1 |       0 |
 | continuation      |      9 |      2 |             7 |             0 |        0 |       0 |
 | root              |      9 |      0 |             9 |             0 |        0 |       0 |
@@ -7577,36 +7577,18 @@ recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
 | recursive_proof   |     16 |      0 |            14 |             2 |        0 |       0 |
 | program           |     19 |      0 |             0 |             0 |        0 |      19 |
 | air (calibration) |     13 |      6 |             0 |             0 |        0 |       7 |
-| all               |    172 |     37 |            82 |             8 |        2 |      43 |
+| all               |    172 |     40 |            89 |             9 |        2 |      32 |
 
 - an earlier revision of the sources, based on the commit `a6fc9d724`; since
   then `public_checks.rs`, the file of these checks, changed only in where it
   takes the constant `WORD_BYTES` from: 32 checks (public)
-- sources of the commit `b8ad4f472`: 80 checks (verifier, shape, security,
+- sources of the commit `b8ad4f472`: 91 checks (verifier, shape, security,
   poseidon2, continuation, root, root_execution, tree, air (calibration))
 - sources of the commit `f9077ef63`: 8 checks (shape, recursive_proof)
 - sources of the commit `c0d399296`: 9 checks (recursive_proof)
 
 ### Native checks that no test catches on an assertion
 
-- `native.verifier.clock.segment`: not run; owned by
-  `verifier::tests::clock_range_rejects::case_\d+_(?:segment_too_long)`
-- `native.verifier.clock.overflow`: not run; owned by
-  `verifier::tests::clock_range_rejects::case_\d+_(?:log_size_overflows)`
-- `native.verifier.terms.public`: not run; owned by
-  `verifier::tests::terms_outside_the_vm_tables_count::case_\d+_(?:public_terms)`
-- `native.verifier.terms.vm_tables`: not run; owned by
-  `verifier::tests::a_relation_with_as_many_terms_as_the_field_order_is_refused$|verifier::tests::a_tree_table_at_the_domain_limit_is_refused::`
-- `native.verifier.clock.call`: not run; owned by
-  `the_verifier_bounds_the_segment_clock`
-- `native.verifier.claim.component_sums`: not run; owned by
-  `a_claim_of_another_shape_is_refused::case_\d+_(?:non_canonical_component_sum)`
-- `native.verifier.claim.fixed_columns`: not run; owned by
-  `a_claim_of_another_shape_is_refused::case_\d+_(?:another_fixed_table_size)`
-- `native.verifier.vm_stark`: not run; owned by
-  `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:configuration|one_commitment_more|one_decommitment_missing|one_sampled_tree_missing|one_queried_tree_missing|one_composition_sample_missing|one_composition_query_missing|one_point_missing|two_coefficients|overstated_last_layer|non_canonical_sample|non_canonical_query|non_canonical_fri_value)$|an_opening_of_another_length_is_refused::`
-- `native.verifier.preprocessing_root`: not run; owned by
-  `test_verify_rejects_mismatched_preprocessing_commitment`
 - `native.shape.columns.tree_count`: other verdict; owned by
   `proof_shape::tests::committed_columns_match_the_components::case_\d+_(?:no_interaction_tree)`
 - `native.shape.fixed_columns`: not run; owned by
@@ -7632,9 +7614,7 @@ recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
   `an_opening_of_another_length_is_refused::case_\d+_(?:one_query_value_missing|one_query_value_more)`
 - `native.shape.canonical_hashes.tree_witness`: not run; owned by
   `poseidon2_precompile::tests::a_hash_with_a_non_canonical_word_is_refused::case_\d+_(?:tree_witness)`
-- `native.security.log_blowup`: not run; owned by
-  `tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)`
-- `native.security.fold_step`: not run; owned by
+- `native.security.fold_step`: other verdict; owned by
   `tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)`
 - `native.security.last_layer`: other verdict; owned by
   `tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)`
