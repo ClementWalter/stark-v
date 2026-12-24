@@ -648,7 +648,7 @@ pub fn push_trace_merkle_leaves(
     for row in &preprocessed.rows {
         let opening = select_opening(witness, row.fixed.verifier_id)?;
         let Some(opening) = opening else {
-            table.push_row(&[0; 1 + 1 + T + RATE + T]);
+            table.push_padding();
             continue;
         };
         if row.fixed.first == 1 {
@@ -705,12 +705,12 @@ pub fn push_trace_merkle_leaves(
                 .rem_euclid(u64::from(P)) as u32;
         }
         let output = poseidon2_traced_state(poseidon2, permutation_input, false, true);
-        let mut values = Vec::with_capacity(1 + 1 + T + RATE + T);
-        values.extend([1, position]);
-        values.extend(previous);
-        values.extend(chunks);
-        values.extend(output);
-        table.push_row(&values);
+        table.activate(TraceMerkleLeafActivation {
+            position,
+            previous,
+            chunk: chunks,
+            output,
+        });
         if row.fixed.last == 1 {
             claims.push(TraceLeafClaim {
                 verifier_id: row.fixed.verifier_id,

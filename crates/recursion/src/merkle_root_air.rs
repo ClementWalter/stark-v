@@ -8,7 +8,6 @@
 use core::fmt;
 
 use air::digest::{Digest8, M31Word};
-use air::poseidon2::DIGEST_WORDS;
 use stwo::core::ColumnVec;
 use stwo::core::fields::m31::BaseField;
 use stwo::prover::backend::simd::SimdBackend;
@@ -370,10 +369,13 @@ pub fn push_merkle_roots(
     validate_witness(preprocessed, witness)?;
     for row in &preprocessed.rows {
         let digest = select_digest(witness, *row)?;
-        let mut values = Vec::with_capacity(1 + DIGEST_WORDS);
-        values.push(u32::from(digest.is_some()));
-        values.extend(digest.unwrap_or(Digest8::ZERO).words().map(M31Word::as_u32));
-        table.push_row(&values);
+        if let Some(digest) = digest {
+            table.activate(MerkleRootActivation {
+                digest: digest.words().map(M31Word::as_u32),
+            });
+        } else {
+            table.push_padding();
+        }
     }
     Ok(())
 }

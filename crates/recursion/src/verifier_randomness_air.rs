@@ -397,7 +397,10 @@ pub fn push_verifier_randomness(
         } else {
             [0; DRAW_WORDS]
         };
-        table.push_row_values(execution.is_some(), values);
+        table.activate_if(
+            execution.is_some(),
+            VerifierRandomnessActivation { output: values },
+        );
     }
     Ok(())
 }
@@ -428,22 +431,6 @@ fn operation_draw(
             verifier_id: row.fixed.verifier_id,
             sequence: row.fixed.sequence,
         })
-}
-
-impl VerifierRandomnessTable {
-    fn push_row_values(&mut self, active: bool, values: [u32; DRAW_WORDS]) {
-        self.push_row(&[
-            u32::from(active),
-            values[0],
-            values[1],
-            values[2],
-            values[3],
-            values[4],
-            values[5],
-            values[6],
-            values[7],
-        ]);
-    }
 }
 
 /// Invalid trusted randomness layout or transcript witness.

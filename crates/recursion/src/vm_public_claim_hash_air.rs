@@ -372,7 +372,7 @@ pub fn push_vm_public_claim_word_hash(
     }
     if !active {
         for _ in &preprocessed.rows {
-            table.push_row_values(&[0; 41]);
+            table.push_padding();
         }
         return Ok(());
     }
@@ -392,12 +392,11 @@ pub fn push_vm_public_claim_word_hash(
                 .rem_euclid(u64::from(stwo::core::fields::m31::P)) as u32;
         }
         let output = poseidon2_traced_state(poseidon2, permutation_input, false, true);
-        let mut values = Vec::with_capacity(41);
-        values.push(1);
-        values.extend(state);
-        values.extend(chunk);
-        values.extend(output);
-        table.push_row_values(&values);
+        table.activate(VmPublicClaimHashActivation {
+            previous: state,
+            chunk,
+            output,
+        });
         state = output;
         debug_assert_eq!(row.step as usize, row_index);
     }
@@ -408,12 +407,6 @@ pub fn push_vm_public_claim_word_hash(
         return Err(VmPublicClaimHashError::DigestMismatch);
     }
     Ok(())
-}
-
-impl VmPublicClaimHashTable {
-    fn push_row_values(&mut self, values: &[u32]) {
-        self.push_row(values);
-    }
 }
 
 /// Invalid trusted hash schedule or claim witness.

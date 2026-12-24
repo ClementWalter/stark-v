@@ -396,7 +396,7 @@ pub fn push_vm_public_io_word_hashes(
     };
     if !active {
         for _ in &preprocessed.rows {
-            table.push_row_values(&[0; 41]);
+            table.push_padding();
         }
         return Ok(());
     }
@@ -429,12 +429,11 @@ pub fn push_vm_public_io_word_hashes(
                     as u32;
             }
             let output = poseidon2_traced_state(poseidon2, permutation_input, false, true);
-            let mut values = Vec::with_capacity(41);
-            values.push(1);
-            values.extend(state);
-            values.extend(chunk);
-            values.extend(output);
-            table.push_row_values(&values);
+            table.activate(VmPublicIoHashActivation {
+                previous: state,
+                chunk,
+                output,
+            });
             state = output;
         }
         let expected = if io_kind == VM_PUBLIC_INPUT_KIND {
@@ -449,12 +448,6 @@ pub fn push_vm_public_io_word_hashes(
         row_offset += lane_rows;
     }
     Ok(())
-}
-
-impl VmPublicIoHashTable {
-    fn push_row_values(&mut self, values: &[u32]) {
-        self.push_row(values);
-    }
 }
 
 /// Invalid trusted IO schedule or claim witness.

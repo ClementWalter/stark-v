@@ -702,9 +702,13 @@ pub fn push_query_positions(
             let bits = core::array::from_fn(|bit| (raw >> bit) & 1);
             let zero_count = M31_BITS as u32 - raw.count_ones();
             let inverse = BaseField::from(zero_count).inverse().0;
-            push_bits_row(bits_table, true, raw, inverse, bits);
+            bits_table.activate(query_bits_dsl::QueryBitsActivation {
+                word: raw,
+                canonical_inverse: inverse,
+                bit: bits,
+            });
         } else {
-            push_bits_row(bits_table, false, 0, 0, [0; M31_BITS]);
+            bits_table.push_padding();
         }
     }
     for row in &preprocessed.mapping_rows {
@@ -713,9 +717,13 @@ pub fn push_query_positions(
             let raw = word.as_u32();
             let bits = core::array::from_fn(|bit| (raw >> bit) & 1);
             let (position, offset) = row.evaluate(word)?;
-            push_mapping_row(mapping_table, true, position, offset, bits);
+            mapping_table.activate(query_mapping_dsl::QueryMappingActivation {
+                position,
+                offset,
+                bit: bits,
+            });
         } else {
-            push_mapping_row(mapping_table, false, 0, 0, [0; M31_BITS]);
+            mapping_table.push_padding();
         }
     }
     Ok(())
@@ -800,32 +808,6 @@ fn query_word(
                 .ok_or(QueryPositionError::QueryMissing { verifier_id, query })
         })
         .transpose()
-}
-
-fn push_bits_row(
-    table: &mut QueryBitsTable,
-    active: bool,
-    word: u32,
-    canonical_inverse: u32,
-    bits: [u32; M31_BITS],
-) {
-    let mut row = Vec::with_capacity(1 + 2 + M31_BITS);
-    row.extend([u32::from(active), word, canonical_inverse]);
-    row.extend(bits);
-    table.push_row(&row);
-}
-
-fn push_mapping_row(
-    table: &mut QueryMappingTable,
-    active: bool,
-    position: u32,
-    offset: u32,
-    bits: [u32; M31_BITS],
-) {
-    let mut row = Vec::with_capacity(1 + 2 + M31_BITS);
-    row.extend([u32::from(active), position, offset]);
-    row.extend(bits);
-    table.push_row(&row);
 }
 
 /// Invalid profile geometry, universal witness, or canonical position.

@@ -274,7 +274,10 @@ pub fn push_relation_challenges(
         } else {
             [0; RATE]
         };
-        table.push_row_values(execution.is_some(), values);
+        table.activate_if(
+            execution.is_some(),
+            RelationChallengeActivation { output: values },
+        );
     }
     Ok(())
 }
@@ -306,22 +309,6 @@ fn challenge_draw(
         verifier_id: row.verifier_id,
         sequence: row.sequence,
     })
-}
-
-impl RelationChallengeTable {
-    fn push_row_values(&mut self, active: bool, values: [u32; RATE]) {
-        self.push_row(&[
-            u32::from(active),
-            values[0],
-            values[1],
-            values[2],
-            values[3],
-            values[4],
-            values[5],
-            values[6],
-            values[7],
-        ]);
-    }
 }
 
 /// Invalid trusted challenge layout or transcript witness.
