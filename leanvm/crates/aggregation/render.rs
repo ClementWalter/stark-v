@@ -60,8 +60,12 @@ fn render(template: &str, geometry: Geometry) -> String {
     ] {
         let prefix = format!("\n{name} = ");
         let (_, tail) = template.split_once(&prefix).expect("missing guest assignment");
-        let digits = tail.split_whitespace().next().unwrap();
-        digits.parse::<usize>().expect("expected decimal guest literal");
+        let line = tail.lines().next().expect("missing guest literal");
+        let digits = line.split('#').next().unwrap().trim_end();
+        assert!(
+            !digits.is_empty() && digits.bytes().all(|byte| byte.is_ascii_digit()),
+            "expected decimal guest literal for {name}"
+        );
         assert_eq!(template.matches(&prefix).count(), 1, "{name}");
         replace(&mut guest, &format!("{prefix}{digits}"), 1, format!("{prefix}{value}"));
     }
@@ -110,6 +114,13 @@ fn render(template: &str, geometry: Geometry) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    #[should_panic(expected = "expected decimal guest literal")]
+    fn trailing_expression_fails() {
+        let template = TEMPLATE.replace("N_TUPLE_SLOTS = 16", "N_TUPLE_SLOTS = 16 + 1");
+        render(&template, DECLARED);
+    }
 
     #[test]
     fn source_is_byte_identical() {

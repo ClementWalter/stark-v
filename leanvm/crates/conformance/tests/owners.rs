@@ -511,7 +511,7 @@ fn dependency_errors(
                 if !dev_allowed || section != "dev-dependencies" {
                     errors.push(format!("reference dependency {alias} in {section}"));
                 }
-            } else if matches!(package, "verifier" | "lean_vm_core")
+            } else if PACKAGES.iter().any(|&(local, _)| package == local)
                 && base.join(path).canonicalize().ok() != Some(root().join("crates").join(package))
             {
                 errors.push(format!("nonlocal AIR dependency {alias} in {section}"));
