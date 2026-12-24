@@ -412,9 +412,55 @@ fn check_queried_values(
 
 #[cfg(test)]
 mod tests {
+    use num_traits::Zero;
     use rstest::rstest;
+    use stwo::core::pcs::PcsConfig;
+    use stwo::core::vcs_lifted::blake2_merkle::Blake2sMerkleChannel;
+    use stwo_constraint_framework::TraceLocationAllocator;
 
     use super::*;
+    use crate::components::{COMPONENT_COUNT, Claim, ClaimedSum, Components};
+    use crate::relations::Relations;
+
+    /// Verdict on trees that list the column sizes of the smallest VM layout
+    /// after `change`.
+    fn verdict_on_sizes(change: fn(&mut Vec<Vec<u32>>)) -> Result<(), ProofShapeError> {
+        let components = Components::new(
+            &Claim::with_trace_log_size(4),
+            &mut TraceLocationAllocator::default(),
+            Relations::dummy(),
+            &ClaimedSum::from_component_values([SecureField::zero(); COMPONENT_COUNT]),
+        );
+        let components = components.verifiers();
+        let bounds = components.iter().map(|part| part.trace_log_degree_bounds());
+        let mut sizes = TreeVec::concat_cols(bounds).0;
+        // Components can share a fixed column, which its tree lists once.
+        let fixed = components.iter().flat_map(|part| {
+            let sizes = part.trace_log_degree_bounds()[PREPROCESSED_TRACE_IDX].clone();
+            part.preprocessed_column_indices().into_iter().zip(sizes)
+        });
+        sizes[PREPROCESSED_TRACE_IDX] = fixed.collect::<BTreeMap<_, _>>().into_values().collect();
+        change(&mut sizes);
+        let mut scheme =
+            CommitmentSchemeVerifier::<Blake2sMerkleChannel>::new(PcsConfig::default());
+        for sizes in &sizes {
+            scheme.commit(Default::default(), sizes, &mut Default::default());
+        }
+        check_columns(&components, &scheme)
+    }
+
+    #[rstest]
+    #[case::the_layout_itself(|_: &mut Vec<Vec<u32>>| (), Ok(()))]
+    #[case::a_smaller_fixed_column(|sizes: &mut Vec<Vec<u32>>| sizes[0][0] -= 1, Err(ProofShapeError::ColumnSizes { tree: 0 }))]
+    #[case::a_larger_main_column(|sizes: &mut Vec<Vec<u32>>| sizes[1][0] += 1, Err(ProofShapeError::ColumnSizes { tree: 1 }))]
+    #[case::one_main_column_missing(|sizes: &mut Vec<Vec<u32>>| { sizes[1].pop(); }, Err(ProofShapeError::ColumnSizes { tree: 1 }))]
+    #[case::no_interaction_tree(|sizes: &mut Vec<Vec<u32>>| { sizes.pop(); }, Err(ProofShapeError::Count { field: "committed traces", expected: 3, actual: 2 }))]
+    fn committed_columns_match_the_components(
+        #[case] change: fn(&mut Vec<Vec<u32>>),
+        #[case] expected: Result<(), ProofShapeError>,
+    ) {
+        assert_eq!(verdict_on_sizes(change), expected);
+    }
 
     #[rstest]
     #[case::equal([5, 6, 5], Ok(()))]

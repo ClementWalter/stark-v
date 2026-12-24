@@ -1,17 +1,22 @@
 //! The verifier compares every length and size in a proof with its AIR.
 
-use prover::components::{COMPONENT_COUNT, Claim, ClaimedSum};
+use num_traits::Zero;
+use prover::components::{COMPONENT_COUNT, COMPONENT_NAMES, Claim, ClaimedSum, Components};
 use prover::e2e::{ensure_guest_built, guest_bin_dir};
 use prover::proof_shape::ProofShapeError::{
     self, ColumnCount, ColumnSizes, Config, Count, LastLayerLength, NonCanonical, TraceSize,
     TreeCount,
 };
+use prover::relations::Relations;
 use prover::{PcsConfig, SegmentProof, VerificationError, preprocess, prove_rv32im, verify_rv32im};
 use rstest::rstest;
 use stwo::core::fields::m31::{M31, P};
 use stwo::core::fields::qm31::SecureField;
+use stwo::core::pcs::TreeVec;
 use stwo::core::poly::line::LinePoly;
 use stwo::core::vcs_lifted::blake2_merkle::Blake2sMerkleHasher;
+use stwo::core::verifier::VerificationError as StwoError;
+use stwo_constraint_framework::TraceLocationAllocator;
 
 type HonestProof = SegmentProof<Blake2sMerkleHasher>;
 
@@ -132,4 +137,55 @@ fn an_opening_of_another_length_is_refused(
         _ => None,
     };
     assert_eq!(refused, Some(expected));
+}
+
+/// States 2^29 program rows, and the interaction columns that go with them.
+fn claim_a_huge_program_table(proof: &mut HonestProof) {
+    let mut sizes = proof.vm.claim.component_log_sizes();
+    let program = COMPONENT_NAMES.iter().position(|name| *name == "program");
+    sizes[program.expect("the program table is a component")] = 29;
+    proof.vm.claim = Claim::from_component_log_sizes(sizes);
+    let components = Components::new(
+        &proof.vm.claim,
+        &mut TraceLocationAllocator::default(),
+        Relations::dummy(),
+        &ClaimedSum::from_component_values([SecureField::zero(); COMPONENT_COUNT]),
+    );
+    let trees = TreeVec::concat_cols(components.trace_log_degree_bounds().into_iter());
+    proof.vm.interaction_claim.log_sizes = trees[2].clone();
+}
+
+#[test]
+fn a_claim_with_as_many_terms_as_the_field_order_is_refused() {
+    assert!(matches!(
+        verdict_after(claim_a_huge_program_table),
+        Err(VerificationError::TooManyTerms { .. })
+    ));
+}
+
+#[test]
+fn another_shared_sum_than_the_one_of_the_tables_is_refused() {
+    assert!(matches!(
+        verdict_after(
+            |proof| proof.vm.interaction_claim.shared_relation_sum += SecureField::from(M31(1))
+        ),
+        Err(VerificationError::InvalidSharedRelationClaim)
+    ));
+}
+
+#[test]
+fn a_joint_nonce_without_work_is_refused() {
+    assert!(matches!(
+        verdict_after(|proof| proof.joint_interaction.pow_nonce += 1),
+        Err(VerificationError::InvalidStructure(reason))
+            if reason.contains("joint interaction proof of work")
+    ));
+}
+
+#[test]
+fn a_stark_nonce_without_work_is_refused() {
+    assert!(matches!(
+        verdict_after(|proof| proof.vm.stark_proof.0.proof_of_work += 1),
+        Err(VerificationError::Stwo(StwoError::ProofOfWork))
+    ));
 }

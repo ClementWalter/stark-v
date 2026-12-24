@@ -522,6 +522,58 @@ mod tests {
         );
     }
 
+    /// Verdict on the fixture's openings for a table of 2^`log_size` rows whose
+    /// first fold takes `fold_step` bits.
+    fn verdict_at_size(log_size: u32, fold_step: u32) -> Result<(), VerificationError> {
+        let (mut proof, _, _) = proof_fixture();
+        let mut config = PcsConfig::default();
+        config.fri_config.fold_step = fold_step;
+        proof.stark_proof.0.config = config;
+        let component = air::poseidon2::component::air::Component::new(
+            &mut TraceLocationAllocator::default(),
+            air::poseidon2::component::air::Eval {
+                log_size,
+                relations: Relations::dummy(),
+            },
+            proof.interaction_claim.claimed_sum,
+        );
+        let mut channel = Default::default();
+        let mut scheme = CommitmentSchemeVerifier::<Blake2sMerkleChannel>::new(config);
+        let sizes = component.trace_log_degree_bounds();
+        for (root, sizes) in proof.stark_proof.commitments.iter().zip(sizes.iter()) {
+            scheme.commit(*root, sizes, &mut channel);
+        }
+        verify_stark(&[&component], &mut channel, &mut scheme, proof.stark_proof)
+    }
+
+    #[rstest]
+    #[case::composition_past_the_largest_domain(30, 1)]
+    #[case::trace_below_one_fold(2, 4)]
+    fn a_table_that_no_domain_or_fold_fits_is_refused(
+        #[case] log_size: u32,
+        #[case] fold_step: u32,
+    ) {
+        assert!(matches!(
+            verdict_at_size(log_size, fold_step),
+            Err(VerificationError::Shape(ProofShapeError::TraceSize { log_size: refused }))
+                if refused == log_size
+        ));
+    }
+
+    #[test]
+    fn a_joint_transcript_over_another_seed_is_refused() {
+        let (proof, vm_seed, _) = proof_fixture();
+        let (seed, verifier) =
+            replay_poseidon2_precompile::<Blake2sMerkleChannel>(proof, PcsConfig::default())
+                .expect("the fixture's commitments replay");
+        let another = seed + SecureField::from(BaseField::from(1));
+        assert!(matches!(
+            verifier.verify_bound([vm_seed, another], Relations::dummy()),
+            Err(VerificationError::InvalidStructure(reason))
+                if reason.contains("does not contain the Poseidon2 verifier seed")
+        ));
+    }
+
     type RecursionProof = Poseidon2PrecompileProof<Poseidon2M31MerkleHasher>;
 
     fn recursion_channel_fixture() -> (RecursionProof, SecureField, JointInteractionProof) {
