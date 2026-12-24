@@ -970,6 +970,104 @@ mod tests {
         std::fs::write(path, raw).expect("child cache file is writable");
     }
 
+    /// What a stored proof keeps beside the protocol and statement it proves:
+    /// the STARK proof and its expansion data, the claimed sums, the public
+    /// relation sum, the sizes of the interaction columns and the nonce.
+    type StoredProof = (
+        String,
+        StarkProof<Poseidon2M31MerkleHasher>,
+        CommitmentSchemeProofAux<Poseidon2M31MerkleHasher>,
+        Vec<SecureField>,
+        SecureField,
+        Vec<u32>,
+        u64,
+    );
+
+    /// Names the protocol and the statement of a stored proof, recursion root
+    /// included, so a file made under other AIRs is never taken for this one.
+    fn stored_proof_key(protocol: ProtocolId, statement: &SpanStatement) -> String {
+        format!("{protocol:?} {statement:?}")
+    }
+
+    fn write_stored_proof(path: &Path, proof: &RecursionProof) {
+        let stored = (
+            stored_proof_key(proof.protocol, &proof.statement),
+            &proof.stark_proof,
+            &proof.stark_aux,
+            proof.interaction_claim.claimed_sums.into_array().to_vec(),
+            proof.interaction_claim.public_relation_sum,
+            &proof.interaction_claim.log_sizes,
+            proof.interaction_pow,
+        );
+        let raw = serde_json::to_vec(&stored).expect("the proof encodes");
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("proof cache directory is writable");
+        }
+        std::fs::write(path, raw).expect("proof cache file is writable");
+    }
+
+    /// The empty-leaf proof of a file. The claims that the verifier compares
+    /// with its own inputs are rebuilt from those inputs.
+    fn read_stored_proof(
+        path: &Path,
+        preprocessing: &RecursionPreprocessing,
+        statement: &SpanStatement,
+    ) -> RecursionProof {
+        let raw = std::fs::read(path).expect("proof cache file is readable");
+        let stored: StoredProof =
+            serde_json::from_slice(&raw).expect("the proof cache file decodes");
+        let (key, stark_proof, stark_aux, claimed_sums, public_relation_sum, log_sizes, pow) =
+            stored;
+        if key != stored_proof_key(preprocessing.protocol, statement) {
+            panic!(
+                "{} proves another protocol or statement: delete it",
+                path.display()
+            );
+        }
+        let claimed_sums: [SecureField; crate::roster::UNIVERSAL_COMPONENT_COUNT] = claimed_sums
+            .try_into()
+            .expect("one claimed sum per component");
+        RecursionProof {
+            protocol: preprocessing.protocol,
+            statement: *statement,
+            component_claim: RecursionComponentClaim {
+                proof_kind: ProofKind::EmptyLeaf,
+                log_sizes: preprocessing.component_log_sizes,
+            },
+            interaction_claim: RecursionInteractionClaim {
+                claimed_sums: PerComponent::from_array(claimed_sums),
+                public_relation_sum,
+                log_sizes,
+            },
+            stark_proof,
+            stark_aux,
+            interaction_pow: pow,
+        }
+    }
+
+    /// The empty-leaf proof of `statement`. When
+    /// `STARK_V_RECURSION_PROOF_CACHE_DIR` names a folder the proof is the one
+    /// its file holds, proved and written first if the file is missing: a
+    /// machine too small to prove then checks a proof made elsewhere.
+    fn stored_empty_leaf(
+        profile: &FrozenProtocolProfile,
+        preprocessing: &RecursionPreprocessing,
+        statement: &SpanStatement,
+    ) -> RecursionProof {
+        let prove = || {
+            prove_empty_leaf(profile, preprocessing, statement).expect("canonical padding proves")
+        };
+        let Some(directory) = std::env::var_os("STARK_V_RECURSION_PROOF_CACHE_DIR") else {
+            return prove();
+        };
+        let path = PathBuf::from(directory).join("empty-leaf.json");
+        if !path.exists() {
+            write_stored_proof(&path, &prove());
+        }
+        // Also read after writing, so the run that makes the file checks it.
+        read_stored_proof(&path, preprocessing, statement)
+    }
+
     #[test]
     fn empty_proof_binds_every_public_claim_and_stark_region() {
         let _assembly_guard = crate::segment_leaf::tests::universal_assembly_guard();
@@ -978,8 +1076,7 @@ mod tests {
             preprocess_recursion(&profile).expect("universal preprocessing is valid");
         let recursion_root = trusted_root(&preprocessing);
         let statement = empty_statement(&profile, recursion_root, 2);
-        let proof = prove_empty_leaf(&profile, &preprocessing, &statement)
-            .expect("canonical padding proves");
+        let proof = stored_empty_leaf(&profile, &preprocessing, &statement);
         let protocol = profile.manifest().protocol_id();
         let valid = verify_recursion_proof(
             &profile,
