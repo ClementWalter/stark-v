@@ -38,6 +38,10 @@ const OWNERS: &[(&str, &str)] = &[
         "verifier/src/lib.rs",
         "Reduce the declared words and bind the declared public cells",
     ),
+    (
+        "lean_vm_core/src/cpu/tests.rs",
+        "Exercise the pinned executor with its own declaration",
+    ),
     ("lean_vm_core/src/tables.rs", "Fill the declared columns"),
     (
         "lean_vm_core/src/cpu/mod.rs",
@@ -192,7 +196,7 @@ impl<'ast> Visit<'ast> for Inspection {
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        if item.ident == "forged"
+        if (item.ident == "forged" || item.ident == "tests")
             && !item.attrs.iter().any(|attr| {
                 attr.path().is_ident("cfg") && attr.parse_args::<syn::Ident>().is_ok_and(|flag| flag == "test")
             })
