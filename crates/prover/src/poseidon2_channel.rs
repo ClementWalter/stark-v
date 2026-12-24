@@ -21,6 +21,8 @@
 //!   for domain separation from node hashing.
 
 use air::digest::{Digest8, M31Word};
+#[cfg(feature = "parallel")]
+use rayon::prelude::*;
 use runner::poseidon2::{RATE, T, poseidon2_permutation};
 use serde::{Deserialize, Serialize};
 use stwo::core::channel::{Channel, MerkleChannel};
@@ -30,7 +32,7 @@ use stwo::core::proof_of_work::GrindOps;
 use stwo::core::vcs::hash::Hash;
 use stwo::core::vcs_lifted::merkle_hasher::MerkleHasherLifted;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::{Col, Column, ColumnOps, CpuBackend};
+use stwo::prover::backend::{Col, ColumnOps, CpuBackend};
 use stwo::prover::vcs_lifted::ops::MerkleOpsLifted;
 
 use crate::proof_shape::ProofHasher;
@@ -256,8 +258,7 @@ impl MerkleChannel for Poseidon2M31MerkleChannel {
 }
 
 // -----------------------------------------------------------------------------
-// SimdBackend support: hash columns are plain vectors, tree building delegates
-// to the generic CpuBackend implementation. Correct first, fast later.
+// Hash columns have the same representation on both backends.
 // -----------------------------------------------------------------------------
 
 impl ColumnOps<Poseidon2M31Hash> for SimdBackend {
@@ -268,17 +269,64 @@ impl ColumnOps<Poseidon2M31Hash> for SimdBackend {
     }
 }
 
+/// A lifted row repeats a pair of conjugates, preserving the low index bit.
+/// Descend through equal-height column groups so each pair shares its prefix.
+fn hash_lifted_pairs(
+    groups: &[(usize, &[&[BaseField]])],
+    start: usize,
+    output: &mut [Poseidon2M31Hash],
+    prefix: &[Poseidon2M31MerkleHasher; 2],
+) {
+    let (&(span, columns), rest) = groups.split_first().expect("nonempty column groups");
+    for (offset, chunk) in output.chunks_mut(span).enumerate() {
+        let first = start + offset * span;
+        let row = first / span * 2;
+        let mut pair = (*prefix).clone();
+        for column in columns {
+            pair[0].update_leaf(&column[row..row + 1]);
+            pair[1].update_leaf(&column[row + 1..row + 2]);
+        }
+        if rest.is_empty() {
+            let hashes = pair.map(MerkleHasherLifted::finalize);
+            for leaves in chunk.chunks_exact_mut(2) {
+                leaves.copy_from_slice(&hashes);
+            }
+        } else {
+            hash_lifted_pairs(rest, first, chunk, &pair);
+        }
+    }
+}
+
 impl MerkleOpsLifted<Poseidon2M31MerkleHasher> for SimdBackend {
     fn build_leaves(
         columns: &[&Col<Self, BaseField>],
         lifting_log_size: u32,
     ) -> Col<Self, Poseidon2M31Hash> {
-        let cpu_columns: Vec<Vec<BaseField>> = columns.iter().map(|col| col.to_cpu()).collect();
-        let cpu_refs: Vec<&Vec<BaseField>> = cpu_columns.iter().collect();
-        <CpuBackend as MerkleOpsLifted<Poseidon2M31MerkleHasher>>::build_leaves(
-            &cpu_refs,
-            lifting_log_size,
-        )
+        if columns.is_empty() {
+            return vec![Poseidon2M31MerkleHasher::default().finalize()];
+        }
+        let count = 1usize << lifting_log_size;
+        let columns = columns.iter().map(|col| col.as_slice()).collect::<Vec<_>>();
+        let groups = columns
+            .chunk_by(|a, b| a.len() == b.len())
+            .map(|group| {
+                let len = group[0].len();
+                assert!(len >= 2 && len.is_power_of_two() && len <= count);
+                (2 * (count / len), group)
+            })
+            .collect::<Vec<_>>();
+        assert!(groups.windows(2).all(|pair| pair[0].0 > pair[1].0));
+        // Power-of-two boundaries never split a conjugate pair.
+        const CHUNK: usize = 4096;
+        let mut leaves = vec![Poseidon2M31Hash::default(); count];
+        #[cfg(feature = "parallel")]
+        let chunks = leaves.par_chunks_mut(CHUNK).enumerate();
+        #[cfg(not(feature = "parallel"))]
+        let chunks = leaves.chunks_mut(CHUNK).enumerate();
+        chunks.for_each(|(index, chunk)| {
+            hash_lifted_pairs(&groups, index * CHUNK, chunk, &Default::default());
+        });
+        leaves
     }
 
     fn build_next_layer(prev_layer: &Col<Self, Poseidon2M31Hash>) -> Col<Self, Poseidon2M31Hash> {
@@ -299,6 +347,39 @@ mod tests {
     use air::digest::M31Word;
 
     use super::*;
+
+    #[rstest::rstest]
+    #[case::empty(&[], 3)]
+    #[case::short(&[1], 1)]
+    #[case::rate_boundary(&[4; RATE], 4)]
+    #[case::mixed(&[1, 2, 2, 3, 5, 5, 6, 6, 6], 6)]
+    #[case::lifted(&[1, 3, 6, 6], 9)]
+    #[case::multiple_chunks(&[1, 2, 8, 12, 13], 14)]
+    fn lifted_leaves_match_cpu(#[case] logs: &[u32], #[case] lifting: u32) {
+        let cpu = logs
+            .iter()
+            .enumerate()
+            .map(|(index, log)| {
+                (0..1u32 << *log)
+                    .map(|row| BaseField::from(row + 17 * index as u32))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let packed = cpu
+            .iter()
+            .map(|col| col.iter().copied().collect::<Col<SimdBackend, BaseField>>())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            <SimdBackend as MerkleOpsLifted<Poseidon2M31MerkleHasher>>::build_leaves(
+                &packed.iter().collect::<Vec<_>>(),
+                lifting
+            ),
+            <CpuBackend as MerkleOpsLifted<Poseidon2M31MerkleHasher>>::build_leaves(
+                &cpu.iter().collect::<Vec<_>>(),
+                lifting
+            )
+        );
+    }
 
     #[test]
     fn test_channel_mixing_changes_draws() {
