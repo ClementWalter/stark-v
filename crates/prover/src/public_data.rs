@@ -329,6 +329,51 @@ mod tests {
         }
     }
 
+    #[test]
+    fn native_claim_transcript_follows_the_commitment_order() {
+        use crate::components::{COMPONENT_COUNT, Claim, ClaimedSum};
+        use crate::poseidon2_channel::Poseidon2M31Channel;
+        use crate::prover::{NativeVmClaimTranscript, bind_vm_interaction, bind_vm_main};
+
+        let public = empty_public_data();
+        let claim = Claim::from_component_log_sizes([8; COMPONENT_COUNT]);
+        let interaction = crate::InteractionClaim {
+            claimed_sum: ClaimedSum::from_component_values([QM31::zero(); COMPONENT_COUNT]),
+            shared_relation_sum: QM31::zero(),
+            log_sizes: vec![8],
+        };
+        // Distinct markers make the order observable without building trees.
+        let mut expected = Poseidon2M31Channel::default();
+        public.mix_into(&mut expected);
+        expected.mix_u64(1);
+        expected.mix_u64(2);
+        claim.mix_into(&mut expected);
+        interaction.mix_into(&mut expected);
+        expected.mix_u64(3);
+
+        let mut actual = Poseidon2M31Channel::default();
+        bind_vm_main(
+            &NativeVmClaimTranscript,
+            &mut actual,
+            &public,
+            &claim,
+            &mut (),
+            |(), channel| channel.mix_u64(1),
+            |(), channel| channel.mix_u64(2),
+        )
+        .expect("native claim encoding is infallible");
+        bind_vm_interaction(
+            &NativeVmClaimTranscript,
+            &mut actual,
+            &interaction,
+            |channel| {
+                channel.mix_u64(3);
+            },
+        )
+        .expect("native interaction encoding is infallible");
+        assert_eq!(actual.digest(), expected.digest());
+    }
+
     fn output_clock_run_result(with_output_len_clock: bool) -> RunResult {
         let mut tracer = Tracer::default();
         if with_output_len_clock {

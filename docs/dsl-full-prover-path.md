@@ -176,7 +176,11 @@ requires knowing the very profile used to compile its verifier.
 `arithmetic_capacities_cover_segment_and_binary_circuits` check the budgets. An
 overflow needs an explicit profile revision.
 
-`VerifierControlPlan` supplies the transcript program.
+`bind_vm_main` and `bind_vm_interaction` order the native VM claims and
+commitments in both directions.
+`native_claim_transcript_follows_the_commitment_order` checks their order with
+distinct tree markers. `commit_standard_relations_prove_and_verify` exercises
+actual trees. `VerifierControlPlan` supplies the profiled transcript program.
 `ProfiledPoseidon2M31Channel` checks each host step and completion because STWO
 runs part of the transcript internally.
 `profiled_prover_and_fixed_executor_draw_identical_randomness` compares the

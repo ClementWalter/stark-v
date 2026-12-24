@@ -26,6 +26,7 @@ use crate::precompile::{bind_joint_interaction, verify_joint_interaction_in_chan
 use crate::proof_shape::{
     ProofHasher, ProofShapeError, check_fixed_columns, is_canonical, verify_stark,
 };
+use crate::prover::{NativeVmClaimTranscript, bind_vm_interaction, bind_vm_main};
 use crate::public_checks::check_public_data;
 use crate::relations::Relations;
 
@@ -51,24 +52,21 @@ fn replay_vm_main<MC: MerkleChannel>(
     let mut channel = MC::C::default();
     let mut commitment_scheme = CommitmentSchemeVerifier::<MC>::new(config);
 
-    // Public data.
-    proof.public_data.mix_into(&mut channel);
-
-    // Preprocessed trace — use pre-computed log sizes from preprocessing.
-    let commitments = &proof.stark_proof.commitments;
-    let preprocessing_root = commitments
-        .first()
-        .ok_or(VerificationError::MissingProofPreprocessingCommitment)?;
-    let main_root = commitments.get(1).ok_or_else(|| {
+    let main_root = proof.stark_proof.commitments.get(1).ok_or_else(|| {
         VerificationError::InvalidStructure("VM proof has no main commitment".to_string())
     })?;
-    commitment_scheme.commit(*preprocessing_root, &preprocessing.log_sizes, &mut channel);
-    commitment_scheme.commit(
-        *main_root,
-        &proof.claim.main_trace_log_sizes(),
+    bind_vm_main(
+        &NativeVmClaimTranscript,
         &mut channel,
-    );
-    proof.claim.mix_into(&mut channel);
+        &proof.public_data,
+        &proof.claim,
+        &mut commitment_scheme,
+        |scheme, channel| {
+            scheme.commit(*proof_preprocessing_root, &preprocessing.log_sizes, channel)
+        },
+        |scheme, channel| scheme.commit(*main_root, &proof.claim.main_trace_log_sizes(), channel),
+    )
+    .unwrap_or_else(|never| match never {});
     Ok((channel, commitment_scheme))
 }
 
@@ -257,7 +255,6 @@ pub fn verify_rv32im_with_channel<MC: MerkleChannel<H: ProofHasher>>(
         &vm.interaction_claim.claimed_sum,
     );
 
-    vm.interaction_claim.mix_into(&mut vm_channel);
     let interaction_root = vm
         .stark_proof
         .commitments
@@ -267,7 +264,15 @@ pub fn verify_rv32im_with_channel<MC: MerkleChannel<H: ProofHasher>>(
                 "VM proof has no interaction commitment".to_string(),
             )
         })?;
-    vm_commitment_scheme.commit(*interaction_root, &interaction_log_sizes, &mut vm_channel);
+    bind_vm_interaction(
+        &NativeVmClaimTranscript,
+        &mut vm_channel,
+        &vm.interaction_claim,
+        |channel| {
+            vm_commitment_scheme.commit(*interaction_root, &interaction_log_sizes, channel);
+        },
+    )
+    .unwrap_or_else(|never| match never {});
 
     verify_stark(
         &components.verifiers(),
