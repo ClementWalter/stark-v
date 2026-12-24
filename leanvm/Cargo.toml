@@ -13,6 +13,7 @@ license = "MIT OR Apache-2.0"
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(leanvm_tier)"] }
 
 [workspace.dependencies]
+aggregation = { path = "crates/aggregation" }
 lean_vm_core = { path = "crates/lean_vm_core" }
 soundness = { path = "crates/soundness" }
 verifier = { path = "crates/verifier" }
@@ -21,7 +22,7 @@ verifier = { path = "crates/verifier" }
 binary-air-macros = { path = "../crates/binary-air-macros" }
 
 # The reference's crates, with `verifier` and `lean_vm_core` replaced by ours (see the patch below).
-aggregation = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+claims = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
 allocator = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
 bench_harness = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
 dispatch = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
@@ -51,6 +52,7 @@ toml = "0.9"
 tracing = "0.1.26"
 
 [patch."https://github.com/leanEthereum/leanVM"]
+aggregation = { path = "crates/aggregation" }
 lean_vm_core = { path = "crates/lean_vm_core" }
 verifier = { path = "crates/verifier" }
 

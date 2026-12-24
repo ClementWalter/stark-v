@@ -5,7 +5,6 @@ version = 4
 [[package]]
 name = "aggregation"
 version = "0.1.0"
-source = "git+https://github.com/leanEthereum/leanVM?rev=9c35d8392099d4938c52b251a8bbc575d64e11db#9c35d8392099d4938c52b251a8bbc575d64e11db"
 dependencies = [
  "claims",
  "dispatch",
@@ -18,6 +17,7 @@ dependencies = [
  "lean_xmss",
  "pcs 0.1.0 (git+https://github.com/leanEthereum/leanVM?rev=9c35d8392099d4938c52b251a8bbc575d64e11db)",
  "primitives 0.1.0 (git+https://github.com/leanEthereum/leanVM?rev=9c35d8392099d4938c52b251a8bbc575d64e11db)",
+ "rand",
  "tracing",
  "verifier 0.2.0",
  "zkdsl_compiler 0.1.0 (git+https://github.com/leanEthereum/leanVM?rev=9c35d8392099d4938c52b251a8bbc575d64e11db)",

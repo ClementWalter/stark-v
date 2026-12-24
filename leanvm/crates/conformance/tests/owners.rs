@@ -11,6 +11,7 @@ use syn::{Expr, ItemConst, ItemFn, ItemImpl, Macro};
 const PIN: &str = "9c35d8392099d4938c52b251a8bbc575d64e11db";
 
 const PACKAGES: &[(&str, &str)] = &[
+    ("aggregation", "crates/aggregation"),
     ("verifier", "crates/verifier"),
     ("lean_vm_core", "crates/prover/lean_vm_core"),
 ];
@@ -20,6 +21,7 @@ const CONFORMANCE: &str = "crates/conformance/Cargo.toml";
 // Every exception to the one-to-one mapping to the pinned source needs a reason.
 const MACHINE: &str = "verifier/src/machine.rs";
 const OWNERS: &[(&str, &str)] = &[
+    ("aggregation/src/guest.rs", "Compile the rendered guest source"),
     (MACHINE, "Forward one machine declaration to both backends"),
     ("verifier/src/layout.rs", "Declare tables and derive protocol layout"),
     ("verifier/src/bus.rs", "Evaluate declared boundary tuples"),
