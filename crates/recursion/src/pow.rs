@@ -124,20 +124,15 @@ pub fn push_pow_check(
         return Err(PowWitnessError::BitsOutOfRange { bits: check.bits });
     }
 
-    // push_row keeps the generated table declaration as the canonical column order.
-    let mut row = Vec::with_capacity(1 + 5 + 2 * M31_BITS);
-    row.extend([
-        1,
+    table.activate(pow_check_dsl::PowCheckActivation {
         verifier_id,
-        kind.as_u32(),
-        check.call_id,
-        check.bits,
-        check.word.as_u32(),
-    ]);
-    row.extend((0..M31_BITS).map(|bit| (check.word.as_u32() >> bit) & 1));
-    row.extend((0..M31_BITS).map(|bit| u32::from(bit < check.bits as usize)));
-    debug_assert_eq!(row.len(), 1 + 5 + 2 * M31_BITS);
-    table.push_row(&row);
+        pow_kind: kind.as_u32(),
+        call_id: check.call_id,
+        bits: check.bits,
+        word: check.word.as_u32(),
+        word_bit: core::array::from_fn(|bit| (check.word.as_u32() >> bit) & 1),
+        active: core::array::from_fn(|bit| u32::from(bit < check.bits as usize)),
+    });
     Ok(())
 }
 
@@ -188,23 +183,16 @@ pub fn push_pow_frames(
             .ok_or(PowFrameError::DrawFrameMissing {
                 call_id: check.call_id,
             })?;
-        let output = frame.output.map(air::digest::M31Word::as_u32);
-        table.push(
+        table.activate(pow_frame_dsl::PowFrameActivation {
             verifier_id,
-            u32::try_from(sequence).map_err(|_| PowFrameError::SequenceOutOfRange { sequence })?,
-            kind.as_u32(),
-            frame.hash_id,
-            check.call_id,
-            check.bits,
-            output[0],
-            output[1],
-            output[2],
-            output[3],
-            output[4],
-            output[5],
-            output[6],
-            output[7],
-        );
+            sequence: u32::try_from(sequence)
+                .map_err(|_| PowFrameError::SequenceOutOfRange { sequence })?,
+            pow_kind: kind.as_u32(),
+            hash_id: frame.hash_id,
+            call_id: check.call_id,
+            bits: check.bits,
+            word: core::array::from_fn(|i| frame.output[i].as_u32()),
+        });
     }
     Ok(())
 }

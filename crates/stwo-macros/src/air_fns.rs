@@ -49,6 +49,7 @@
 //! field, and `name: [{ field: "id_{}_field", ... }; N]` declares the repeated
 //! groups `name_0_field, ...` as one array of structs.
 
+mod activation;
 mod inputs;
 
 use std::collections::HashMap;
@@ -2943,6 +2944,7 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
             &flags,
             EmbeddedOptions {
                 component: embedded_component,
+                named_activation: embedded_proof_kind.is_some(),
                 relations_path: &embedded_relations,
                 logup_batch,
                 dynamic_component: embedded_dynamic_component,
@@ -3224,14 +3226,6 @@ fn generate_embedded_preprocessed(
         .to_compile_error()
         .into();
     }
-    if function.table.fields.len() != function.n_args {
-        return syn::Error::new(
-            function.name.span(),
-            "embedded_preprocessed functions must stay within the declared degree budget without materialized intermediates",
-        )
-        .to_compile_error()
-        .into();
-    }
     if function.relation_entries.is_empty() {
         return syn::Error::new(
             proc_macro2::Span::call_site(),
@@ -3245,6 +3239,7 @@ fn generate_embedded_preprocessed(
         .table
         .fields
         .iter()
+        .take(function.n_args)
         .map(ToString::to_string)
         .collect();
     let preprocessed = fixed_columns.flatten();
@@ -3326,7 +3321,10 @@ fn generate_embedded_preprocessed(
             lookups: LookupsDef::default(),
             air_only: false,
         };
-        generate_table(&committed_table)
+        let table = generate_table(&committed_table);
+        let activation = activation::generate(function, &committed_table)
+            .unwrap_or_else(|error| error.to_compile_error());
+        quote!(#table #activation)
     } else {
         quote! {}
     };
@@ -3607,6 +3605,7 @@ fn generate_embedded_preprocessed(
 
 struct EmbeddedOptions<'a> {
     component: bool,
+    named_activation: bool,
     relations_path: &'a Path,
     logup_batch: usize,
     dynamic_component: bool,
@@ -3637,6 +3636,13 @@ fn generate_embedded(
     function.table.fields.extend(flags.iter().cloned());
 
     let table = generate_table(&function.table);
+    let activation = if options.named_activation && flags.is_empty() && options.vm_access.is_none()
+    {
+        activation::generate(function, &function.table)
+            .unwrap_or_else(|error| error.to_compile_error())
+    } else {
+        quote!()
+    };
     let prover_columns =
         generate_prover_columns(&function.table).unwrap_or_else(|e| e.to_compile_error());
     let evaluation = generate_evaluation_impl(function).unwrap_or_else(|e| e.to_compile_error());
@@ -3674,6 +3680,8 @@ fn generate_embedded(
         #evaluation
 
         #fill
+
+        #activation
 
         #component
     }
