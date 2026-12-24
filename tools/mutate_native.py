@@ -190,6 +190,7 @@ SUITES = {
     "root": Suite("recursion", ("--lib",), ("root::tests::",)),
     "root_execution": Suite("recursion", ("--lib",), ("root_execution::tests::",)),
     "tree": Suite("recursion", ("--lib",), ("tree::tests::tree_plan",)),
+    "root_refusal": Suite("recursion", ("--lib",), ("root_refusal_tests::",)),
     # One proof of the universal AIR: tens of GiB, so alone. With
     # STARK_V_RECURSION_PROOF_CACHE_DIR the test reads a proof made elsewhere.
     "recursive_proof": Suite(
@@ -546,33 +547,24 @@ def verifier() -> Iterator[Mutation]:
     claimed = "shared_relation_sum != vm.interaction_claim.shared_relation_sum"
     grind = "!channel.verify_pow_nonce(INTERACTION_POW_BITS, proof.pow_nonce)"
     in_channel = "pub(crate) fn verify_joint_interaction_in_channel<C>("
-    for name, edit, note in (
+    for name, edit, test in (
         (
             "terms.call",
             Edit(VERIFIER, terms, "    let _ = poseidon2_log_size;\n"),
-            (
-                "a proof whose claim and interaction sizes state a table of 2^29 rows: "
-                "TooManyTerms expected from verify_rv32im"
-            ),
+            "a_claim_with_as_many_terms_as_the_field_order_is_refused$",
         ),
         (
             "shared_sum_claim",
             never(VERIFIER, claimed),
-            (
-                "interaction_claim.shared_relation_sum set to another canonical value: "
-                "InvalidSharedRelationClaim expected"
-            ),
+            "another_shared_sum_than_the_one_of_the_tables_is_refused$",
         ),
         (
             "joint_pow",
             never(PRECOMPILE, grind, in_channel),
-            (
-                "a segment proof made with a joint nonce that fails the grind: a nonce "
-                "changed after proving also moves the transcript"
-            ),
+            "a_joint_nonce_without_work_is_refused$",
         ),
     ):
-        yield Mutation(f"native.verifier.{name}", (edit,), None, "shape", note=note)
+        yield Mutation(f"native.verifier.{name}", (edit,), test, "shape")
 
 
 def shape() -> Iterator[Mutation]:
@@ -589,10 +581,18 @@ def shape() -> Iterator[Mutation]:
     )
     samples = 'check_column("samples", tree, column, points.len(), actual)?;'
     queried = "            positions.len(),\n            values.len(),\n        )?;"
-    upstream = (
-        "check_columns called on trees that differ from the components: every "
-        "caller compares the claim with the AIR first"
+    columns = "proof_shape::tests::committed_columns_match_the_components"
+    table = (
+        "poseidon2_precompile::tests::a_table_that_no_domain_or_fold_fits_is_refused"
     )
+    # Checks that a whole proof does not reach alone have their owner in a module.
+    modules = {
+        "columns.fixed": "queries",
+        "columns.tree_count": "queries",
+        "columns.sizes": "queries",
+        "composition_domain": "poseidon2",
+        "fri.degree": "poseidon2",
+    }
     for name, edit, test, note in (
         (
             "trace_size.empty",
@@ -613,8 +613,8 @@ def shape() -> Iterator[Mutation]:
                 "check_fixed_columns(components, fixed, blowup)?;",
                 "let _ = fixed;",
             ),
-            None,
-            upstream,
+            case(columns, "a_smaller_fixed_column"),
+            "",
         ),
         (
             "columns.tree_count",
@@ -622,8 +622,8 @@ def shape() -> Iterator[Mutation]:
                 SHAPE,
                 'check_count("committed traces", bounds.len(), scheme.trees.len())?;',
             ),
-            None,
-            upstream,
+            case(columns, "no_interaction_tree"),
+            "",
         ),
         (
             "columns.sizes",
@@ -632,8 +632,8 @@ def shape() -> Iterator[Mutation]:
                 sizes,
                 sizes.replace("\n        {", "\n            && false\n        {"),
             ),
-            None,
-            upstream,
+            case(columns, "a_larger_main_column", "one_main_column_missing"),
+            "",
         ),
         (
             "fixed_columns",
@@ -709,11 +709,8 @@ def shape() -> Iterator[Mutation]:
         (
             "composition_domain",
             never(SHAPE, "split + blowup > MAX_CIRCLE_DOMAIN_LOG_SIZE"),
-            None,
-            (
-                "a claim and interaction sizes that state a table of 2^30 rows, so that "
-                "the composition domain passes 2^31: TraceSize expected"
-            ),
+            case(table, "composition_past_the_largest_domain"),
+            "",
         ),
         (
             "samples",
@@ -752,8 +749,8 @@ def shape() -> Iterator[Mutation]:
         (
             "fri.degree",
             Edit(SHAPE, degree, "        .unwrap_or(0);"),
-            None,
-            "a Poseidon2 claim of log size 1, below one fold step: TraceSize expected",
+            case(table, "trace_below_one_fold"),
+            "",
         ),
         (
             "canonical.samples",
@@ -790,10 +787,9 @@ def shape() -> Iterator[Mutation]:
             never(
                 SHAPE, "!channel.verify_pow_nonce(config.pow_bits, proof.proof_of_work)"
             ),
-            None,
+            "a_stark_nonce_without_work_is_refused$",
             (
-                "proof_of_work changed after proving: no test alters it, and stwo's own "
-                "verify repeats the check"
+                "stwo's own verify repeats the check, with the same error"
             ),
         ),
         (
@@ -803,7 +799,8 @@ def shape() -> Iterator[Mutation]:
             "",
         ),
     ):
-        yield Mutation(f"native.shape.{name}", (edit,), test, "shape", note=note)
+        suite = modules.get(name, "shape")
+        yield Mutation(f"native.shape.{name}", (edit,), test, suite, note=note)
 
     agree = ".any(|values| values[index] != values[earlier])"
     yield Mutation(
@@ -928,10 +925,8 @@ def poseidon2() -> Iterator[Mutation]:
     yield Mutation(
         "native.poseidon2.bound_seed",
         (never(POSEIDON2, "seeds[1] != self.interaction_seed", bound),),
-        None,
-        "shape",
-        note="none from outside: the segment verifier draws both seeds itself, so "
-        "no proof reaches this comparison with another seed",
+        "poseidon2_precompile::tests::a_joint_transcript_over_another_seed_is_refused$",
+        "poseidon2",
     )
 
 
@@ -973,10 +968,8 @@ def continuation() -> Iterator[Mutation]:
     yield Mutation(
         "native.continuation.chain.call",
         (drop(CONTINUATION, "    validate_segment_chain(&public_data)?;\n"),),
-        None,
-        "segments",
-        note="two valid segment proofs that do not chain (two runs, or one run in "
-        "another order) given to verify_segments: BoundaryMismatch expected",
+        "segments_in_another_order_are_rejected$",
+        "execution",
     )
     yield Mutation(
         "native.continuation.execution.proofs",
@@ -987,9 +980,8 @@ def continuation() -> Iterator[Mutation]:
                 "    let _ = (proofs, config, preprocessing);",
             ),
         ),
-        None,
+        "an_execution_with_an_invalid_proof_is_rejected$",
         "execution",
-        note="verify_execution given a segment proof that does not verify",
     )
 
 
@@ -1019,18 +1011,14 @@ def root() -> Iterator[Mutation]:
                 "    validate_expected_execution(expected, root.complete_execution())?;\n",
             ),
         ),
-        None,
-        "root",
-        note="a valid root given to verify_recursive_root with another expected "
-        "execution: the unit tests call the comparison alone",
+        "root_refusal_tests::a_root_of_another_execution_than_expected_is_refused$",
+        "root_refusal",
     )
     yield Mutation(
         "native.root.proof",
         (Edit(ROOT, ".map_err(RootVerificationError::Proof)", ".or(Ok(()))"),),
-        None,
-        "root",
-        note="a root whose proof does not verify given to verify_recursive_root: "
-        "only ignored tests of honest trees reach it",
+        "root_refusal_tests::a_root_without_its_proof_is_refused$",
+        "root_refusal",
     )
 
 
@@ -1094,10 +1082,8 @@ def root_execution() -> Iterator[Mutation]:
                 "true,",
             ),
         ),
-        None,
+        "root_execution::tests::a_root_of_another_protocol_is_rejected$",
         "root_execution",
-        note="a statement of another protocol given to check_root_execution: "
-        "verify_recursion_proof compares the same protocol before",
     )
     yield Mutation(
         "native.root_execution.root.call",
@@ -1108,10 +1094,8 @@ def root_execution() -> Iterator[Mutation]:
                 "    let _ = (preprocessing, proof);",
             ),
         ),
-        None,
-        "root_execution",
-        note="verify_recursive_execution given a root that does not verify: no "
-        "test calls it",
+        "root_refusal_tests::an_execution_without_its_root_proof_is_refused$",
+        "root_refusal",
     )
 
 
@@ -1122,13 +1106,11 @@ def tree() -> Iterator[Mutation]:
         "tree::tests::tree_plan_rejects_an_empty_run$",
         "tree",
     )
-    guard = "a guard of the prover, not of a verifier: prove_recursion_tree given "
     yield Mutation(
         "native.tree.leaf_count",
         (never(TREE, "job.segment_count() != plan.segment_count"),),
-        None,
-        "tree",
-        note=f"{guard}another number of leaves than their job states",
+        "root_refusal_tests::a_tree_with_a_leaf_missing_is_refused$",
+        "root_refusal",
     )
     yield Mutation(
         "native.tree.leaf",
@@ -1144,9 +1126,8 @@ def tree() -> Iterator[Mutation]:
                 "|| leaf.statement.body().is_empty())\n",
             ),
         ),
-        None,
-        "tree",
-        note=f"{guard}a leaf of another job, height or slot, or without body",
+        "root_refusal_tests::a_tree_over_another_leaf_is_refused::",
+        "root_refusal",
     )
 
 
