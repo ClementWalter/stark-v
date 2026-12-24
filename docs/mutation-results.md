@@ -48,7 +48,8 @@ honest run of as many cycles: the driver compares it with that run. A forgery
 accepted for the claim of the honest shorter run is no evidence and is not
 recorded.
 
-Measured on x86-64, 4 cores, 16 GB:
+Measured on x86-64, 4 cores, 16 GB; the longer search on an arm64 Apple laptop,
+12 cores, 64 GB:
 
 - sources of the commit `b8ad4f472`,
   `uv run tools/mutate.py --shard 0-2/3 --report vm --budget 120 --guests auipc,addi,xori,ori,andi,add,sub,xor,or,and,beq,bne,blt,bge,bltu,bgeu,div,divu,rem,remu,jal,jalr,lb,lh,lw,lbu,lhu,sb,sh,sw,slti,sltiu,slt,sltu,lui,mul,mulh,mulhsu,mulhu,slli,srli,srai,sll,srl,sra,commit_once,commit_twice,memory,max_div,max_mul,load_merge`:
@@ -59,66 +60,52 @@ Measured on x86-64, 4 cores, 16 GB:
   `RULE_REPORT=long.json RULE_GUESTS=long_run RULE_BUDGET=240 cargo test --release -p prover --test rule_campaign -- --ignored --exact campaign`:
   ok in 26.63 s, 2,675,760 kB resident at most: the clock component, which only
   a long run fills
+- sources of the commit `fed0e9820`,
+  `uv run tools/mutate.py --only '^(auipc|base_alu_imm|base_alu_reg|commit|div|jalr|load_store|shifts_imm)\.' --shard 0-5/6 --report long-vm --budget 180 --guests auipc,addi,xori,ori,andi,add,sub,xor,or,and,beq,bne,blt,bge,bltu,bgeu,div,divu,rem,remu,jal,jalr,lb,lh,lw,lbu,lhu,sb,sh,sw,slti,sltiu,slt,sltu,lui,mul,mulh,mulhsu,mulhu,slli,srli,srai,sll,srl,sra,commit_once,commit_twice,memory,max_div,max_mul,load_merge`:
+  the six campaign tests ended `ok` after 7.8, 12.5, 14.0, 15.0, 15.7 and 20.4
+  min; four shards stopped the search of `load_store` at the budget again
 
 | kind of rule       | rules | caught | caught, false claim | caught, other claim | caught by parts | caught locally | joint | honest only | void | undecided | survived | not run |
 | ------------------ | ----: | -----: | ------------------: | ------------------: | --------------: | -------------: | ----: | ----------: | ---: | --------: | -------: | ------: |
-| constraints        |   998 |    161 |                 102 |                 251 |               0 |              1 |    31 |           0 |    6 |       420 |       26 |       0 |
-| lookup entries     |   351 |     34 |                  23 |                  26 |               1 |             50 |     0 |          84 |    0 |        75 |       58 |       0 |
-| counts of an entry |   134 |      3 |                   0 |                   0 |               0 |              0 |    32 |           0 |    0 |        71 |       28 |       0 |
-| values of an entry |   905 |    110 |                 237 |                 231 |               0 |            100 |     0 |           0 |    0 |       187 |       40 |       0 |
+| constraints        |   998 |    168 |                  99 |                 247 |               0 |              1 |    90 |           0 |    6 |       316 |       71 |       0 |
+| lookup entries     |   351 |     38 |                  27 |                  25 |               1 |             48 |     0 |          84 |    0 |        14 |      114 |       0 |
+| counts of an entry |   134 |      3 |                   0 |                   0 |               0 |              0 |    62 |           0 |    0 |        24 |       45 |       0 |
+| values of an entry |   905 |    116 |                 244 |                 221 |               0 |             97 |     2 |           0 |    0 |       157 |       68 |       0 |
 
-| component                 | rules | caught | caught, false claim | caught, other claim | caught by parts | caught locally | joint | honest only | void | undecided | survived | not run |
-| ------------------------- | ----: | -----: | ------------------: | ------------------: | --------------: | -------------: | ----: | ----------: | ---: | --------: | -------: | ------: |
-| auipc (search cut)        |    37 |      3 |                  11 |                   8 |               0 |              3 |     0 |           3 |    0 |         9 |        0 |       0 |
-| base_alu_imm (search cut) |    79 |     14 |                  16 |                  11 |               0 |              7 |     0 |           4 |    5 |        22 |        0 |       0 |
-| base_alu_reg (search cut) |   101 |      6 |                  21 |                  30 |               0 |             10 |     0 |           5 |    1 |        28 |        0 |       0 |
-| branch_eq                 |    82 |     12 |                  16 |                  19 |               0 |              5 |    12 |           5 |    0 |         0 |       13 |       0 |
-| branch_lt                 |    75 |      4 |                  16 |                  24 |               0 |              7 |     7 |           3 |    0 |         0 |       14 |       0 |
-| commit (search cut)       |   124 |     12 |                  42 |                  37 |               0 |              7 |     0 |           6 |    0 |        20 |        0 |       0 |
-| div (search cut)          |   230 |     39 |                  25 |                  28 |               0 |              7 |     0 |           7 |    0 |       124 |        0 |       0 |
-| jal                       |    38 |     18 |                   4 |                   3 |               0 |              3 |     0 |           3 |    0 |         0 |        7 |       0 |
-| jalr (search cut)         |    66 |     15 |                  15 |                  13 |               0 |              6 |     0 |           4 |    0 |        13 |        0 |       0 |
-| load_store (search cut)   |   128 |     47 |                   7 |                  20 |               0 |             14 |     0 |           5 |    0 |        35 |        0 |       0 |
-| lt_imm                    |    74 |      5 |                  17 |                  20 |               0 |              6 |     6 |           4 |    0 |         0 |       16 |       0 |
-| lt_reg                    |    95 |     15 |                  17 |                  24 |               0 |              9 |    10 |           5 |    0 |         0 |       15 |       0 |
-| lui                       |    36 |      4 |                  11 |                   7 |               0 |              3 |     0 |           3 |    0 |         0 |        8 |       0 |
-| mul                       |    97 |      7 |                  25 |                  23 |               0 |             10 |    10 |           5 |    0 |         0 |       17 |       0 |
-| mulh                      |   118 |     14 |                  26 |                  24 |               0 |              9 |    14 |           5 |    0 |         0 |       26 |       0 |
-| shifts_imm (search cut)   |   116 |     33 |                  35 |                  13 |               0 |              7 |     0 |           4 |    0 |        24 |        0 |       0 |
-| shifts_reg                |   140 |     26 |                  34 |                  34 |               0 |              9 |     2 |           5 |    0 |         0 |       30 |       0 |
-| program (search cut)      |    56 |      0 |                   0 |                   0 |               0 |              0 |     0 |           4 |    0 |        52 |        0 |       0 |
-| memory (search cut)       |    71 |      1 |                   0 |                   0 |               0 |              9 |     0 |           1 |    0 |        60 |        0 |       0 |
-| merkle (search cut)       |   103 |     10 |                   8 |                  24 |               0 |             13 |     0 |           2 |    0 |        46 |        0 |       0 |
-| clock_update              |    21 |      3 |                   0 |                   8 |               0 |              7 |     2 |           1 |    0 |         0 |        0 |       0 |
-| bitwise                   |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_20            |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_8_11          |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_8_8_4         |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_8_8           |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_m31           |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| poseidon2 (search cut)    |   495 |     20 |                  16 |                 138 |               1 |              0 |     0 |           0 |    0 |       320 |        0 |       0 |
-| all                       |  2388 |    308 |                 362 |                 508 |               1 |            151 |    63 |          84 |    6 |       753 |      152 |       0 |
+| component               | rules | caught | caught, false claim | caught, other claim | caught by parts | caught locally | joint | honest only | void | undecided | survived | not run |
+| ----------------------- | ----: | -----: | ------------------: | ------------------: | --------------: | -------------: | ----: | ----------: | ---: | --------: | -------: | ------: |
+| auipc                   |    37 |      3 |                  11 |                   8 |               0 |              3 |     0 |           3 |    0 |         0 |        9 |       0 |
+| base_alu_imm            |    79 |     14 |                  16 |                  11 |               0 |              7 |     6 |           4 |    5 |         0 |       16 |       0 |
+| base_alu_reg            |   101 |      6 |                  27 |                  25 |               0 |             10 |    10 |           5 |    1 |         0 |       17 |       0 |
+| branch_eq               |    82 |     12 |                  16 |                  19 |               0 |              5 |    12 |           5 |    0 |         0 |       13 |       0 |
+| branch_lt               |    75 |      4 |                  16 |                  24 |               0 |              7 |     7 |           3 |    0 |         0 |       14 |       0 |
+| commit                  |   124 |     12 |                  42 |                  37 |               0 |              7 |     9 |           6 |    0 |         0 |       11 |       0 |
+| div                     |   230 |     40 |                  25 |                  28 |               0 |              7 |    58 |           7 |    0 |         0 |       65 |       0 |
+| jal                     |    38 |     18 |                   4 |                   3 |               0 |              3 |     0 |           3 |    0 |         0 |        7 |       0 |
+| jalr                    |    66 |     16 |                  15 |                  13 |               0 |              6 |     4 |           4 |    0 |         0 |        8 |       0 |
+| load_store (search cut) |   128 |     52 |                  15 |                  14 |               0 |              9 |     0 |           5 |    0 |        33 |        0 |       0 |
+| lt_imm                  |    74 |      5 |                  17 |                  20 |               0 |              6 |     6 |           4 |    0 |         0 |       16 |       0 |
+| lt_reg                  |    95 |     15 |                  17 |                  24 |               0 |              9 |    10 |           5 |    0 |         0 |       15 |       0 |
+| lui                     |    36 |      4 |                  11 |                   7 |               0 |              3 |     0 |           3 |    0 |         0 |        8 |       0 |
+| mul                     |    97 |      7 |                  25 |                  23 |               0 |             10 |    10 |           5 |    0 |         0 |       17 |       0 |
+| mulh                    |   118 |     14 |                  26 |                  24 |               0 |              9 |    14 |           5 |    0 |         0 |       26 |       0 |
+| shifts_imm              |   116 |     43 |                  29 |                   9 |               0 |              7 |     4 |           4 |    0 |         0 |       20 |       0 |
+| shifts_reg              |   140 |     26 |                  34 |                  34 |               0 |              9 |     2 |           5 |    0 |         0 |       30 |       0 |
+| program (search cut)    |    56 |      0 |                   0 |                   0 |               0 |              0 |     0 |           4 |    0 |        52 |        0 |       0 |
+| memory (search cut)     |    71 |      1 |                   0 |                   0 |               0 |              9 |     0 |           1 |    0 |        60 |        0 |       0 |
+| merkle (search cut)     |   103 |     10 |                   8 |                  24 |               0 |             13 |     0 |           2 |    0 |        46 |        0 |       0 |
+| clock_update            |    21 |      3 |                   0 |                   8 |               0 |              7 |     2 |           1 |    0 |         0 |        0 |       0 |
+| bitwise                 |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_20          |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_8_11        |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_8_8_4       |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_8_8         |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_m31         |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| poseidon2 (search cut)  |   495 |     20 |                  16 |                 138 |               1 |              0 |     0 |           0 |    0 |       320 |        0 |       0 |
+| all                     |  2388 |    325 |                 370 |                 493 |               1 |            146 |   154 |          84 |    6 |       511 |      298 |       0 |
 
-- `auipc`: the search was stopped by its time limit, so nothing is known from it
-  about its 9 undecided rules, 0 of them constraints. Other tests of the
-  component are not listed here.
-- `base_alu_imm`: the search was stopped by its time limit, so nothing is known
-  from it about its 22 undecided rules, 9 of them constraints. Other tests of
-  the component are not listed here.
-- `base_alu_reg`: the search was stopped by its time limit, so nothing is known
-  from it about its 28 undecided rules, 12 of them constraints. Other tests of
-  the component are not listed here.
-- `commit`: the search was stopped by its time limit, so nothing is known from
-  it about its 20 undecided rules, 1 of them constraints. Other tests of the
-  component are not listed here.
-- `div`: the search was stopped by its time limit, so nothing is known from it
-  about its 124 undecided rules, 77 of them constraints. Other tests of the
-  component are not listed here.
-- `jalr`: the search was stopped by its time limit, so nothing is known from it
-  about its 13 undecided rules, 0 of them constraints. Other tests of the
-  component are not listed here.
 - `load_store`: the search was stopped by its time limit, so nothing is known
-  from it about its 35 undecided rules, 14 of them constraints. Other tests of
+  from it about its 33 undecided rules, 14 of them constraints. Other tests of
   the component are not listed here.
 - `memory`: the search was stopped by its time limit, so nothing is known from
   it about its 60 undecided rules, 7 of them constraints. Other tests of the
@@ -132,9 +119,6 @@ Measured on x86-64, 4 cores, 16 GB:
 - `program`: the search was stopped by its time limit, so nothing is known from
   it about its 52 undecided rules, 2 of them constraints. Other tests of the
   component are not listed here.
-- `shifts_imm`: the search was stopped by its time limit, so nothing is known
-  from it about its 24 undecided rules, 5 of them constraints. Other tests of
-  the component are not listed here.
 
 ### Constraints of the vm that are the zero polynomial
 
@@ -177,7 +161,7 @@ Measured on x86-64, 4 cores, 16 GB:
   row. The row takes one `registers_state` tuple and gives one, each as many
   times as that sum, and the chain of the run holds one state per clock: a row
   with two flags set takes a state twice that is given once
-- `div.c000`: undecided; implied by div.c001, div.c002, div.c003, div.c004,
+- `div.c000`: survived; implied by div.c001, div.c002, div.c003, div.c004,
   div.l42.registers_state, div.l43.registers_state; the bit check of the flag
   sum, which is the enabler of the row. With every flag a bit, the sum counts
   the flags set on the row. The row takes one `registers_state` tuple and gives
@@ -211,7 +195,7 @@ Measured on x86-64, 4 cores, 16 GB:
   the flags set on the row. The row takes one `registers_state` tuple and gives
   one, each as many times as that sum, and the chain of the run holds one state
   per clock: a row with two flags set takes a state twice that is given once
-- `shifts_imm.c000`: undecided; implied by shifts_imm.c001, shifts_imm.c002,
+- `shifts_imm.c000`: survived; implied by shifts_imm.c001, shifts_imm.c002,
   shifts_imm.c003, shifts_imm.l20.registers_state,
   shifts_imm.l21.registers_state; the bit check of the flag sum, which is the
   enabler of the row. With every flag a bit, the sum counts the flags set on the
@@ -278,146 +262,143 @@ rules named, `survived`, `undecided` when the search of its component was cut,
 rule when one of them alone is changed. A rule that no cell moves was not
 exercised: on those rows a factor of it is zero, or it reads fixed columns only.
 
-- `auipc.l01.range_check_8_8`: undecided; moved by enabler, value_0, value_1
-- `auipc.l02.range_check_8_8`: undecided; moved by enabler, value_2, value_3
-- `auipc.l03.registers_state.m`: undecided; moved by clock, enabler, pc
-- `auipc.l04.registers_state.m`: undecided; moved by clock, enabler, pc
-- `auipc.l05.memory_access.m`: undecided; moved by enabler, rd_addr,
+- `auipc.l01.range_check_8_8`: survived; moved by enabler, value_0, value_1
+- `auipc.l02.range_check_8_8`: survived; moved by enabler, value_2, value_3
+- `auipc.l03.registers_state.m`: survived; moved by clock, enabler, pc
+- `auipc.l04.registers_state.m`: survived; moved by clock, enabler, pc
+- `auipc.l05.memory_access.m`: survived; moved by enabler, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `auipc.l05.memory_access.f00`: undecided; moved by enabler, rd_addr,
+- `auipc.l05.memory_access.f00`: survived; moved by enabler, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `auipc.l05.memory_access.f01`: undecided; moved by enabler, rd_addr,
+- `auipc.l05.memory_access.f01`: survived; moved by enabler, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `auipc.l06.memory_access.m`: undecided; moved by clock, enabler, rd_addr,
+- `auipc.l06.memory_access.m`: survived; moved by clock, enabler, rd_addr,
   rd_next_0, rd_next_1, rd_next_2, rd_next_3
-- `auipc.l07.range_check_20`: undecided; moved by clock, enabler, rd_clock_prev
-- `base_alu_imm.c000`: undecided; moved by imm_msb
-- `base_alu_imm.c011`: undecided; moved by opcode_add_flag, opcode_and_flag,
+- `auipc.l07.range_check_20`: survived; moved by clock, enabler, rd_clock_prev
+- `base_alu_imm.c000`: survived; moved by imm_msb
+- `base_alu_imm.c011`: survived; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_xor_flag
-- `base_alu_imm.c012`: undecided; moved by opcode_add_flag
-- `base_alu_imm.c013`: undecided; moved by opcode_and_flag
-- `base_alu_imm.c014`: undecided; moved by opcode_or_flag
-- `base_alu_imm.c015`: undecided; moved by opcode_xor_flag
-- `base_alu_imm.c017`: undecided; moved by imm_0, opcode_add_flag, rd_value_0,
+- `base_alu_imm.c012`: survived; moved by opcode_add_flag
+- `base_alu_imm.c013`: survived; moved by opcode_and_flag
+- `base_alu_imm.c014`: survived; moved by opcode_or_flag
+- `base_alu_imm.c015`: survived; moved by opcode_xor_flag
+- `base_alu_imm.c017`: survived; moved by imm_0, opcode_add_flag, rd_value_0,
   rs1_next_0
-- `base_alu_imm.c019`: undecided with base_alu_imm.c002, base_alu_imm.c023;
-  moved by imm_0, imm_1, imm_msb, opcode_add_flag, rd_value_0, rd_value_1,
-  rs1_next_0, rs1_next_1
-- `base_alu_imm.c021`: undecided with base_alu_imm.c003; moved by imm_0, imm_1,
+- `base_alu_imm.c019`: joint with base_alu_imm.c002, base_alu_imm.c023; moved by
+  imm_0, imm_1, imm_msb, opcode_add_flag, rd_value_0, rd_value_1, rs1_next_0,
+  rs1_next_1
+- `base_alu_imm.c021`: joint with base_alu_imm.c003; moved by imm_0, imm_1,
   imm_msb, opcode_add_flag, rd_value_0, rd_value_1, rd_value_2, rs1_next_0,
   rs1_next_1, rs1_next_2
-- `base_alu_imm.l01.range_check_8_11`: undecided; moved by imm_0, imm_1,
+- `base_alu_imm.l01.range_check_8_11`: survived; moved by imm_0, imm_1,
   opcode_add_flag, opcode_and_flag, opcode_or_flag, opcode_xor_flag
-- `base_alu_imm.l02.memory_access.m`: undecided with
+- `base_alu_imm.l02.memory_access.m`: joint with
   base_alu_imm.l03.memory_access.m; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_xor_flag, rs1_addr, rs1_clock_prev, rs1_prev_0,
   rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `base_alu_imm.l02.memory_access.f00`: undecided; moved by opcode_add_flag,
+- `base_alu_imm.l02.memory_access.f00`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `base_alu_imm.l02.memory_access.f01`: undecided; moved by opcode_add_flag,
+- `base_alu_imm.l02.memory_access.f01`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `base_alu_imm.l03.memory_access.m`: undecided with
+- `base_alu_imm.l03.memory_access.m`: joint with
   base_alu_imm.l02.memory_access.m; moved by clock, opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rs1_addr, rs1_next_0,
   rs1_next_1, rs1_next_2, rs1_next_3
-- `base_alu_imm.l05.range_check_8_8`: undecided; moved by opcode_add_flag,
+- `base_alu_imm.l05.range_check_8_8`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rd_value_0, rd_value_1
-- `base_alu_imm.l11.registers_state.m`: undecided; moved by clock,
+- `base_alu_imm.l11.registers_state.m`: survived; moved by clock,
   opcode_add_flag, opcode_and_flag, opcode_or_flag, opcode_xor_flag, pc
-- `base_alu_imm.l12.registers_state.m`: undecided; moved by clock,
+- `base_alu_imm.l12.registers_state.m`: survived; moved by clock,
   opcode_add_flag, opcode_and_flag, opcode_or_flag, opcode_xor_flag, pc
-- `base_alu_imm.l13.memory_access.m`: undecided with
+- `base_alu_imm.l13.memory_access.m`: joint with
   base_alu_imm.l14.memory_access.m; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_xor_flag, rd_addr, rd_clock_prev, rd_prev_0, rd_prev_1,
   rd_prev_2, rd_prev_3
-- `base_alu_imm.l13.memory_access.f00`: undecided; moved by opcode_add_flag,
+- `base_alu_imm.l13.memory_access.f00`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rd_addr, rd_clock_prev,
   rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `base_alu_imm.l13.memory_access.f01`: undecided; moved by opcode_add_flag,
+- `base_alu_imm.l13.memory_access.f01`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rd_addr, rd_clock_prev,
   rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `base_alu_imm.l14.memory_access.m`: undecided with
+- `base_alu_imm.l14.memory_access.m`: joint with
   base_alu_imm.l13.memory_access.m; moved by clock, opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rd_addr, rd_next_0,
   rd_next_1, rd_next_2, rd_next_3
-- `base_alu_imm.l15.range_check_20`: undecided; moved by clock, opcode_add_flag,
+- `base_alu_imm.l15.range_check_20`: survived; moved by clock, opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rd_clock_prev
-- `base_alu_reg.c014`: undecided; moved by opcode_add_flag, opcode_and_flag,
+- `base_alu_reg.c014`: survived; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_sub_flag, opcode_xor_flag
-- `base_alu_reg.c015`: undecided; moved by opcode_add_flag
-- `base_alu_reg.c016`: undecided; moved by opcode_sub_flag
-- `base_alu_reg.c017`: undecided; moved by opcode_and_flag
-- `base_alu_reg.c018`: undecided; moved by opcode_or_flag
-- `base_alu_reg.c019`: undecided; moved by opcode_xor_flag
-- `base_alu_reg.c021`: undecided; moved by opcode_add_flag, rd_value_0,
+- `base_alu_reg.c015`: survived; moved by opcode_add_flag
+- `base_alu_reg.c016`: survived; moved by opcode_sub_flag
+- `base_alu_reg.c017`: survived; moved by opcode_and_flag
+- `base_alu_reg.c018`: survived; moved by opcode_or_flag
+- `base_alu_reg.c019`: survived; moved by opcode_xor_flag
+- `base_alu_reg.c021`: survived; moved by opcode_add_flag, rd_value_0,
   rs1_next_0, rs2_next_0
-- `base_alu_reg.c022`: undecided; moved by opcode_sub_flag, rd_value_0,
+- `base_alu_reg.c022`: survived; moved by opcode_sub_flag, rd_value_0,
   rs1_next_0, rs2_next_0
-- `base_alu_reg.c023`: undecided with base_alu_reg.c001, base_alu_reg.c027;
-  moved by opcode_add_flag, rd_value_0, rd_value_1, rs1_next_0, rs1_next_1,
-  rs2_next_0, rs2_next_1
-- `base_alu_reg.c024`: undecided with base_alu_reg.c005, base_alu_reg.c028;
-  moved by opcode_sub_flag, rd_value_0, rd_value_1, rs1_next_0, rs1_next_1,
-  rs2_next_0, rs2_next_1
-- `base_alu_reg.c025`: undecided with base_alu_reg.c002; moved by
-  opcode_add_flag, rd_value_0, rd_value_1, rd_value_2, rs1_next_0, rs1_next_1,
-  rs1_next_2, rs2_next_0, rs2_next_1, rs2_next_2
-- `base_alu_reg.c026`: undecided with base_alu_reg.c006; moved by
-  opcode_sub_flag, rd_value_0, rd_value_1, rd_value_2, rs1_next_0, rs1_next_1,
-  rs1_next_2, rs2_next_0, rs2_next_1, rs2_next_2
-- `base_alu_reg.l01.memory_access.m`: undecided with
+- `base_alu_reg.c023`: joint with base_alu_reg.c001, base_alu_reg.c027; moved by
+  opcode_add_flag, rd_value_0, rd_value_1, rs1_next_0, rs1_next_1, rs2_next_0,
+  rs2_next_1
+- `base_alu_reg.c024`: joint with base_alu_reg.c005, base_alu_reg.c028; moved by
+  opcode_sub_flag, rd_value_0, rd_value_1, rs1_next_0, rs1_next_1, rs2_next_0,
+  rs2_next_1
+- `base_alu_reg.c025`: joint with base_alu_reg.c002; moved by opcode_add_flag,
+  rd_value_0, rd_value_1, rd_value_2, rs1_next_0, rs1_next_1, rs1_next_2,
+  rs2_next_0, rs2_next_1, rs2_next_2
+- `base_alu_reg.c026`: joint with base_alu_reg.c006; moved by opcode_sub_flag,
+  rd_value_0, rd_value_1, rd_value_2, rs1_next_0, rs1_next_1, rs1_next_2,
+  rs2_next_0, rs2_next_1, rs2_next_2
+- `base_alu_reg.l01.memory_access.m`: joint with
   base_alu_reg.l02.memory_access.m; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `base_alu_reg.l01.memory_access.f00`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l01.memory_access.f00`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs1_addr,
   rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `base_alu_reg.l01.memory_access.f01`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l01.memory_access.f01`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs1_addr,
   rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `base_alu_reg.l02.memory_access.m`: undecided with
+- `base_alu_reg.l02.memory_access.m`: joint with
   base_alu_reg.l01.memory_access.m; moved by clock, opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs1_addr,
   rs1_next_0, rs1_next_1, rs1_next_2, rs1_next_3
-- `base_alu_reg.l03.range_check_20`: undecided; moved by clock, opcode_add_flag,
-  opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag,
-  rs1_clock_prev
-- `base_alu_reg.l04.memory_access.m`: undecided with
+- `base_alu_reg.l04.memory_access.m`: joint with
   base_alu_reg.l05.memory_access.m; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs2_addr, rs2_clock_prev,
   rs2_prev_0, rs2_prev_1, rs2_prev_2, rs2_prev_3
-- `base_alu_reg.l04.memory_access.f00`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l04.memory_access.f00`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs2_addr,
   rs2_clock_prev, rs2_prev_0, rs2_prev_1, rs2_prev_2, rs2_prev_3
-- `base_alu_reg.l04.memory_access.f01`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l04.memory_access.f01`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs2_addr,
   rs2_clock_prev, rs2_prev_0, rs2_prev_1, rs2_prev_2, rs2_prev_3
-- `base_alu_reg.l05.memory_access.m`: undecided with
+- `base_alu_reg.l05.memory_access.m`: joint with
   base_alu_reg.l04.memory_access.m; moved by clock, opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs2_addr,
   rs2_next_0, rs2_next_1, rs2_next_2, rs2_next_3
-- `base_alu_reg.l07.range_check_8_8`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l07.range_check_8_8`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rd_value_0,
   rd_value_1
-- `base_alu_reg.l13.registers_state.m`: undecided; moved by clock,
+- `base_alu_reg.l13.registers_state.m`: survived; moved by clock,
   opcode_add_flag, opcode_and_flag, opcode_or_flag, opcode_sub_flag,
   opcode_xor_flag, pc
-- `base_alu_reg.l14.registers_state.m`: undecided; moved by clock,
+- `base_alu_reg.l14.registers_state.m`: survived; moved by clock,
   opcode_add_flag, opcode_and_flag, opcode_or_flag, opcode_sub_flag,
   opcode_xor_flag, pc
-- `base_alu_reg.l15.memory_access.m`: undecided with
+- `base_alu_reg.l15.memory_access.m`: joint with
   base_alu_reg.l16.memory_access.m; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rd_addr, rd_clock_prev,
   rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `base_alu_reg.l15.memory_access.f00`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l15.memory_access.f00`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `base_alu_reg.l15.memory_access.f01`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l15.memory_access.f01`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `base_alu_reg.l16.memory_access.m`: undecided with
+- `base_alu_reg.l16.memory_access.m`: joint with
   base_alu_reg.l15.memory_access.m; moved by clock, opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rd_addr,
   rd_next_0, rd_next_1, rd_next_2, rd_next_3
@@ -521,45 +502,45 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   opcode_bgeu_flag, opcode_blt_flag, opcode_bltu_flag, pc
 - `branch_lt.l12.registers_state.m`: survived; moved by branch_lt_t1, clock,
   opcode_bge_flag, opcode_bgeu_flag, opcode_blt_flag, opcode_bltu_flag
-- `commit.c001`: undecided with commit.l03.memory_access.f01,
+- `commit.c001`: joint with commit.l03.memory_access.f01,
   commit.l04.memory_access.f01; moved by enabler, selector_addr
-- `commit.l01.registers_state.m`: undecided; moved by clock, enabler, pc
-- `commit.l02.registers_state.m`: undecided; moved by clock, enabler, pc
-- `commit.l03.memory_access.m`: undecided with commit.l04.memory_access.m; moved
-  by enabler, selector_addr, selector_clock_prev, selector_prev_0,
-  selector_prev_1, selector_prev_2, selector_prev_3
-- `commit.l03.memory_access.f00`: undecided; moved by enabler, selector_addr,
+- `commit.l01.registers_state.m`: survived; moved by clock, enabler, pc
+- `commit.l02.registers_state.m`: survived; moved by clock, enabler, pc
+- `commit.l03.memory_access.m`: joint with commit.l04.memory_access.m; moved by
+  enabler, selector_addr, selector_clock_prev, selector_prev_0, selector_prev_1,
+  selector_prev_2, selector_prev_3
+- `commit.l03.memory_access.f00`: survived; moved by enabler, selector_addr,
   selector_clock_prev, selector_prev_0, selector_prev_1, selector_prev_2,
   selector_prev_3
-- `commit.l03.memory_access.f01`: undecided with commit.c001,
+- `commit.l03.memory_access.f01`: joint with commit.c001,
   commit.l04.memory_access.f01; moved by enabler, selector_addr,
   selector_clock_prev, selector_prev_0, selector_prev_1, selector_prev_2,
   selector_prev_3
-- `commit.l04.memory_access.m`: undecided with commit.l03.memory_access.m; moved
-  by clock, enabler, selector_addr, selector_next_0, selector_next_1,
+- `commit.l04.memory_access.m`: joint with commit.l03.memory_access.m; moved by
+  clock, enabler, selector_addr, selector_next_0, selector_next_1,
   selector_next_2, selector_next_3
-- `commit.l05.range_check_20`: undecided; moved by clock, enabler,
+- `commit.l05.range_check_20`: survived; moved by clock, enabler,
   selector_clock_prev
-- `commit.l06.memory_access.m`: undecided with commit.l07.memory_access.m; moved
-  by argument_addr, argument_clock_prev, argument_prev_0, argument_prev_1,
+- `commit.l06.memory_access.m`: joint with commit.l07.memory_access.m; moved by
+  argument_addr, argument_clock_prev, argument_prev_0, argument_prev_1,
   argument_prev_2, argument_prev_3, enabler
-- `commit.l06.memory_access.f00`: undecided; moved by argument_addr,
+- `commit.l06.memory_access.f00`: survived; moved by argument_addr,
   argument_clock_prev, argument_prev_0, argument_prev_1, argument_prev_2,
   argument_prev_3, enabler
-- `commit.l06.memory_access.f01`: undecided with commit.c010,
+- `commit.l06.memory_access.f01`: joint with commit.c010,
   commit.l07.memory_access.f01; moved by argument_addr, argument_clock_prev,
   argument_prev_0, argument_prev_1, argument_prev_2, argument_prev_3, enabler
-- `commit.l07.memory_access.m`: undecided with commit.l06.memory_access.m; moved
-  by argument_addr, argument_next_0, argument_next_1, argument_next_2,
+- `commit.l07.memory_access.m`: joint with commit.l06.memory_access.m; moved by
+  argument_addr, argument_next_0, argument_next_1, argument_next_2,
   argument_next_3, clock, enabler
-- `commit.l08.range_check_20`: undecided; moved by argument_clock_prev, clock,
+- `commit.l08.range_check_20`: survived; moved by argument_clock_prev, clock,
   enabler
-- `commit.l09.range_check_20`: undecided; moved by enabler, journal_step
-- `commit.l10.range_check_20`: undecided; moved by enabler, journal_prev_clock
-- `commit.l11.range_check_20`: undecided; moved by clock, enabler
-- `commit.l12.range_check_20`: undecided; moved by clock, enabler,
+- `commit.l09.range_check_20`: survived; moved by enabler, journal_step
+- `commit.l10.range_check_20`: survived; moved by enabler, journal_prev_clock
+- `commit.l11.range_check_20`: survived; moved by clock, enabler
+- `commit.l12.range_check_20`: survived; moved by clock, enabler,
   journal_prev_clock
-- `commit.l13.poseidon2_io.m`: undecided; moved by argument_next_0,
+- `commit.l13.poseidon2_io.m`: survived; moved by argument_next_0,
   argument_next_1, argument_next_2, argument_next_3, enabler, journal_next_0,
   journal_next_1, journal_next_10, journal_next_11, journal_next_12,
   journal_next_13, journal_next_14, journal_next_15, journal_next_2,
@@ -567,224 +548,216 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   journal_next_7, journal_next_8, journal_next_9, journal_prev_0,
   journal_prev_1, journal_prev_2, journal_prev_3, journal_prev_4,
   journal_prev_5, journal_prev_6, journal_prev_7
-- `commit.l14.journal.m`: undecided; moved by enabler, journal_prev_0,
-  journal_prev_1, journal_prev_2, journal_prev_3, journal_prev_4,
-  journal_prev_5, journal_prev_6, journal_prev_7, journal_prev_clock,
-  journal_step
-- `commit.l15.journal.m`: undecided; moved by clock, enabler, journal_next_0,
-  journal_next_1, journal_next_2, journal_next_3, journal_next_4,
-  journal_next_5, journal_next_6, journal_next_7, journal_step
-- `div.c001`: undecided; moved by opcode_div_flag
-- `div.c002`: undecided; moved by opcode_divu_flag
-- `div.c003`: undecided; moved by opcode_rem_flag
-- `div.c004`: undecided; moved by opcode_remu_flag
-- `div.c013`: undecided; moved by zero_divisor
-- `div.c014`: undecided; moved by zero_divisor
-- `div.c015`: undecided; moved by zero_divisor
-- `div.c016`: undecided; moved by zero_divisor
-- `div.c017`: undecided; moved by zero_divisor
-- `div.c018`: undecided; moved by zero_divisor
-- `div.c019`: undecided; moved by zero_divisor
-- `div.c020`: undecided; moved by zero_divisor
-- `div.c021`: undecided; moved by zero_divisor
-- `div.c022`: undecided with div.c023, div.c027; moved by zero_remainder
-- `div.c024`: undecided; moved by zero_remainder
-- `div.c025`: undecided; moved by zero_remainder
-- `div.c027`: undecided with div.c022, div.c023; moved by zero_divisor,
+- `commit.l14.journal.m`: joint with commit.l15.journal.m; moved by enabler,
+  journal_prev_0, journal_prev_1, journal_prev_2, journal_prev_3,
+  journal_prev_4, journal_prev_5, journal_prev_6, journal_prev_7,
+  journal_prev_clock, journal_step
+- `commit.l15.journal.m`: joint with commit.l14.journal.m; moved by clock,
+  enabler, journal_next_0, journal_next_1, journal_next_2, journal_next_3,
+  journal_next_4, journal_next_5, journal_next_6, journal_next_7, journal_step
+- `div.c001`: survived; moved by opcode_div_flag
+- `div.c002`: survived; moved by opcode_divu_flag
+- `div.c003`: survived; moved by opcode_rem_flag
+- `div.c004`: survived; moved by opcode_remu_flag
+- `div.c013`: survived; moved by zero_divisor
+- `div.c014`: survived; moved by zero_divisor
+- `div.c015`: survived; moved by zero_divisor
+- `div.c016`: survived; moved by zero_divisor
+- `div.c017`: survived; moved by zero_divisor
+- `div.c018`: survived; moved by zero_divisor
+- `div.c019`: survived; moved by zero_divisor
+- `div.c020`: survived; moved by zero_divisor
+- `div.c021`: survived; moved by zero_divisor
+- `div.c022`: joint with div.c023, div.c027; moved by zero_remainder
+- `div.c024`: survived; moved by zero_remainder
+- `div.c025`: survived; moved by zero_remainder
+- `div.c027`: joint with div.c022, div.c023; moved by zero_divisor,
   zero_remainder
-- `div.c028`: undecided with div.c034; moved by overflow
-- `div.c030`: undecided; moved by overflow
-- `div.c031`: undecided; moved by no cell
-- `div.c032`: undecided; moved by no cell
-- `div.c033`: undecided; moved by overflow
-- `div.c035`: undecided; moved by overflow
-- `div.c036`: undecided; moved by overflow
-- `div.c037`: undecided; moved by overflow
-- `div.c038`: undecided with div.c039; moved by div_t0, q_sign_mask
-- `div.c039`: undecided with div.c038; moved by div_t0, q_fill
-- `div.c040`: undecided; moved by b_sign_mask, div_t1, opcode_div_flag,
+- `div.c028`: joint with div.c034; moved by overflow
+- `div.c030`: survived; moved by overflow
+- `div.c031`: survived; moved by no cell
+- `div.c032`: survived; moved by no cell
+- `div.c033`: survived; moved by overflow
+- `div.c035`: survived; moved by overflow
+- `div.c036`: survived; moved by overflow
+- `div.c037`: survived; moved by overflow
+- `div.c038`: joint with div.c039; moved by div_t0, q_sign_mask
+- `div.c039`: joint with div.c038; moved by div_t0, q_fill
+- `div.c040`: survived; moved by b_sign_mask, div_t1, opcode_div_flag,
   opcode_rem_flag
-- `div.c042`: undecided with div.c041, div.c043; moved by
-  negated_divisor_chain_0
-- `div.c044`: undecided with div.c043, div.c045; moved by
-  negated_divisor_chain_1
-- `div.c046`: undecided with div.c045, div.c047; moved by
-  negated_divisor_chain_2
-- `div.c048`: undecided with div.c047; moved by negated_divisor_chain_3
-- `div.c049`: undecided; moved by c_sign_mask, div_t2, opcode_div_flag,
+- `div.c042`: joint with div.c041, div.c043; moved by negated_divisor_chain_0
+- `div.c044`: joint with div.c043, div.c045; moved by negated_divisor_chain_1
+- `div.c046`: joint with div.c045, div.c047; moved by negated_divisor_chain_2
+- `div.c048`: joint with div.c047; moved by negated_divisor_chain_3
+- `div.c049`: survived; moved by c_sign_mask, div_t2, opcode_div_flag,
   opcode_rem_flag
-- `div.c051`: undecided with div.c050, div.c052; moved by
-  negated_remainder_chain_0
-- `div.c053`: undecided with div.c052, div.c054; moved by
-  negated_remainder_chain_1
-- `div.c055`: undecided with div.c054, div.c056; moved by
-  negated_remainder_chain_2
-- `div.c057`: undecided with div.c056; moved by negated_remainder_chain_3
-- `div.c060`: undecided with div.c059, div.c061; moved by \_comparison_chain_0
-- `div.c062`: undecided with div.c061, div.c063; moved by \_comparison_chain_1
-- `div.c064`: undecided with div.c063, div.c065; moved by \_comparison_chain_2
-- `div.c066`: undecided with div.c065, div.c067; moved by \_comparison_chain_3
-- `div.c067`: undecided with div.c065; moved by \_comparison_chain_3,
+- `div.c051`: joint with div.c050, div.c052; moved by negated_remainder_chain_0
+- `div.c053`: joint with div.c052, div.c054; moved by negated_remainder_chain_1
+- `div.c055`: joint with div.c054, div.c056; moved by negated_remainder_chain_2
+- `div.c057`: joint with div.c056; moved by negated_remainder_chain_3
+- `div.c060`: joint with div.c059, div.c061; moved by \_comparison_chain_0
+- `div.c062`: joint with div.c061, div.c063; moved by \_comparison_chain_1
+- `div.c064`: joint with div.c063, div.c065; moved by \_comparison_chain_2
+- `div.c066`: joint with div.c065, div.c067; moved by \_comparison_chain_3
+- `div.c067`: joint with div.c065; moved by \_comparison_chain_3,
   opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag
-- `div.c069`: undecided with div.c068; moved by step_0_3
-- `div.c071`: undecided with div.c070; moved by step_1_3
-- `div.c073`: undecided with div.c072; moved by step_2_3
-- `div.c075`: undecided with div.c074; moved by step_3_3
-- `div.c077`: undecided with div.c074; moved by div_t4, q_fill, quotient_0,
+- `div.c069`: joint with div.c068; moved by step_0_3
+- `div.c071`: joint with div.c070; moved by step_1_3
+- `div.c073`: joint with div.c072; moved by step_2_3
+- `div.c075`: joint with div.c074; moved by step_3_3
+- `div.c077`: joint with div.c074; moved by div_t4, q_fill, quotient_0,
   quotient_1, quotient_2, quotient_3, rs2_next_1, rs2_next_2, rs2_next_3,
   step_3_1, step_3_2, step_4_0, step_4_1, step_4_2, step_4_3
-- `div.c078`: undecided with div.c077; moved by step_4_3
-- `div.c079`: undecided with div.c077; moved by div_t4, q_fill, quotient_0,
+- `div.c078`: joint with div.c077; moved by step_4_3
+- `div.c079`: joint with div.c077; moved by div_t4, q_fill, quotient_0,
   quotient_1, quotient_2, quotient_3, rs2_next_2, rs2_next_3, step_4_1,
   step_4_2, step_5_0, step_5_1, step_5_2, step_5_3
-- `div.c080`: undecided with div.c079; moved by step_5_3
-- `div.c081`: undecided with div.c079; moved by div_t4, q_fill, quotient_0,
+- `div.c080`: joint with div.c079; moved by step_5_3
+- `div.c081`: joint with div.c079; moved by div_t4, q_fill, quotient_0,
   quotient_1, quotient_2, quotient_3, rs2_next_3, step_5_1, step_5_2, step_6_0,
   step_6_1, step_6_2, step_6_3
-- `div.c082`: undecided with div.c081; moved by step_6_3
-- `div.c084`: undecided with div.c083; moved by step_7_3
-- `div.c086`: undecided with div.c085, div.c087; moved by sum_low_chain_0
-- `div.c088`: undecided with div.c087, div.c089; moved by sum_low_chain_1
-- `div.c090`: undecided with div.c089, div.c091; moved by sum_low_chain_2
-- `div.c091`: undecided with div.c074; moved by remainder_3, step_3_0,
-  sum_low_3, sum_low_chain_2, sum_low_chain_3
-- `div.c092`: undecided with div.c091, div.c101; moved by sum_low_chain_3
-- `div.c093`: undecided with div.c077; moved by div_t1, step_4_0,
-  sum_high_base_0, sum_high_base_chain_0, zero_remainder
-- `div.c094`: undecided with div.c093, div.c095; moved by sum_high_base_chain_0
-- `div.c095`: undecided with div.c079; moved by div_t1, step_5_0,
-  sum_high_base_1, sum_high_base_chain_0, sum_high_base_chain_1, zero_remainder
-- `div.c096`: undecided with div.c095, div.c097; moved by sum_high_base_chain_1
-- `div.c097`: undecided with div.c081; moved by div_t1, step_6_0,
-  sum_high_base_2, sum_high_base_chain_1, sum_high_base_chain_2, zero_remainder
-- `div.c098`: undecided with div.c097, div.c099; moved by sum_high_base_chain_2
-- `div.c100`: undecided with div.c099; moved by sum_high_base_chain_3
-- `div.c101`: undecided with div.c091; moved by sum_high_0, sum_high_base_0,
+- `div.c082`: joint with div.c081; moved by step_6_3
+- `div.c084`: joint with div.c083; moved by step_7_3
+- `div.c086`: joint with div.c085, div.c087; moved by sum_low_chain_0
+- `div.c088`: joint with div.c087, div.c089; moved by sum_low_chain_1
+- `div.c090`: joint with div.c089, div.c091; moved by sum_low_chain_2
+- `div.c091`: joint with div.c074; moved by remainder_3, step_3_0, sum_low_3,
+  sum_low_chain_2, sum_low_chain_3
+- `div.c092`: joint with div.c091, div.c101; moved by sum_low_chain_3
+- `div.c093`: joint with div.c077; moved by div_t1, step_4_0, sum_high_base_0,
+  sum_high_base_chain_0, zero_remainder
+- `div.c094`: joint with div.c093, div.c095; moved by sum_high_base_chain_0
+- `div.c095`: joint with div.c079; moved by div_t1, step_5_0, sum_high_base_1,
+  sum_high_base_chain_0, sum_high_base_chain_1, zero_remainder
+- `div.c096`: joint with div.c095, div.c097; moved by sum_high_base_chain_1
+- `div.c097`: joint with div.c081; moved by div_t1, step_6_0, sum_high_base_2,
+  sum_high_base_chain_1, sum_high_base_chain_2, zero_remainder
+- `div.c098`: joint with div.c097, div.c099; moved by sum_high_base_chain_2
+- `div.c100`: joint with div.c099; moved by sum_high_base_chain_3
+- `div.c101`: joint with div.c091; moved by sum_high_0, sum_high_base_0,
   sum_high_chain_0, sum_low_chain_3
-- `div.c102`: undecided with div.c101, div.c103; moved by sum_high_chain_0
-- `div.c103`: undecided with div.c095; moved by sum_high_1, sum_high_base_1,
+- `div.c102`: joint with div.c101, div.c103; moved by sum_high_chain_0
+- `div.c103`: joint with div.c095; moved by sum_high_1, sum_high_base_1,
   sum_high_chain_0, sum_high_chain_1
-- `div.c104`: undecided with div.c103, div.c105; moved by sum_high_chain_1
-- `div.c105`: undecided with div.c097; moved by sum_high_2, sum_high_base_2,
+- `div.c104`: joint with div.c103, div.c105; moved by sum_high_chain_1
+- `div.c105`: joint with div.c097; moved by sum_high_2, sum_high_base_2,
   sum_high_chain_1, sum_high_chain_2
-- `div.c106`: undecided with div.c105, div.c107; moved by sum_high_chain_2
-- `div.c108`: undecided with div.c107; moved by sum_high_chain_3
-- `div.c113`: undecided with div.c101; moved by b_sign_mask, opcode_div_flag,
+- `div.c106`: joint with div.c105, div.c107; moved by sum_high_chain_2
+- `div.c108`: joint with div.c107; moved by sum_high_chain_3
+- `div.c113`: joint with div.c101; moved by b_sign_mask, opcode_div_flag,
   opcode_rem_flag, sum_high_0
-- `div.c114`: undecided with div.c103; moved by b_sign_mask, opcode_div_flag,
+- `div.c114`: joint with div.c103; moved by b_sign_mask, opcode_div_flag,
   opcode_rem_flag, sum_high_1
-- `div.c115`: undecided with div.c105; moved by b_sign_mask, opcode_div_flag,
+- `div.c115`: joint with div.c105; moved by b_sign_mask, opcode_div_flag,
   opcode_rem_flag, sum_high_2
-- `div.c116`: undecided with div.c107; moved by b_sign_mask, opcode_div_flag,
+- `div.c116`: joint with div.c107; moved by b_sign_mask, opcode_div_flag,
   opcode_rem_flag, sum_high_3
-- `div.l01.memory_access.m`: undecided with div.l02.memory_access.m; moved by
+- `div.l01.memory_access.m`: joint with div.l02.memory_access.m; moved by
   opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
   rs1_addr, rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `div.l01.memory_access.f00`: undecided; moved by opcode_div_flag,
+- `div.l01.memory_access.f00`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `div.l01.memory_access.f01`: undecided; moved by opcode_div_flag,
+- `div.l01.memory_access.f01`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `div.l02.memory_access.m`: undecided with div.l01.memory_access.m; moved by
-  clock, opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
+- `div.l02.memory_access.m`: joint with div.l01.memory_access.m; moved by clock,
+  opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
   rs1_addr, rs1_next_0, rs1_next_1, rs1_next_2, rs1_next_3
-- `div.l03.range_check_20`: undecided; moved by clock, opcode_div_flag,
-  opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rs1_clock_prev
-- `div.l04.memory_access.m`: undecided with div.l05.memory_access.m; moved by
+- `div.l04.memory_access.m`: joint with div.l05.memory_access.m; moved by
   opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
   rs2_addr, rs2_clock_prev, rs2_prev_0, rs2_prev_1, rs2_prev_2, rs2_prev_3
-- `div.l04.memory_access.f00`: undecided; moved by opcode_div_flag,
+- `div.l04.memory_access.f00`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rs2_addr, rs2_clock_prev,
   rs2_prev_0, rs2_prev_1, rs2_prev_2, rs2_prev_3
-- `div.l04.memory_access.f01`: undecided; moved by opcode_div_flag,
+- `div.l04.memory_access.f01`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rs2_addr, rs2_clock_prev,
   rs2_prev_0, rs2_prev_1, rs2_prev_2, rs2_prev_3
-- `div.l05.memory_access.m`: undecided with div.l04.memory_access.m; moved by
-  clock, opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
+- `div.l05.memory_access.m`: joint with div.l04.memory_access.m; moved by clock,
+  opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
   rs2_addr, rs2_next_0, rs2_next_1, rs2_next_2, rs2_next_3
-- `div.l06.range_check_20`: undecided; moved by clock, opcode_div_flag,
+- `div.l06.range_check_20`: survived; moved by clock, opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rs2_clock_prev
-- `div.l08.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l08.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, quotient_2, quotient_3
-- `div.l09.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l09.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, remainder_0, remainder_1
-- `div.l10.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l10.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, remainder_2, remainder_3
-- `div.l11.bitwise`: undecided; moved by b_sign_mask, opcode_div_flag,
+- `div.l11.bitwise`: survived; moved by b_sign_mask, opcode_div_flag,
   opcode_rem_flag, rs1_next_3
-- `div.l12.bitwise`: undecided; moved by c_sign_mask, opcode_div_flag,
+- `div.l12.bitwise`: survived; moved by c_sign_mask, opcode_div_flag,
   opcode_rem_flag, rs2_next_3
-- `div.l13.bitwise`: undecided; moved by opcode_div_flag, opcode_rem_flag,
+- `div.l13.bitwise`: survived; moved by opcode_div_flag, opcode_rem_flag,
   q_sign_mask, quotient_3
-- `div.l14.range_check_8_8`: undecided; moved by negated_divisor_0,
+- `div.l14.range_check_8_8`: survived; moved by negated_divisor_0,
   negated_divisor_1, opcode_div_flag, opcode_divu_flag, opcode_rem_flag,
   opcode_remu_flag
-- `div.l16.range_check_8_8`: undecided; moved by negated_remainder_0,
+- `div.l16.range_check_8_8`: survived; moved by negated_remainder_0,
   negated_remainder_1, opcode_div_flag, opcode_divu_flag, opcode_rem_flag,
   opcode_remu_flag
-- `div.l18.range_check_8_8`: undecided; moved by \_comparison_0, \_comparison_1,
+- `div.l18.range_check_8_8`: survived; moved by \_comparison_0, \_comparison_1,
   opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag
-- `div.l19.range_check_8_8`: undecided; moved by \_comparison_2, \_comparison_3,
+- `div.l19.range_check_8_8`: survived; moved by \_comparison_2, \_comparison_3,
   opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag
-- `div.l20.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l20.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_0_1, step_0_2
-- `div.l21.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l21.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_0_0, step_0_3
-- `div.l22.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l22.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_1_1, step_1_2
-- `div.l23.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l23.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_1_0, step_1_3
-- `div.l24.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l24.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_2_1, step_2_2
-- `div.l25.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l25.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_2_0, step_2_3
-- `div.l26.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l26.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_3_1, step_3_2
-- `div.l27.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l27.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_3_0, step_3_3
-- `div.l28.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l28.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_4_1, step_4_2
-- `div.l29.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l29.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_4_0, step_4_3
-- `div.l30.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l30.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_5_1, step_5_2
-- `div.l31.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l31.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_5_0, step_5_3
-- `div.l32.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l32.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_6_1, step_6_2
-- `div.l33.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l33.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_6_0, step_6_3
-- `div.l35.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l35.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_7_0, step_7_3
-- `div.l36.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l36.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, sum_low_0, sum_low_1
-- `div.l37.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l37.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, sum_low_2, sum_low_3
-- `div.l38.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l38.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, sum_high_base_0,
   sum_high_base_1
-- `div.l40.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l40.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, sum_high_0, sum_high_1
-- `div.l41.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l41.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, sum_high_2, sum_high_3
-- `div.l42.registers_state.m`: undecided; moved by clock, opcode_div_flag,
+- `div.l42.registers_state.m`: survived; moved by clock, opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, pc
-- `div.l43.registers_state.m`: undecided; moved by clock, opcode_div_flag,
+- `div.l43.registers_state.m`: survived; moved by clock, opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, pc
-- `div.l44.memory_access.m`: undecided with div.l45.memory_access.m; moved by
+- `div.l44.memory_access.m`: joint with div.l45.memory_access.m; moved by
   opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `div.l44.memory_access.f00`: undecided; moved by opcode_div_flag,
+- `div.l44.memory_access.f00`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rd_addr, rd_clock_prev,
   rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `div.l44.memory_access.f01`: undecided; moved by opcode_div_flag,
+- `div.l44.memory_access.f01`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rd_addr, rd_clock_prev,
   rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `div.l45.memory_access.m`: undecided with div.l44.memory_access.m; moved by
-  clock, opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
-  rd_addr, rd_next_0, rd_next_1, rd_next_2, rd_next_3
-- `div.l46.range_check_20`: undecided; moved by clock, opcode_div_flag,
+- `div.l45.memory_access.m`: joint with div.l44.memory_access.m; moved by clock,
+  opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rd_addr,
+  rd_next_0, rd_next_1, rd_next_2, rd_next_3
+- `div.l46.range_check_20`: survived; moved by clock, opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rd_clock_prev
 - `jal.l03.registers_state.m`: survived; moved by clock, enabler, pc
 - `jal.l04.registers_state.m`: survived; moved by clock, enabler, imm_felt, pc
@@ -797,30 +770,28 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
 - `jal.l06.memory_access.m`: survived; moved by clock, enabler, rd_addr,
   rd_next_0, rd_next_1, rd_next_2, rd_next_3
 - `jal.l07.range_check_20`: survived; moved by clock, enabler, rd_clock_prev
-- `jalr.l01.memory_access.m`: undecided with jalr.l02.memory_access.m; moved by
+- `jalr.l01.memory_access.m`: joint with jalr.l02.memory_access.m; moved by
   enabler, rs1_addr, rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2,
   rs1_prev_3
-- `jalr.l01.memory_access.f00`: undecided; moved by enabler, rs1_addr,
+- `jalr.l01.memory_access.f00`: survived; moved by enabler, rs1_addr,
   rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `jalr.l01.memory_access.f01`: undecided; moved by enabler, rs1_addr,
+- `jalr.l01.memory_access.f01`: survived; moved by enabler, rs1_addr,
   rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `jalr.l02.memory_access.m`: undecided with jalr.l01.memory_access.m; moved by
+- `jalr.l02.memory_access.m`: joint with jalr.l01.memory_access.m; moved by
   clock, enabler, rs1_addr, rs1_next_0, rs1_next_1, rs1_next_2, rs1_next_3
-- `jalr.l03.range_check_20`: undecided; moved by clock, enabler, rs1_clock_prev
-- `jalr.l04.range_check_8_8`: undecided; moved by enabler, rs1_next_0,
-  rs1_next_3
-- `jalr.l10.registers_state.m`: undecided; moved by clock, enabler, pc
-- `jalr.l11.registers_state.m`: undecided; moved by clock, enabler, imm_felt,
+- `jalr.l03.range_check_20`: survived; moved by clock, enabler, rs1_clock_prev
+- `jalr.l04.range_check_8_8`: survived; moved by enabler, rs1_next_0, rs1_next_3
+- `jalr.l10.registers_state.m`: survived; moved by clock, enabler, pc
+- `jalr.l11.registers_state.m`: survived; moved by clock, enabler, imm_felt,
   rs1_next_0, rs1_next_1, rs1_next_2, rs1_next_3, target_lsb
-- `jalr.l12.memory_access.m`: undecided with jalr.l13.memory_access.m; moved by
+- `jalr.l12.memory_access.m`: joint with jalr.l13.memory_access.m; moved by
   enabler, rd_addr, rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `jalr.l12.memory_access.f00`: undecided; moved by enabler, rd_addr,
+- `jalr.l12.memory_access.f00`: survived; moved by enabler, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `jalr.l12.memory_access.f01`: undecided; moved by enabler, rd_addr,
+- `jalr.l12.memory_access.f01`: survived; moved by enabler, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `jalr.l13.memory_access.m`: undecided with jalr.l12.memory_access.m; moved by
+- `jalr.l13.memory_access.m`: joint with jalr.l12.memory_access.m; moved by
   clock, enabler, rd_addr, rd_next_0, rd_next_1, rd_next_2, rd_next_3
-- `jalr.l14.range_check_20`: undecided; moved by clock, enabler, rd_clock_prev
 - `load_store.c001`: undecided; moved by opcode_lb_flag
 - `load_store.c002`: undecided; moved by opcode_lh_flag
 - `load_store.c003`: undecided; moved by opcode_lbu_flag
@@ -842,10 +813,11 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
   opcode_sh_flag, opcode_sw_flag, r2_addr, rs1_next_0, rs1_next_1, rs1_next_2,
   rs1_next_3
-- `load_store.l01.memory_access.m`: undecided; moved by opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_addr, rs1_clock_prev,
-  rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
+- `load_store.l01.memory_access.m`: undecided with
+  load_store.l02.memory_access.m; moved by opcode_lb_flag, opcode_lbu_flag,
+  opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
+  opcode_sh_flag, opcode_sw_flag, rs1_addr, rs1_clock_prev, rs1_prev_0,
+  rs1_prev_1, rs1_prev_2, rs1_prev_3
 - `load_store.l01.memory_access.f00`: undecided; moved by opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_addr, rs1_clock_prev,
@@ -854,13 +826,11 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `load_store.l02.memory_access.m`: undecided; moved by clock, opcode_lb_flag,
+- `load_store.l02.memory_access.m`: undecided with
+  load_store.l01.memory_access.m; moved by clock, opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_addr, rs1_next_0,
   rs1_next_1, rs1_next_2, rs1_next_3
-- `load_store.l03.range_check_20`: undecided; moved by clock, opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_clock_prev
 - `load_store.l04.range_check_m31`: undecided; moved by opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_next_0, rs1_next_3
@@ -894,10 +864,8 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, source_next_0, source_next_1,
   source_next_2, source_next_3
-- `load_store.l15.range_check_20`: undecided; moved by clock, opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, source_clock_prev
-- `load_store.l18.memory_access.m`: undecided; moved by destination_clock_prev,
+- `load_store.l18.memory_access.m`: undecided with
+  load_store.l19.memory_access.m; moved by destination_clock_prev,
   destination_prev_0, destination_prev_1, destination_prev_2,
   destination_prev_3, load_store_t17, opcode_lb_flag, opcode_lbu_flag,
   opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
@@ -912,11 +880,11 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   destination_prev_2, destination_prev_3, load_store_t17, opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag
-- `load_store.l19.memory_access.m`: undecided; moved by clock,
-  destination_next_0, destination_next_1, destination_next_2,
-  destination_next_3, load_store_t17, opcode_lb_flag, opcode_lbu_flag,
-  opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
-  opcode_sh_flag, opcode_sw_flag
+- `load_store.l19.memory_access.m`: undecided with
+  load_store.l18.memory_access.m; moved by clock, destination_next_0,
+  destination_next_1, destination_next_2, destination_next_3, load_store_t17,
+  opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag,
+  opcode_lw_flag, opcode_sb_flag, opcode_sh_flag, opcode_sw_flag
 - `load_store.l20.range_check_20`: undecided; moved by clock,
   destination_clock_prev, opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag,
   opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag, opcode_sh_flag,
@@ -1163,60 +1131,56 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   rd_next_0, rd_next_1, rd_next_2, rd_next_3
 - `mulh.l29.range_check_20`: survived; moved by clock, opcode_mulh_flag,
   opcode_mulhsu_flag, opcode_mulhu_flag, rd_clock_prev
-- `shifts_imm.c001`: undecided; moved by opcode_sll_flag
-- `shifts_imm.c002`: undecided; moved by opcode_srl_flag
-- `shifts_imm.c003`: undecided; moved by opcode_sra_flag
-- `shifts_imm.c008`: undecided; moved by shift_amount, shift_mask_0,
+- `shifts_imm.c001`: survived; moved by opcode_sll_flag
+- `shifts_imm.c002`: survived; moved by opcode_srl_flag
+- `shifts_imm.c003`: survived; moved by opcode_sra_flag
+- `shifts_imm.c008`: survived; moved by shift_amount, shift_mask_0,
   shift_mask_1, shift_mask_2, shift_mask_3, shift_mask_4
-- `shifts_imm.l01.memory_access.m`: undecided with
-  shifts_imm.l02.memory_access.m; moved by opcode_sll_flag, opcode_sra_flag,
-  opcode_srl_flag, rs1_addr, rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2,
-  rs1_prev_3
-- `shifts_imm.l01.memory_access.f00`: undecided; moved by opcode_sll_flag,
+- `shifts_imm.l01.memory_access.m`: joint with shifts_imm.l02.memory_access.m;
+  moved by opcode_sll_flag, opcode_sra_flag, opcode_srl_flag, rs1_addr,
+  rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
+- `shifts_imm.l01.memory_access.f00`: survived; moved by opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, rs1_addr, rs1_clock_prev, rs1_prev_0,
   rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `shifts_imm.l01.memory_access.f01`: undecided; moved by opcode_sll_flag,
+- `shifts_imm.l01.memory_access.f01`: survived; moved by opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, rs1_addr, rs1_clock_prev, rs1_prev_0,
   rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `shifts_imm.l02.memory_access.m`: undecided with
-  shifts_imm.l01.memory_access.m; moved by clock, opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, rs1_addr, rs1_next_0, rs1_next_1,
-  rs1_next_2, rs1_next_3
-- `shifts_imm.l05.bitwise`: undecided; moved by opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, shift_amount, shift_mask_0
-- `shifts_imm.l06.bitwise`: undecided; moved by opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, shift_amount, shift_mask_1
-- `shifts_imm.l07.bitwise`: undecided; moved by opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, shift_amount, shift_mask_2
-- `shifts_imm.l08.bitwise`: undecided; moved by opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, shift_amount, shift_mask_3
-- `shifts_imm.l09.bitwise`: undecided; moved by opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, shift_amount, shift_mask_4
-- `shifts_imm.l17.bitwise`: undecided; moved by opcode_sra_flag,
-  opcode_srl_flag, right_carry_3, rs1_next_3, shifts_imm_t15
-- `shifts_imm.l18.range_check_8_8`: undecided; moved by opcode_sll_flag,
+- `shifts_imm.l02.memory_access.m`: joint with shifts_imm.l01.memory_access.m;
+  moved by clock, opcode_sll_flag, opcode_sra_flag, opcode_srl_flag, rs1_addr,
+  rs1_next_0, rs1_next_1, rs1_next_2, rs1_next_3
+- `shifts_imm.l05.bitwise`: survived; moved by opcode_sll_flag, opcode_sra_flag,
+  opcode_srl_flag, shift_amount, shift_mask_0
+- `shifts_imm.l06.bitwise`: survived; moved by opcode_sll_flag, opcode_sra_flag,
+  opcode_srl_flag, shift_amount, shift_mask_1
+- `shifts_imm.l07.bitwise`: survived; moved by opcode_sll_flag, opcode_sra_flag,
+  opcode_srl_flag, shift_amount, shift_mask_2
+- `shifts_imm.l08.bitwise`: survived; moved by opcode_sll_flag, opcode_sra_flag,
+  opcode_srl_flag, shift_amount, shift_mask_3
+- `shifts_imm.l09.bitwise`: survived; moved by opcode_sll_flag, opcode_sra_flag,
+  opcode_srl_flag, shift_amount, shift_mask_4
+- `shifts_imm.l17.bitwise`: survived; moved by opcode_sra_flag, opcode_srl_flag,
+  right_carry_3, rs1_next_3, shifts_imm_t15
+- `shifts_imm.l18.range_check_8_8`: survived; moved by opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, shifts_imm_t34, shifts_imm_t35
-- `shifts_imm.l19.range_check_8_8`: undecided; moved by opcode_sll_flag,
+- `shifts_imm.l19.range_check_8_8`: survived; moved by opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, shifts_imm_t36, shifts_imm_t37
-- `shifts_imm.l20.registers_state.m`: undecided; moved by clock,
-  opcode_sll_flag, opcode_sra_flag, opcode_srl_flag, pc
-- `shifts_imm.l21.registers_state.m`: undecided; moved by clock,
-  opcode_sll_flag, opcode_sra_flag, opcode_srl_flag, pc
-- `shifts_imm.l22.memory_access.m`: undecided with
-  shifts_imm.l23.memory_access.m; moved by opcode_sll_flag, opcode_sra_flag,
-  opcode_srl_flag, rd_addr, rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2,
-  rd_prev_3
-- `shifts_imm.l22.memory_access.f00`: undecided; moved by opcode_sll_flag,
+- `shifts_imm.l20.registers_state.m`: survived; moved by clock, opcode_sll_flag,
+  opcode_sra_flag, opcode_srl_flag, pc
+- `shifts_imm.l21.registers_state.m`: survived; moved by clock, opcode_sll_flag,
+  opcode_sra_flag, opcode_srl_flag, pc
+- `shifts_imm.l22.memory_access.m`: joint with shifts_imm.l23.memory_access.m;
+  moved by opcode_sll_flag, opcode_sra_flag, opcode_srl_flag, rd_addr,
+  rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
+- `shifts_imm.l22.memory_access.f00`: survived; moved by opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, rd_addr, rd_clock_prev, rd_prev_0,
   rd_prev_1, rd_prev_2, rd_prev_3
-- `shifts_imm.l22.memory_access.f01`: undecided; moved by opcode_sll_flag,
+- `shifts_imm.l22.memory_access.f01`: survived; moved by opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, rd_addr, rd_clock_prev, rd_prev_0,
   rd_prev_1, rd_prev_2, rd_prev_3
-- `shifts_imm.l23.memory_access.m`: undecided with
-  shifts_imm.l22.memory_access.m; moved by clock, opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, rd_addr, rd_next_0, rd_next_1, rd_next_2,
-  rd_next_3
-- `shifts_imm.l24.range_check_20`: undecided; moved by clock, opcode_sll_flag,
+- `shifts_imm.l23.memory_access.m`: joint with shifts_imm.l22.memory_access.m;
+  moved by clock, opcode_sll_flag, opcode_sra_flag, opcode_srl_flag, rd_addr,
+  rd_next_0, rd_next_1, rd_next_2, rd_next_3
+- `shifts_imm.l24.range_check_20`: survived; moved by clock, opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, rd_clock_prev
 - `shifts_reg.c001`: survived; moved by opcode_sll_flag
 - `shifts_reg.c002`: survived; moved by opcode_srl_flag
@@ -2852,8 +2816,8 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   poseidon2_t411, poseidon2_t412, poseidon2_t413, poseidon2_t414,
   poseidon2_t415, poseidon2_t416, poseidon2_t417, wide
 
-The 753 undecided rules are the ones to search again first, with a larger
-`--budget` than the 120 s of this run.
+The 511 undecided rules are the ones to search again first, with a larger
+`--budget`.
 
 ## Rules of the recursion components
 

@@ -1,5 +1,5 @@
 {
-  "hardware": "x86-64, 4 cores, 16 GB",
+  "hardware": "x86-64, 4 cores, 16 GB; the longer search on an arm64 Apple laptop, 12 cores, 64 GB",
   "runs": [
     {
       "commit": "b8ad4f472",
@@ -10,7 +10,11 @@
       "commit": "b8ad4f472",
       "command": "RULE_REPORT=long.json RULE_GUESTS=long_run RULE_BUDGET=240 cargo test --release -p prover --test rule_campaign -- --ignored --exact campaign",
       "result": "ok in 26.63 s, 2,675,760 kB resident at most: the clock component, which only a long run fills"
+    },
+    {
+      "commit": "fed0e9820",
+      "command": "uv run tools/mutate.py --only '^(auipc|base_alu_imm|base_alu_reg|commit|div|jalr|load_store|shifts_imm)\\.' --shard 0-5/6 --report long-vm --budget 180 --guests auipc,addi,xori,ori,andi,add,sub,xor,or,and,beq,bne,blt,bge,bltu,bgeu,div,divu,rem,remu,jal,jalr,lb,lh,lw,lbu,lhu,sb,sh,sw,slti,sltiu,slt,sltu,lui,mul,mulh,mulhsu,mulhu,slli,srli,srai,sll,srl,sra,commit_once,commit_twice,memory,max_div,max_mul,load_merge",
+      "result": "the six campaign tests ended `ok` after 7.8, 12.5, 14.0, 15.0, 15.7 and 20.4 min; four shards stopped the search of `load_store` at the budget again"
     }
-  ],
-  "budget": 120
+  ]
 }
