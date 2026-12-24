@@ -90,6 +90,7 @@ fn a_changed_entry_field_is_rejected(
 #[case::length_address(|data: &mut PublicData| data.io_entries.output_len_addr += 4, ProgramBindingError::OutputAddress)]
 #[case::data_address(|data: &mut PublicData| data.io_entries.output_data_addr += 4, ProgramBindingError::OutputAddress)]
 #[case::length(|data: &mut PublicData| data.io_entries.output_len -= 1, ProgramBindingError::OutputShape)]
+#[case::length_beyond_buffer(|data: &mut PublicData| data.io_entries.output_len = u32::MAX, ProgramBindingError::OutputShape)]
 #[case::length_word(|data: &mut PublicData| data.io_entries.output_words[0].value += 1, ProgramBindingError::OutputShape)]
 #[case::length_word_address(|data: &mut PublicData| data.io_entries.output_words[0].addr += 4, ProgramBindingError::OutputShape)]
 #[case::no_words(|data: &mut PublicData| data.io_entries.output_words.clear(), ProgramBindingError::OutputShape)]
