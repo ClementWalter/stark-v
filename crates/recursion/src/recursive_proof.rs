@@ -1318,9 +1318,12 @@ mod tests {
     ) -> bool {
         let _assembly_guard = crate::segment_leaf::tests::universal_assembly_guard();
         let profile = crate::profile::frozen_protocol_profile().expect("frozen profile is valid");
-        let trusted = preprocess_recursion(&profile).expect("universal preprocessing is valid");
+        // Only the root is needed while proving over the child columns.
+        let root = trusted_root(
+            &preprocess_recursion(&profile).expect("universal preprocessing is valid"),
+        );
         let children = child_columns(&profile);
-        let (left, right, _) = padding_pair(&profile, trusted_root(&trusted));
+        let (left, right, _) = padding_pair(&profile, root);
         let [left, right] = [left, right].map(|statement| {
             // `prove_empty_leaf` refuses columns that the statement does not name.
             let main =
