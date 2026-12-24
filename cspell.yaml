@@ -26,6 +26,7 @@ words:
   - cfgs
   - circom
   - clippy
+  - clmul
   - clément
   - codegen
   - coeff
