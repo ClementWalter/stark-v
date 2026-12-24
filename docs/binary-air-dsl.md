@@ -148,8 +148,9 @@ error.
 | `virtual name = bits(..);`      | not committed, a word of other bits       |
 | `virtual name: [N] = \|k\| ..;` | `N` words                                 |
 
-The carrier extends over the riding table, and is the only shared column that
-does.
+The carrier extends over the riding table. A table may ride several carriers,
+and the emitted kind names the one: `Kind::Slot { carrier, slot }`. An extent
+that names a table is emitted as `Extent::Table(opcode)`.
 
 A column written `name;` lies in a slot that something else fills, and
 `permute`, `inverse` and `bits` cannot read it.

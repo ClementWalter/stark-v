@@ -412,8 +412,9 @@ four leanVM entries.
   ledger’s publication requirement.
 - **LVM-002** would move the DEREF and KECCAK flag restrictions into the
   declaration. The native bytecode validator currently checks them in Rust.
-- **LVM-003** would generalize shared storage and virtual word reductions to a
-  second table. Only KECCAK needs them in the pinned machine.
+- **LVM-003** generalizes shared storage and virtual word reductions to every
+  table. Only KECCAK needs them in the pinned machine, so a test workspace,
+  `leanvm/two_carriers`, declares a second one.
 - **LVM-004** would derive the guest’s remaining literals and layout
   conventions. It needs a new compatibility target because changing the guest
   would change the bytecode being compared.

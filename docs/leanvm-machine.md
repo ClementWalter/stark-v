@@ -209,7 +209,7 @@ reference's crates import. None of the items below is written by hand.
 | The count channel's blocks                                                        | the columns marked `count`, in column order                                          |
 | The padding row                                                                   | zero in every committed column, so each word is its bits of the permutation of zeros |
 | Each table's least height                                                         | `min_log_rows`                                                                       |
-| Which columns have a block in the stack, and each column's slot of `q_keccak`     | the column's kind: committed, slot or virtual                                        |
+| Which columns have a block in the stack, and each column's shared column and slot | the column's kind: committed, slot or virtual                                        |
 | Each column's and each bus block's log size, and its source for the guest         | the extent of the shared column, the boundary or the table                           |
 | The boundary terms the verifier adds, and the order of the shared columns' claims | the `boundary` blocks                                                                |
 | The word windows of the Keccak reduction                                          | the `virtual` columns                                                                |
@@ -239,15 +239,33 @@ states it. The checks are in `layout.rs`, `bus.rs`, `keccak.rs` and
 
 - The declared lane count, `KECCAK_DEPTH` and slot count agree with the Keccak
   permutation in `hash.rs`, and `q_keccak` has a power of two of slots.
-- Every spare slot of `q_keccak` carries a column.
-- Only the KECCAK table has slot or virtual columns, and the 25 columns it
-  permutes are the first 25 slots of `q_keccak`, in order.
+- A column rides a shared column over its own table.
+- A table that has virtual columns permutes. The 25 columns it permutes are the
+  first 25 slots of one shared column, in order, and no other column rides the
+  slots of the committed states. That shared column has as many slots as
+  `q_keccak`, and the table has KECCAK's least height.
+- No boundary runs over a table's rows.
 - Past the opcode, a coordinate of a table's bytecode tuple is a constant or a
   bare column, so that an operand slot of the program is one column.
 - A shared column named in a boundary has that boundary's rows, and the
   program's words appear only in the boundary over the bytecode.
-- The virtual columns are the output words then the input words, and every
-  column an input word reads rides a slot of `q_keccak`.
+- A virtual column reads either the permutation's output or columns that ride
+  the shared column of its table's states. KECCAK's are the output words then
+  the input words, as the guest reads them.
+
+## A second table that permutes
+
+The protocol code names KECCAK only where the reference's crates import it. Each
+table that permutes has its own Keccak reduction, in opcode order, and one ring
+switching map serves all their openings. With KECCAK alone the proof is the
+reference's, byte for byte.
+
+`leanvm/two_carriers` is a workspace that checks this. Its crates are links to
+the ones above but for the declaration, where `SET` writes the permutation of
+its immediate from a shared column of its own, and for the proofs in
+`cpu/forged.rs`. A run is proved from a witness built by hand, since the
+executor has the pinned machine's semantics: it gives the permuted states of
+KECCAK alone, and `prove` panics on that machine.
 
 ## What the in-guest verifier reads
 
