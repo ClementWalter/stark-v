@@ -1472,6 +1472,37 @@ mod tests {
         assert_eq!(RootStatement::new(statement), Err(expected));
     }
 
+    /// The constructor of a span refuses these before, so each statement is
+    /// changed in place.
+    #[rstest]
+    #[case::segment_start(|span: &mut ExecutedSpan| span.first_segment = 1, StatementError::RootSegmentStartMismatch)]
+    #[case::segment_count(|span: &mut ExecutedSpan| span.segment_count = NonZeroU32::MIN, StatementError::RootSegmentCountMismatch)]
+    #[case::cycle_start(|span: &mut ExecutedSpan| span.first_cycle = 1, StatementError::RootCycleStartMismatch)]
+    #[case::initial_state(|span: &mut ExecutedSpan| span.entry = state(1), StatementError::RootInitialStateMismatch)]
+    #[case::final_state(|span: &mut ExecutedSpan| span.exit = state(1), StatementError::RootFinalStateMismatch)]
+    fn root_rejects_a_span_other_than_its_job(
+        #[case] change: fn(&mut ExecutedSpan),
+        #[case] expected: StatementError,
+    ) {
+        let mut statement = *two_segment_root().statement();
+        let mut span = *statement.body.executed_span().expect("executed root");
+        change(&mut span);
+        statement.body = SpanBody::executed(span);
+        assert_eq!(RootStatement::new(statement), Err(expected));
+    }
+
+    #[rstest]
+    #[case::other_slots(|statement: &mut SpanStatement| statement.slots.first = 2, StatementError::RootSlotStartMismatch)]
+    #[case::empty(|statement: &mut SpanStatement| statement.body = SpanBody::empty(), StatementError::RootIsEmpty)]
+    fn root_rejects_slots_without_the_whole_run(
+        #[case] change: fn(&mut SpanStatement),
+        #[case] expected: StatementError,
+    ) {
+        let mut statement = *two_segment_root().statement();
+        change(&mut statement);
+        assert_eq!(RootStatement::new(statement), Err(expected));
+    }
+
     #[derive(Clone, Copy, Debug)]
     enum OverflowAttack {
         Slot,

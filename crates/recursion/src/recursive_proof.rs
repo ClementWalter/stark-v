@@ -592,6 +592,9 @@ impl fmt::Display for RecursionProofError {
 impl std::error::Error for RecursionProofError {}
 
 #[cfg(test)]
+mod preprocessing_tests;
+
+#[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::OnceLock;

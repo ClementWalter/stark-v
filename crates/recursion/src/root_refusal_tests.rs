@@ -15,6 +15,7 @@ use prover::precompile::JointInteractionProof;
 use prover::relations::Relations;
 use rstest::{fixture, rstest};
 use runner::{ProgramCommitment, RunResult};
+use stwo::core::fields::m31::P;
 use stwo::core::fields::qm31::SecureField;
 
 use crate::profile::{
@@ -26,6 +27,7 @@ use crate::recursive_proof::{
 use crate::root::{CompleteExecutionField, RootVerificationError, verify_recursive_root};
 use crate::root_execution::{RootExecutionError, verify_recursive_execution};
 use crate::roster::{PerComponent, UNIVERSAL_COMPONENT_COUNT};
+use crate::segment_leaf::SegmentLeafError;
 use crate::statement::{CompleteExecutionStatement, EdgeClaim, ExecutedSpan, SpanStatement};
 use crate::test_fixtures::two_executed;
 use crate::tree::{TreeProverError, execution_job, prove_recursion_tree};
@@ -178,6 +180,26 @@ fn an_execution_without_its_root_proof_is_refused(verifier: Verifier) {
         ),
         Err(RootExecutionError::Root(RootVerificationError::Proof(_)))
     ));
+}
+
+#[rstest]
+#[case::missing(None, SegmentLeafError::MissingRoot { field: "program root" })]
+#[case::non_canonical(Some([P; 8]), SegmentLeafError::NonCanonicalRoot { field: "program root", value: P })]
+fn a_job_without_a_canonical_program_root_is_refused(
+    #[case] program_root: Option<[u32; 8]>,
+    #[case] error: SegmentLeafError,
+) {
+    ensure_guest_built();
+    let elf = std::fs::read(guest_bin_dir().join("commit_once")).expect("guest ELF is built");
+    let run = runner::run(&elf, 10_000).expect("guest halts");
+    let mut data = PublicData::new(&run).expect("run has public data");
+    data.program_root = program_root;
+    let profile = frozen_protocol_profile().expect("frozen profile is valid");
+    let job = execution_job(&profile, &[data], run.cycles, 1, Default::default());
+    assert_eq!(
+        job.map_err(|error| error.to_string()),
+        Err(TreeProverError::PublicRoot { segment: 0, error }.to_string())
+    );
 }
 
 #[rstest]

@@ -398,7 +398,7 @@ fn machine_state(
         pc,
         registers,
         MemoryDigest::from(required_root(segment, root_field, root)?),
-        IoDigest::from(required_digest(segment, io_field, public_io_state)?),
+        IoDigest::from(required_root(segment, io_field, Some(public_io_state))?),
     )?)
 }
 
@@ -407,20 +407,8 @@ fn required_root(
     field: &'static str,
     root: Option<[u32; 8]>,
 ) -> Result<Digest8, TreeProverError> {
-    let words = root.ok_or(TreeProverError::MissingPublicRoot { segment, field })?;
-    required_digest(segment, field, words)
-}
-
-fn required_digest(
-    segment: usize,
-    field: &'static str,
-    words: [u32; 8],
-) -> Result<Digest8, TreeProverError> {
-    Digest8::try_from(words).map_err(|error| TreeProverError::NonCanonicalPublicRoot {
-        segment,
-        field,
-        value: error.value(),
-    })
+    crate::segment_leaf::required_root(field, root)
+        .map_err(|error| TreeProverError::PublicRoot { segment, error })
 }
 
 /// Failure while deriving, proving, or reducing one recursive execution tree.
@@ -444,14 +432,9 @@ pub enum TreeProverError {
     InvalidExecutedLeaf {
         index: usize,
     },
-    MissingPublicRoot {
+    PublicRoot {
         segment: usize,
-        field: &'static str,
-    },
-    NonCanonicalPublicRoot {
-        segment: usize,
-        field: &'static str,
-        value: u32,
+        error: SegmentLeafError,
     },
     Run(runner::RunError),
     PublicClaim(VmPublicClaimError),
@@ -491,17 +474,7 @@ impl fmt::Display for TreeProverError {
                     "recursion leaf {index} is not its ordered executed slot"
                 )
             }
-            Self::MissingPublicRoot { segment, field } => {
-                write!(formatter, "segment {segment} has no {field}")
-            }
-            Self::NonCanonicalPublicRoot {
-                segment,
-                field,
-                value,
-            } => write!(
-                formatter,
-                "segment {segment} {field} has non-canonical limb {value}"
-            ),
+            Self::PublicRoot { segment, error } => write!(formatter, "segment {segment}: {error}"),
             Self::Run(error) => error.fmt(formatter),
             Self::PublicClaim(error) => error.fmt(formatter),
             Self::Statement(error) => error.fmt(formatter),

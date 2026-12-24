@@ -394,7 +394,11 @@ fn validate_runner_metadata(
     Ok(())
 }
 
-fn required_root(field: &'static str, root: Option<[u32; 8]>) -> Result<Digest8, SegmentLeafError> {
+/// A root that the public data must hold, in canonical words.
+pub(crate) fn required_root(
+    field: &'static str,
+    root: Option<[u32; 8]>,
+) -> Result<Digest8, SegmentLeafError> {
     let root = root.ok_or(SegmentLeafError::MissingRoot { field })?;
     Digest8::try_from(root).map_err(|error| SegmentLeafError::NonCanonicalRoot {
         field,
