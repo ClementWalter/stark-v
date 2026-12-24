@@ -34,8 +34,13 @@ jobs:
         run: cargo build --release
 
   test:
-    name: Test
+    name: Test (${{ matrix.stwo }} Stwo)
     runs-on: ubuntu-latest
+    # stark-v must build and prove on StarkWare's Stwo as on the pinned one.
+    strategy:
+      fail-fast: false
+      matrix:
+        stwo: [optimized, official]
     # The full suite plus margin; a hung proving test must not burn the
     # default 6-hour budget.
     timeout-minutes: 120
@@ -44,6 +49,12 @@ jobs:
         uses: actions/checkout@v4
         with:
           submodules: recursive
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
+
+      - name: Select the ${{ matrix.stwo }} Stwo
+        run: uv run tools/stwo.py ${{ matrix.stwo }}
 
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@master

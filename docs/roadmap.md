@@ -653,6 +653,29 @@ had 12 cores and 64 GB of RAM.
 - `[pending] MEM-002` Hash untouched code once per run and reuse its subtree
   hashes between segments. Check that the memory roots stay identical.
 
+### `[done] STWO-002` A faster STWO, and StarkWare's own at any time
+
+`external/stwo` pins `66bf524c`: StarkWare's `dev` at `d5a6afa9` plus seven
+prover commits, kept on the branch `stark-v/optimized` of a fork. No line of
+stark-v depends on them. `uv run tools/stwo.py official` checks out `d5a6afa9`,
+`optimized` returns to the pin, and CI runs the suite on both. To follow
+StarkWare, rebase that branch on their `dev` and update the pin.
+
+The serialized roots with one, two and three segments are the ones pinned under
+[`REL-002`](#rel-002--2026-12-24). The commits compute the out-of-domain weights
+with one inversion per chunk, free or skip large buffers, and run three FRI and
+lookup steps in parallel.
+
+| Workload                              | `d5a6afa9`         | `66bf524c`         |
+| ------------------------------------- | ------------------ | ------------------ |
+| One-segment root, M2 Max, 12 cores    | 24.70 s, 11.99 GiB | 22.46 s, 11.01 GiB |
+| Two-segment root, M2 Max, one run     | 76.8 s, 12.81 GiB  | 69.97 s, 12.31 GiB |
+| Three-segment root, M2 Max, one run   | 165.5 s, 12.82 GiB | 150.0 s, 12.21 GiB |
+| Blake2s segment, x86-64 AVX2, 4 cores | 6.99 s, 1,971 MiB  | 4.88 s, 1,543 MiB  |
+
+Times are proving times. The first and last rows are medians of five alternated
+rounds.
+
 ## Macro-only recursion migration
 
 The live universal roster contains 36 components. Every recursion-owned
