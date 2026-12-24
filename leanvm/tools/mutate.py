@@ -836,7 +836,9 @@ def cargo_test(root: Path, package: str, *arguments: str) -> tuple[int, str, str
     workspace, name = WORKSPACES.get(package, ("leanvm", package))
     command = ["cargo", "test", "--release", "--locked", "--no-fail-fast"]
     command += ["-p", name, *TARGETS[package], *arguments]
-    environment = os.environ | BUILD | {"CARGO_TARGET_DIR": str(root.parent / "target")}
+    # Both workspaces build a lean_vm_core test binary with different tests.
+    target = root.parent / "target" / Path(workspace).name
+    environment = os.environ | BUILD | {"CARGO_TARGET_DIR": str(target)}
     done = subprocess.run(
         command,
         check=False,
