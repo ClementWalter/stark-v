@@ -239,8 +239,8 @@ states it. The checks are in `layout.rs`, `bus.rs`, `keccak.rs` and
 
 - The declared lane count, `KECCAK_DEPTH` and slot count agree with the Keccak
   permutation in `hash.rs`, and `q_keccak` has a power of two of slots.
-- A column rides a shared column over its own table. Its slot must be in
-  bounds and belong to that column alone.
+- A column rides a shared column over its own table. Its slot must be in bounds
+  and belong to that column alone.
 - A table that has virtual columns permutes. The 25 columns it permutes are the
   first 25 slots of one shared column, in order, and no other column rides the
   slots of the committed states. That shared column has as many slots as
@@ -250,8 +250,8 @@ states it. The checks are in `layout.rs`, `bus.rs`, `keccak.rs` and
   destination. Each permuting table has a whole word for every output lane,
   since the reduction uses the output weights for the committed middle state.
 - The stack opens at most `MAX_STACKED_CLAIMS` claims. The bound counts shared
-  boundary columns, nonvirtual table columns, one opening per permutation, the
-  public limbs and the out-of-domain evaluation.
+  boundary columns, committed and slotted table columns, one opening per
+  permutation, the public limbs and the out-of-domain evaluation.
 - Past the opcode, a coordinate of a table's bytecode tuple is a constant or a
   bare column, so that an operand slot of the program is one column.
 - A shared column named in a boundary has that boundary's rows, and the
@@ -262,15 +262,15 @@ states it. The checks are in `layout.rs`, `bus.rs`, `keccak.rs` and
 
 ## A second table that permutes
 
-The verifier reduces permuting tables in opcode order. One ring switching
-map serves all their openings. The prover extends points of different heights
-with the bits of each carrier's offset in the stack. For a single carrier the
-prover passes its offset directly to the reference opener.
+The verifier reduces permuting tables in opcode order. One ring switching map
+serves all their openings. The prover extends points of different heights with
+the bits of each carrier's offset in the stack. For a single carrier the prover
+passes its offset directly to the reference opener.
 
 `leanvm/two_carriers` builds the same protocol code against another declaration.
 Its SET table permutes the immediate on a separate carrier. The table declares
-all output lanes, but its memory tuple takes only the first two, followed by
-the low half of the first input lane. The test builds the witness by hand in
+all output lanes, but its memory tuple takes only the first two, followed by the
+low half of the first input lane. The test builds the witness by hand in
 `cpu/forged.rs`. The pinned executor implements ordinary SET and cannot supply
 states for this second permutation.
 
