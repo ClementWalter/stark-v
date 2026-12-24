@@ -1140,7 +1140,7 @@ Required work:
 Done when the three results are in the evidence log with their commands and the
 commit is pushed.
 
-### `[pending] LVM-002` Declare what the tables assume of the program
+### `[done] LVM-002` Declare what the tables assume of the program
 
 Dependencies: none.
 
@@ -1148,45 +1148,71 @@ Two facts about the public program are checked once on the bytecode and by no
 tuple. A DEREF sets at most one of its two flags. A KECCAK's flag word names
 exactly one write mode, the odd output layout only with the state, and the value
 slots only on an even input. The gated accesses of `machine.rs` are sound only
-because of them. They are Rust in `leanvm/crates/verifier/src/bytecode.rs`,
-beside a program shape that is already read from the declared tuples.
+because of them. The compiler resolves each
+[`program ones` statement](binary-air-dsl.md#conditions-on-a-program) to operand
+slots, masks and inclusive bounds.
 
 Required work:
 
-1. `[pending]` Add a statement for a condition on a table's operands in the
+1. `[done]` Add a statement for a condition on a table's operands in the
    program, and emit it as data.
-2. `[pending]` Check a program against that data in `bytecode.rs`, and remove
-   `keccak_flags_are_valid` and the DEREF case.
-3. `[pending]` Keep the bytecode check equal to the reference's on every 13-bit
+2. `[done]` Check the data in `bytecode.rs` without any opcode cases. The pinned
+   ISA calls `keccak_flags_are_valid`, so `lib.rs` exposes a wrapper over the
+   same data.
+3. `[done]` Keep the bytecode check equal to the reference's on every 13-bit
    flag word.
 
-Done when `bytecode.rs` states no rule of an instruction.
+The validator checks public program syntax. It does not check the execution
+trace. The flag test covers the declared word and individual bits above it. The
+[admission results](#lvm-002-and-public-input--2026-12-24) record the comparison
+with the pin.
 
-### `[pending] LVM-003` A second table that rides a shared column or holds words
+### Public input
+
+The [public input](leanvm-machine.md#binding-the-public-input) is a separate
+opening. The declaration specifies the first two cells and their limb sources.
+The recursive guest fixes their order. The compiler rejects a different range or
+limb order. The binding reuses the protocol's public challenge. The language
+does not describe arbitrary public memory regions.
+
+### `[done] LVM-003` A second table that rides a shared column or holds words
 
 Dependencies: none.
 
-`layout.rs` keeps functions that name KECCAK (`qkeccak_slot`, `keccak_column`,
-`spare_local`) and a match on the four extents, because the reference's crates
-import that interface unmodified. The compiler lets one shared column extend
-over a table and refuses any permutation but `keccak_f`. A machine with a second
-such table needs the carrier in the emitted column kind, those functions per
-table, and a reduction for its words. The pinned machine needs none of it.
+The declaration names the shared column and slot where a column lives. Each
+permuting table has its own reduction. The stack opener handles carriers of
+different heights. The reference's KECCAK interface remains available through
+wrappers. The only supported permutation is `keccak_f`.
 
-### `[pending] LVM-004` Literals and conventions the guest restates
+The [second machine](leanvm-machine.md#a-second-table-that-permutes) gives SET
+its own carrier and all the permutation's output lanes. It uses a hand-built
+witness because the pinned executor implements ordinary SET. The
+[second-machine tests](#lvm-003-second-machine--2026-12-24) cover the prover and
+verifier. The recursive guest still implements the pinned machine.
 
-Dependencies: a conformance target other than the pinned commit.
+### `[done] LVM-004` Literals and conventions the guest restates
 
-The guest is compiled unmodified, so seven numbers stay written in its source
-(the tuple's 16 slots and 4 bits, KECCAK's table number, 25 lanes and two bit
-counts, the three trees), and its own hashing code spells the KECCAK
-instruction's geometry in four expressions. A test compares each with the
-declaration. They were found by reading the constants and searching the rest of
-the source, so another may remain. The numbering of kappa sources, the codes of
-coordinate kinds and the order of the blocks (boundaries, then tables) are
-conventions of the reference's `aggregation` crate that `layout.rs` reproduces.
-Deriving them would change the guest's bytecode, which must equal the
-reference's today.
+The aggregation build renders the seven numeric assignments and four hashing
+expressions in a private copy of the guest. The pin stays untouched. Tests
+compare the entire resulting source with the pin and vary each input to check
+that its uses follow the declaration.
+
+The guest and host agree on the order of transcript trees, blocks and public
+limbs, and on numeric tags for coordinates, opening points and kappa sources.
+The declaration determines what to encode. It has no information from which to
+choose those wire codes or the order in which the guest reads the stream.
+[The machine guide](leanvm-machine.md) lists the conventions and the checks. The
+[upstream comparison](leanvm-dsl-assessment.md#upstream-comparison) covers the
+guest and small proofs against upstream main. The pin stays at `9c35d83` pending
+a separate decision to update it.
+
+### Continuous integration
+
+The [leanVM job](../.github/workflows/ci.yml) tests both leanVM workspaces, runs
+release Clippy with warnings denied and compares the small proofs with the pin.
+It caches downloaded dependencies. The removal campaign and README sizes remain
+separate runs. The [rehearsal](#leanvm-ci-rehearsal--2026-12-24) records local
+VM measurements. Hosted timing depends on the runner.
 
 ### Known limits of the language
 
@@ -2349,6 +2375,124 @@ Run on `22e2729`:
   two memory accesses changed `TERM_COL_A` and `TERM_COL_B`, and the digest to
   `7feb525f74c50e702e27055491d264fe5e7cf4bff2aed37a87cedc6e860da199`.
 - Both runs reported the declaration restored.
+
+### `LVM-002` and public input — 2026-12-24
+
+Run on `8cb3967` before integration. The rebase to `64743432b` changed only the
+CI workflow. Cargo commands for the macro run at the repository root. The other
+Cargo commands run in `leanvm/`.
+
+- `cargo test --release -p binary-air-macros --lib -- program_condition public_input_binding`
+  passed 18 cases. `cargo test --release --locked -p binary-air-macros` and
+  `cargo clippy --release --locked -p binary-air-macros --all-targets -- -D warnings`
+  passed.
+- `cargo test --release --locked -p conformance --test layout --test bytecode_shape`
+  passed 68 layout and 26 encoding cases. The flag test compares acceptance with
+  the pinned verifier on every 13-bit word and each higher bit set alongside a
+  valid state write.
+- `cargo test --release --locked -p soundness --test program` and
+  `cargo test --release --locked -p lean_vm_core --lib cpu::forged::` passed.
+  The latter ran 131 cases, including all public limbs in both cells.
+- `cargo test --release --locked -p verifier@0.2.0 -p lean_vm_core@0.2.0 -p conformance -p soundness`
+  and `cargo clippy --release --locked --workspace --all-targets -- -D warnings`
+  passed.
+- From the repository root,
+  `uv run leanvm/tools/mutate.py --only '^(program\.|bytecode\.(deref\.operand_[34]|keccak\.operand_10)|protocol\.public_input_)' --report "$HOME/8cb3967-focus.json"`
+  caught all 18 removals. Each allowed the corresponding forgery. This includes
+  the three public claims removed one at a time from both prover and verifier.
+- With the `public_input` statement deleted from
+  `crates/verifier/src/machine.rs`,
+  `cargo check --release --locked -p verifier@0.2.0` failed with E0425 on
+  `PUBLIC_CELLS` and `PUBLIC_LIMBS`.
+- `cargo build --release --locked -p leanvm-conformance`,
+  `uv run --script conformance/compare.py build-reference` and
+  `uv run --script conformance/compare.py run target/small-8cb3967 --candidate target/release/leanvm-conformance`
+  passed. The small proofs matched byte for byte and verified in both
+  directions.
+
+### `LVM-003` second machine — 2026-12-24
+
+On `3abf4e3bd`, lean-2 job `4c1548e9` passed the following checks from the
+repository root.
+
+```sh
+cargo test --release --locked -p binary-air-macros --test air -- a_column_is a_shared_column_spans
+cargo test --release --locked -p binary-air-macros
+cargo clippy --release --locked -p binary-air-macros --all-targets -- -D warnings
+```
+
+On `3abf4e3bd` in `leanvm/two_carriers`, lean-1 job `651198fe` ran
+`cargo test --release --locked -p lean_vm_core --lib -- cpu::tests:: a_state_off_the_permutation`
+and `cargo test --release --locked -p verifier -p lean_vm_core --quiet`. With
+the build cache warm, `/usr/bin/time -v` measured
+`cargo test --release --locked --workspace` at 9.57 seconds and
+`cargo clippy --release --locked --workspace --all-targets -- -D warnings` at
+1.92 seconds. All passed. Changing the first or the last lane of SET's middle
+state gave `KeccakProduct` in both cases.
+
+On the same commit, lean-1 job `d1bbe3ee` ran
+`uv run leanvm/tools/mutate.py --only carrier --report "$HOME/$(git rev-parse --short HEAD)-carrier.json"`
+from the repository root. The unmodified machine passed 43 tests. The campaign
+caught all 30 removals on the second carrier. This is a focused subset of the
+439 rules listed by `uv run leanvm/tools/mutate.py --list`.
+
+Lean-2 job `25b5c2cc` ran the small comparison on `3abf4e3bd` in `leanvm/`. All
+seven proofs matched byte for byte and verified in both directions.
+
+```sh
+cargo build --release --locked -p leanvm-conformance
+uv run --script conformance/compare.py build-reference
+uv run --script conformance/compare.py run target/small-$(git rev-parse --short HEAD) --candidate target/release/leanvm-conformance
+```
+
+On `948d3ed77`, lean-2 job `27718921` passed the following checks in `leanvm/`.
+The only change since `3abf4e3bd` was to list the second machine's executor test
+among its own files in the source ownership check.
+
+```sh
+cargo test --release --locked -p conformance --test two_carriers only_the_declaration_and_cpu_tests_are_its_own
+cargo test --release --locked -p conformance --quiet
+cargo test --release --locked --workspace --quiet
+cargo clippy --release --locked --workspace --all-targets -- -D warnings
+```
+
+### `LVM-004` guest against the pin — 2026-12-24
+
+On `950bfc08b` in `leanvm/`, lean-3 job `88bff8a5` ran the following commands.
+
+```sh
+cargo build --release --locked -p leanvm-conformance
+uv run --script conformance/compare.py build-reference
+uv run --script conformance/compare.py guest target/guest-$(git rev-parse --short HEAD) --candidate target/release/leanvm-conformance
+uv run --script conformance/compare.py run target/small-$(git rev-parse --short HEAD) --candidate target/release/leanvm-conformance
+```
+
+The guest comparison found all 188 constants equal. Both bytecodes were
+67,108,864 bytes with SHA-256
+`fb4c9bc27fb3dbc0e2163b65f8fed8dab263522182e47b754e428a343f93cef2`. All seven
+small cases cross-verified.
+
+### leanVM CI rehearsal — 2026-12-24
+
+The runs below cover the pinned machine and small comparison. The
+[second machine](#lvm-003-second-machine--2026-12-24) has separate measurements.
+After the guest renderer landed at `950bfc08b`, repeating the same commands with
+fresh caches on lean-3 passed in 1,153 seconds including setup (job `375fbed5`).
+
+On `f163e4bd6`, a clean run on lean-3 with fresh Cargo download and target
+directories took 972 seconds including setup (job `b7596304`). These are VM
+measurements. The GitHub job caches Cargo downloads only because the native
+kernels depend on the runner CPU. Each row gives elapsed time and peak process
+RSS from `/usr/bin/time -v` in `leanvm/`.
+
+| Command                                                                                                 | Elapsed | Peak RSS (KiB) |
+| ------------------------------------------------------------------------------------------------------- | ------: | -------------: |
+| `rustup show active-toolchain`                                                                          | 0:00.04 |          30920 |
+| `cargo test --release --locked --workspace`                                                             | 7:11.22 |        2729268 |
+| `cargo clippy --release --locked --workspace --all-targets -- -D warnings`                              | 0:16.59 |         465152 |
+| `cargo build --release --locked -p leanvm-conformance`                                                  | 1:03.80 |         447300 |
+| `uv run --script conformance/compare.py build-reference`                                                | 2:02.42 |         440688 |
+| `uv run --script conformance/compare.py run target/small --candidate target/release/leanvm-conformance` | 5:34.67 |        1076208 |
 
 ## Project finish line
 

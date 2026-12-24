@@ -1,6 +1,7 @@
 # Declaring Ethereum’s leanVM in stark-v
 
 <!-- cspell:ignore leanvm xmss sphincs leanda multilinear sumcheck arithmetization WHIR bytecode deref -->
+<!-- cspell:words mktemp pathlib -->
 
 The compatibility target is
 [leanVM at 9c35d83](https://github.com/leanEthereum/leanVM/tree/9c35d8392099d4938c52b251a8bbc575d64e11db).
@@ -145,9 +146,10 @@ with two reads that can name the same cell.
 
 The [mutation driver](../leanvm/tools/mutate.py) removes one rule at a time in a
 scratch copy. It runs the tests assigned to that rule and records how their
-verdict changes. The campaign covered **408 rules**. The tests caught 404
-removals through adversarial cases. Four more broke honest execution only. No
-removal in the campaign went undetected.
+verdict changes. The initial campaign covered **408 rules**. The tests caught
+404 removals through adversarial cases. Four more broke honest execution only.
+No removal in that campaign went undetected. These counts predate the
+declaration of program conditions and the second machine’s carrier checks.
 
 | Rules | What changed when the rule was removed                                                            |
 | ----: | ------------------------------------------------------------------------------------------------- |
@@ -402,19 +404,53 @@ machines. They do not measure the net change across the whole repository.
 uv run leanvm/conformance/source_count.py --extra leanvm/crates/verifier/src/machine.rs --extra crates/binary-air-macros/src --extra crates/air-syntax/src
 ```
 
-## Open work
+## Upstream comparison
+
+The reference stays at `9c35d83`. On 2026-12-24, upstream `main` pointed to
+`521e2b25005600713d485a0fa9e89d8db240baec`. In a separate upstream checkout,
+`git diff 9c35d83 521e2b25 -- '*.rs'` showed four changes to tracing. LeanDA and
+the CPU prover enter spans explicitly so the build can omit the tracing
+attribute macro. The other changes affect dependency configuration, tier
+generation and lockfiles.
+`git diff --exit-code 9c35d83 521e2b25 -- guests crates/aggregation crates/isa`
+exited successfully. The guest and instruction encoding have the same sources at
+both revisions.
+
+On `950bfc08b`, lean-2 job `a8e20f8d` built the candidate at the pin and
+compared it with a reference built from upstream main. The guest and small proof
+comparisons passed. The driver checked the upstream revision in a scratch copy.
+The candidate kept its pinned dependencies throughout.
+
+The commands below start in `leanvm/`.
+
+```sh
+cargo build --release --locked -p leanvm-conformance
+root=$(mktemp -d)
+git -C .. archive HEAD | tar -x -C "$root"
+git init -q "$root/leanvm/reference"
+git -C "$root/leanvm/reference" fetch --quiet --depth=1 https://github.com/leanEthereum/leanVM 521e2b25005600713d485a0fa9e89d8db240baec
+git -C "$root/leanvm/reference" checkout --detach FETCH_HEAD
+git -C "$root/leanvm/reference" rev-parse HEAD
+candidate="$PWD/target/release/leanvm-conformance"
+cd "$root/leanvm"
+uv run --no-project python -c 'from pathlib import Path; p=Path("conformance/compare.py"); p.write_text(p.read_text().replace("9c35d8392099d4938c52b251a8bbc575d64e11db","521e2b25005600713d485a0fa9e89d8db240baec"))'
+uv run --script conformance/compare.py build-reference
+uv run --script conformance/compare.py guest target/guest --candidate "$candidate"
+uv run --script conformance/compare.py run target/small --candidate "$candidate"
+```
+
+## Declaration and compatibility
 
 The [project roadmap](roadmap.md#leanvm-declared-in-the-air-language) tracks
 four leanVM entries.
 
-- **LVM-001** has local evidence for guest equality, sensitivity to changes in
-  the declaration and agreement of guest literals. It remains pending under the
-  ledger’s publication requirement.
-- **LVM-002** would move the DEREF and KECCAK flag restrictions into the
-  declaration. The native bytecode validator currently checks them in Rust.
-- **LVM-003** generalizes shared storage and virtual word reductions to every
-  table. Only KECCAK needs them in the pinned machine, so a test workspace,
-  `leanvm/two_carriers`, declares a second one.
-- **LVM-004** would derive the guest’s remaining literals and layout
-  conventions. It needs a new compatibility target because changing the guest
-  would change the bytecode being compared.
+- **LVM-001** records guest equality, sensitivity to changes in the declaration
+  and agreement of guest literals in the roadmap’s evidence log.
+- **LVM-002** places the DEREF and KECCAK flag restrictions in the declaration.
+  The bytecode validator applies the resulting masks to each instruction.
+- **LVM-003** generalizes shared storage and virtual word reductions to other
+  tables. The test workspace `leanvm/two_carriers` declares a second one.
+- **LVM-004** renders the seven identified scalar assignments and four families
+  of hashing expressions before the guest compiler runs. The
+  [guest layout conventions](leanvm-machine.md#what-the-in-guest-verifier-reads)
+  fix the meaning of the arrays on both sides of the proof.

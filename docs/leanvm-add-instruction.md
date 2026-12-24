@@ -97,8 +97,9 @@ Adding a table changes the announced dimensions even for a program that never
 executes it. Rebuild the guest through `aggregation::unified_guest()` so its
 size-dependent constants converge. Check the table metadata in
 `crates/aggregation/src/placeholders.rs`, the ordered forms used by
-`claim_pool.rs` and the guest’s table indices. The pinned guest fixes
-`TABLE_KECCAK = 5`. Appending the new opcode preserves that index.
+`claim_pool.rs` and the guest’s table indices. The renderer takes `TABLE_KECCAK`
+from the declaration. Appending the new opcode preserves the pinned guest’s
+index of 5.
 
 Use one assertion per test. Parameterize distinct inputs as separate cases.
 
@@ -121,10 +122,16 @@ separately.
 For a conditional read, `access(count, gate)` changes only the pushed count to
 `count * (1 + gate * (g + 1))`. The gate must be affine to keep that coordinate
 quadratic. Establish that it is boolean, and that any mode bits summed into it
-are mutually exclusive. In KECCAK the bytecode validator checks those flags. The
-first two output cells always advance their counts. Cell 2 advances under
-`state + place[7]`, since only placement at byte 14 extends a 20-byte value
-beyond two cells. Later cells advance under `state`.
+are mutually exclusive. If they are bits of program operands, add a
+[`program ones` condition](binary-air-dsl.md#conditions-on-a-program) after the
+columns. If they come from the witness, enforce the restriction on the row. Add
+a refusal test for each new condition and a matching removal in
+`leanvm/tools/mutate.py`.
+
+In KECCAK the declaration requires exactly one write mode. The first two output
+cells always advance their counts. Cell 2 advances under `state + place[7]`,
+since only placement at byte 14 extends a 20-byte value beyond two cells. Later
+cells advance under `state`.
 
 Both two-cell input value slots always advance their counts. The `val` flag
 selects their limb values. With `val = 0` those reads still require zero words.

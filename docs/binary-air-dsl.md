@@ -168,6 +168,14 @@ fill and its padding value come from that expression. `<<` binds looser than
 `+`, so parenthesize it: `bits(..) + (bits(..) << 48)`. The table's body can
 name `output` too, inside `word(..)`.
 
+The leanVM verifier requires a whole virtual word for each output lane of every
+permuting table. For example,
+`virtual out: [STATE_LANES] = |w| bits(output[w], 0..64);` covers the state. Two
+partial words cannot stand in for one whole lane. A table may also declare
+narrower projections. Each window must fit in both its source and destination,
+and each input word must read slots of the carrier that holds this table's
+states.
+
 In a coordinate, `word(..)` names the column that carries exactly these bits: a
 virtual word, or the source itself for `0..64`. A word no column carries is a
 compile error, and no bits at all give 0.

@@ -36,9 +36,9 @@ flowchart LR
     L --> G[aggregation: guest constants]
 ```
 
-The reference's other crates (`isa`, `keccak_gkr`, `aggregation`,
-`zkdsl_compiler`) are used unmodified. They import `verifier::layout`, so they
-read the declared machine without knowing it.
+The pinned `isa`, `keccak_gkr` and `zkdsl_compiler` crates stay unchanged. The
+local `aggregation` crate shares the pinned sources except for the guest loader,
+which reads the source rendered at build time.
 
 ## Reading the declaration
 
@@ -196,6 +196,40 @@ lane each limb of a state holds in the even and odd layouts (`EVEN_LANES`,
 the flag bits, and how many cells a placed write covers (`PLACED_CELLS`). The
 macro exports every `const`, so the executor reads the same numbers.
 
+### Checking the public program
+
+The `program` coordinate in a boundary identifies the relation each table
+fetches. Its named fields end at the opcode. The remaining fields carry the
+operands. Before accepting a program, the verifier checks its constant slots and
+then counts the set bits selected by each `program ones` statement. The compiler
+resolves each selection to a slot and a mask.
+
+DEREF admits only the flag pairs `(0, 0)`, `(0, 1)` and `(1, 0)`. KECCAK admits
+exactly one write mode, forbids bits above the flag word, and allows value slots
+only with an even input. Its odd output bit can coexist with neither a two-cell
+write nor a placed write. That leaves only the state mode. The pinned ISA also
+checks flag words before encoding them. Its `keccak_flags_are_valid` entry point
+reads the same emitted conditions.
+
+### Binding the public input
+
+```text
+public_input mem[0..2] = [low, high, zero];
+```
+
+The public input consists of two 128-bit words. Each occupies the low two 64-bit
+limbs of a memory cell. The third limb must be zero. After the table evaluations
+and before the Keccak reduction, the prover and verifier draw the same challenge
+`r`. They open each memory limb at `(r, 0, …, 0)`. All address bits except the
+low bit are zero, so only cells 0 and 1 contribute.
+
+For corresponding public limbs `a` and `b`, the expected value is
+`a + r * (a + b)` in characteristic two. The verifier computes it from the
+statement. The prover sends no value for it. The recursive guest appends the
+same three values to its claim pool in order, first the low limb, then the
+second limb, then zero. The tests in `lean_vm_core/src/cpu/forged.rs` alter each
+public limb and try a nonzero top limb in each cell.
+
 ## What is computed from it
 
 `define_binary_air` emits the declaration as constant data in
@@ -222,20 +256,17 @@ itself built from `verifier::layout`.
 
 ## What stays in Rust and why
 
-| In Rust                                                                                                                                 | Why it is not declared                                                                                                                                                                                                                                                                                        |
-| --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Field arithmetic, transcript, WHIR, ring switching, the grand product, the table sumcheck, the Keccak GKR                               | They are the proof system. They take any tables and are the reference's own crates and files.                                                                                                                                                                                                                 |
-| The `Form` type, stacking and placements, `build_layout`                                                                                | Generic over the declared data: they hold no fact about a table.                                                                                                                                                                                                                                              |
-| The size limits and the version tag `leanvm-v1`                                                                                         | Parameters of the protocol, not of a table.                                                                                                                                                                                                                                                                   |
-| The public-input opening (`lib.rs`, the reference's file)                                                                               | It is a statement opening on the memory columns at a point, not a tuple or a constraint. The first two memory cells are checked against the public input by a claim the verifier computes itself.                                                                                                             |
-| Execution and the trace rows (`cpu/execute.rs`, `cpu/trace.rs`)                                                                         | They are the machine's semantics. If they disagree with the declaration, an honest run does not balance, and no false proof follows. The declaration's sources name the trace's fields.                                                                                                                       |
-| The instruction encoding in `isa`                                                                                                       | It belongs to the pinned compiler, which stays unmodified. A test compares the encoded bytecode slots and KECCAK's cell addresses with the declared tuples (`leanvm/crates/conformance/tests/encoding.rs`).                                                                                                   |
-| Which flags a program may hold (`bytecode.rs`): a DEREF's two flags are not both set, a KECCAK's flag word names exactly one write mode | They are conditions on the public program, checked once on the bytecode and never on a row. The tables rely on them: a gate is a sum of flags of which at most one is set. The rest of a program's shape (the zero slots, the opcode, where the flags sit) is read from each table's declared bytecode tuple. |
-| `placed_cells(o)`                                                                                                                       | `isa` calls it on flags that no flag word encodes, so it is defined for every `o`. A compile-time check pins it to the declared `PLACED_CELLS` on every placement a flag names.                                                                                                                               |
+| In Rust                                                                                                   | Why it is not declared                                                                                                                                                                                      |
+| --------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Field arithmetic, transcript, WHIR, ring switching, the grand product, the table sumcheck, the Keccak GKR | The reference supplies the protocol primitives. The local verifier orders the reductions and maps each opening to its declared position in the stack.                                                       |
+| The `Form` type, stacking and placements, `build_layout`                                                  | Generic over the declared data: they hold no fact about a table.                                                                                                                                            |
+| The size limits and the version tag `leanvm-v1`                                                           | Parameters of the protocol, not of a table.                                                                                                                                                                 |
+| Execution and the trace rows (`cpu/execute.rs`, `cpu/trace.rs`)                                           | They are the machine's semantics. If they disagree with the declaration, an honest run does not balance, and no false proof follows. The declaration's sources name the trace's fields.                     |
+| The instruction encoding in `isa`                                                                         | It belongs to the pinned compiler, which stays unmodified. A test compares the encoded bytecode slots and KECCAK's cell addresses with the declared tuples (`leanvm/crates/conformance/tests/encoding.rs`). |
+| `placed_cells(o)`                                                                                         | `isa` calls it on flags that no flag word encodes, so it is defined for every `o`. A compile-time check pins it to the declared `PLACED_CELLS` on every placement a flag names.                             |
 
-Where Rust code relies on a property of the declaration, a compile-time check
-states it. The checks are in `layout.rs`, `bus.rs`, `keccak.rs` and
-`bytecode.rs`.
+The verifier checks these properties at compile time in `layout.rs`, `bus.rs`,
+`keccak.rs`, `bytecode.rs` and `lib.rs`.
 
 - The declared lane count, `KECCAK_DEPTH` and slot count agree with the Keccak
   permutation in `hash.rs`, and `q_keccak` has a power of two of slots.
@@ -252,6 +283,9 @@ states it. The checks are in `layout.rs`, `bus.rs`, `keccak.rs` and
 - The stack opens at most `MAX_STACKED_CLAIMS` claims. The bound counts shared
   boundary columns, committed and slotted table columns, one opening per
   permutation, the public limbs and the out-of-domain evaluation.
+- The ISA calls `keccak_flags_are_valid` with a single word. Each program
+  condition on that table must read only the declared flag operand. The wrapper
+  delegates to the same validator used for complete instructions.
 - Past the opcode, a coordinate of a table's bytecode tuple is a constant or a
   bare column, so that an operand slot of the program is one column.
 - A shared column named in a boundary has that boundary's rows, and the
@@ -271,18 +305,21 @@ passes its offset directly to the reference opener.
 Its SET table permutes the immediate on a separate carrier. The table declares
 all output lanes, but its memory tuple takes only the first two, followed by the
 low half of the first input lane. The test builds the witness by hand in
-`cpu/forged.rs`. The pinned executor implements ordinary SET and cannot supply
-states for this second permutation.
+`cpu/forged.rs`. The pinned executor implements ordinary SET and supplies states
+for KECCAK alone. The
+[executor test](../leanvm/two_carriers/crates/lean_vm_core/src/cpu/tests.rs)
+gives SET the correct result in memory and checks that witness construction
+still refuses the missing second state trace.
 
 ## What the in-guest verifier reads
 
 The recursion guest, `leanvm/reference/guests/lean_ethereum.py`, verifies a
-proof of the machine inside the machine. It is the reference's source, compiled
-unmodified, and it holds no table. The `aggregation` crate substitutes 188 named
-constants into it before compiling (`placeholders.rs`), and 76 of them state the
-machine's layout. All 76 are computed from `verifier::layout` and from the
-prover's `layout_of`, which reads `verifier::layout` too, so they come from the
-declaration.
+proof of the machine inside the machine. The build uses the pinned Python file
+as a template. The `aggregation` crate renders machine constants, then
+substitutes 188 named constants (`placeholders.rs`) and compiles the result. Of
+those constants, 76 describe the machine's layout. All 76 are computed from
+`verifier::layout` and from the prover's `layout_of`, which reads
+`verifier::layout` too, so they come from the declaration.
 
 | Guest constants                                                                                                                                                                                                                                                                                                               | What they state                                                                             | Declared by                                                                                |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
@@ -299,9 +336,31 @@ The other 112 belong to the proof system (the opening's tables for every stack
 size, the Keccak reduction's embedding and round constants, the field's bases),
 to the statement, and to the signature and data-availability schemes.
 
-The guest also writes seven of the machine's numbers as literals. It cannot be
-edited, so `leanvm/crates/conformance/tests/guest_literals.rs` compares each
-with the declaration.
+The guest interprets these arrays using the same conventions as the host. For
+example, a log size is a source plus an adjustment. Source 0 starts at zero,
+source 1 at the log size of memory, and source `2 + t` at the log height of
+table `t`. A fixed size can therefore use source 0 and put its whole value in
+the adjustment. The push and pull lists start with the boundaries in declaration
+order, followed by each table's blocks. The count list has only table blocks.
+The guest reads the three lists in push, pull, count order.
+
+The coordinate codes in `aggregation/src/claim_pool.rs` are 0 for a constant, 1
+for a column, 2 for a scaled column, 3 for the row index, 4 for a public
+coordinate, 5 for a product and 6 for a sum. The guest uses a separate array of
+terms for a sum. These numbers specify how the guest decodes the data. The
+declaration determines which coordinates occur.
+
+The claim point codes in `aggregation/src/placeholders.rs` select the bus point
+(0), the table point (1), the public input (2), a slot of the committed Keccak
+states (3) or a virtual Keccak word (4). The public claims follow the table
+claims. The Keccak reduction also fixes the size of a pack, so the guest's
+`KECCAK_PACK_LOG` is the log of `verifier::keccak::PACK`. These choices belong
+to the proof protocol. A table cannot choose its own encoding of a claim point
+or its own packing for the same reduction.
+
+`leanvm/crates/aggregation/render.rs` replaces seven decimal assignments in the
+template. The build checks that each assignment occurs exactly once and has a
+decimal value. The line numbers below refer to the template at `9c35d83`.
 
 | Line | Literal                | Declared as                                              |
 | ---: | ---------------------- | -------------------------------------------------------- |
@@ -317,10 +376,15 @@ The guest is also a program, and its own hashes call KECCAK. There it spells the
 instruction's geometry in four expressions: a streamed value starts at byte
 `42 + 20 * i` of cells of 16 bytes, a placed write covers `2 + place // 14`
 cells, a block's capacity starts at cell 9, and a stream advances 17 lanes a
-block. The same test file compares each with `VALUE_AT`, `VALUE_BYTES`,
-`CELL_BYTES`, `PLACED_CELLS`, `KECCAK_READS` and `RATE_LANES`. These are found
-by reading the first 540 lines and by searching the rest for the machine's
-numbers, not by a proof that no other exists.
+block. The renderer derives the expressions from `VALUE_AT`, `VALUE_BYTES`,
+`CELL_BYTES`, `PLACED_CELLS`, `KECCAK_READS` and `RATE_LANES`. For placed writes
+it finds the first byte offset where the cell count increases and checks the
+division against every declared placement.
+
+The renderer checks the number of occurrences of each expression. Tests compare
+the entire generated source with the pin, vary the inputs to the renderer and
+reject missing or duplicate expressions. This covers the identified literals. An
+unrelated expression added elsewhere in the guest would still need review.
 
 Two commands show the dependence, neither of which proves anything.
 
