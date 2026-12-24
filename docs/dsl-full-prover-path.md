@@ -197,6 +197,48 @@ runs part of the transcript internally.
 draws and `profiled_vm_proof_is_accepted_by_the_native_stwo_verifier` checks
 interoperability.
 
+## Consumer literals and names
+
+The following groups distinguish values computed from declarations from
+independently specified encodings. Tests that pin a protocol vector deliberately
+contain literal expected values.
+
+- **Runner.** `range_check_20::Table::LOG_SIZE` bounds both segment budgets.
+  `cycle_budget_stops_at_the_commit_clock_limit` and
+  `row_budget_stops_at_the_commit_clock_limit` check them. CPU decode, memory
+  shifts and register indices implement RV32. `air::WORD_BYTES` and
+  `air::word_base` supply address alignment for ELF loading, memory tracing and
+  public claims. `output_word_range` supplies both output collection and
+  commitment filtering. `output_covers_exactly_the_touched_words` covers partial
+  and empty ranges.
+- **Prover and SDK.** Program binding computes the expected address sequence
+  from the program layout independently of the runner's reported words.
+  `an_execution_fills_the_output_buffer` compares them. The SDK extracts bytes
+  from serialized little-endian words, including unaligned slices.
+  `test_extract_output_payload_bytes_handles_unaligned_output_start` checks the
+  byte offsets. The SDK cycle budget is a caller policy.
+- **Continuation and statements.** Adjacent pairs in continuation are execution
+  order. The binary fold tests above compare the statement rules. Canonical
+  statement fields have wire offsets because the decoder consumes flat words.
+  `every_statement_word_has_one_fixed_circuit_input` checks their circuit map.
+  The child sum uses the registry descriptor and `statement_word_tuple`.
+  `child_public_statement_sum_matches_native_terms` compares the two
+  evaluations.
+- **Recursion schedules.** Fixed column names identify preprocessing entries.
+  The statement and transcript reader lists name the consumers that determine
+  multiplicity. `statement_words_are_read_by_the_declared_tables` and
+  `exported_words_are_read_by_the_declared_tables` compare the lists to actual
+  reads. `each_statement_scope_keeps_its_readers` and
+  `each_absorbed_value_keeps_its_readers` pin the intended consumers.
+- **Channel and arithmetic.** The draw width comes from the permutation rate,
+  secure limbs from `SECURE_WORD_COUNT` and nonce limbs from the integer
+  encoding. The operation header encodes the tag, sequence, step tag, arity and
+  four step arguments. `trusted_layout_matches_the_recording_backend` and
+  `typed_transcript_matches_its_conformance_digest` check layout and order. The
+  detached program's `poseidon2` label identifies its sole diagnostic context.
+  The component comes directly from the permutation constructor.
+  `detached_poseidon2_program_has_frozen_dimensions` pins its geometry.
+
 ## Decisions from the prover DSL study
 
 The [felt compiler](felt-air-compiler.md), [recursive verifier](recursion.md)
