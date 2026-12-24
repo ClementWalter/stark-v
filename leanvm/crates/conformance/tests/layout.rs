@@ -5,6 +5,20 @@ use rstest::rstest;
 
 type Word = [u64; 3];
 
+#[test]
+fn public_input_lines_follow_the_guests_claim_order() {
+    use reference_verifier::layout::{MEMORY_0, MEMORY_1, MEMORY_2};
+
+    // Distinct limbs detect both swapped words and swapped columns.
+    let lines = verifier::layout::public_input_lines([[11, 12], [21, 22]]);
+    assert_eq!(lines, [(MEMORY_0, [11, 21]), (MEMORY_1, [12, 22]), (MEMORY_2, [0, 0])]);
+}
+
+#[test]
+fn public_input_challenge_varies_the_low_address_bit() {
+    assert_eq!(verifier::layout::PUBLIC_AXIS, 0);
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Coordinate {
     terms: Vec<(Vec<usize>, Word)>,

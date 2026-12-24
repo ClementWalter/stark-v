@@ -134,13 +134,79 @@ pub struct Permute {
     pub input: Ident,
 }
 
+/// A selection of bits in a scalar program operand.
+pub struct Selection {
+    pub column: Ident,
+    pub bits: Expr,
+}
+
+impl Parse for Selection {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        Ok(Self {
+            column: input.parse()?,
+            bits: bracketed_expr(input)?,
+        })
+    }
+}
+
+/// `program ones(a[0], b[1..4]) in 0..=1;`
+pub struct Condition {
+    pub selections: Vec<Selection>,
+    pub min: u32,
+    pub max: u32,
+}
+
+impl Parse for Condition {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        expect_keyword(input, "ones")?;
+        let bits;
+        parenthesized!(bits in input);
+        let selections = bits.parse_terminated(Selection::parse, Token![,])?;
+        input.parse::<Token![in]>()?;
+        let min = integer(input)?;
+        input.parse::<Token![..=]>()?;
+        let max = integer(input)?;
+        input.parse::<Token![;]>()?;
+        Ok(Self {
+            selections: selections.into_iter().collect(),
+            min,
+            max,
+        })
+    }
+}
+
 /// Tables sharing one body, told apart by the static `opcode`.
 pub struct TableGroup {
     pub heads: Vec<TableHead>,
     pub min_log_rows: Option<Expr>,
     pub columns: Vec<ColumnItem>,
     pub permute: Option<Permute>,
+    pub conditions: Vec<Condition>,
     pub body: Vec<BusStmt>,
+}
+
+/// The public words occupy a range of cells of one shared column array.
+pub struct PublicInput {
+    pub memory: Ident,
+    pub cells: Expr,
+    pub limbs: Vec<Ident>,
+}
+
+impl Parse for PublicInput {
+    fn parse(input: ParseStream) -> syn::Result<Self> {
+        let memory = input.parse()?;
+        let cells = bracketed_expr(input)?;
+        input.parse::<Token![=]>()?;
+        let content;
+        bracketed!(content in input);
+        let limbs = content.parse_terminated(Ident::parse, Token![,])?;
+        input.parse::<Token![;]>()?;
+        Ok(Self {
+            memory,
+            cells,
+            limbs: limbs.into_iter().collect(),
+        })
+    }
 }
 
 pub struct Machine {
@@ -150,6 +216,7 @@ pub struct Machine {
     pub constraint_separator: u32,
     pub constants: Vec<(Ident, Expr)>,
     pub shared: Vec<SharedColumn>,
+    pub public_input: Option<PublicInput>,
     pub boundaries: Vec<Boundary>,
     pub functions: Vec<Function<Access>>,
     pub tables: Vec<TableGroup>,
@@ -431,12 +498,17 @@ impl Parse for TableGroup {
                 columns.push(declarations.parse()?);
             }
         }
+        let mut conditions = Vec::new();
+        while eat_keyword(&content, "program")? {
+            conditions.push(content.parse()?);
+        }
         let (body, _) = parse_block(&content, false)?;
         Ok(TableGroup {
             heads,
             min_log_rows,
             columns,
             permute,
+            conditions,
             body,
         })
     }
@@ -453,6 +525,7 @@ impl Parse for Machine {
             constraint_separator: 0,
             constants: Vec::new(),
             shared: Vec::new(),
+            public_input: None,
             boundaries: Vec::new(),
             functions: Vec::new(),
             tables: Vec::new(),
@@ -488,6 +561,10 @@ impl Parse for Machine {
                 while !content.is_empty() {
                     machine.shared.push(content.parse()?);
                 }
+            } else if eat_keyword(input, "public_input")? {
+                if machine.public_input.replace(input.parse()?).is_some() {
+                    return Err(input.error("only one public input opening is supported"));
+                }
             } else if eat_keyword(input, "boundary")? {
                 let extent = input.parse()?;
                 let content;
@@ -498,7 +575,7 @@ impl Parse for Machine {
                 machine.tables.push(input.parse()?);
             } else {
                 return Err(input.error(
-                    "expected `relation`, `constraints`, `const`, `shared`, `boundary`, `inline fn` or `table`",
+                    "expected `relation`, `constraints`, `const`, `shared`, `public_input`, `boundary`, `inline fn` or `table`",
                 ));
             }
         }

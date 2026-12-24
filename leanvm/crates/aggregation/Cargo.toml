@@ -1,0 +1,39 @@
+[package]
+name = "aggregation"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[dependencies]
+isa.workspace = true
+verifier.workspace = true
+keccak256.workspace = true
+fiat_shamir_prover.workspace = true
+zkdsl_compiler.workspace = true
+claims.workspace = true
+lean_xmss.workspace = true
+lean_sphincs.workspace = true
+lean_da.workspace = true
+# The protocol's structure (bus blocks, stacking, the stacked bytecode), from the prover.
+lean_vm_core.workspace = true
+# The prover, in the fastest CPU tier the build holds.
+dispatch.workspace = true
+pcs.workspace = true
+primitives.workspace = true
+rand = { workspace = true, optional = true }
+tracing.workspace = true
+
+[features]
+# `signers_cache`: cached benchmark signers, for tests and the CLI.
+signers-cache = ["dep:rand"]
+
+[dev-dependencies]
+rstest.workspace = true
+rand.workspace = true
+
+[build-dependencies]
+verifier.workspace = true

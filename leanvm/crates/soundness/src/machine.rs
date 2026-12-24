@@ -149,12 +149,6 @@ impl Machine {
         columns
     }
 
-    /// The states the `KECCAK` rows permute.
-    pub fn keccak_inputs(&self) -> Vec<[u64; 25]> {
-        let input = |row: &Vec<E>| std::array::from_fn(|lane| row[KECCAK_IN + lane].c0);
-        self.rows[OP_KECCAK].iter().map(input).collect()
-    }
-
     /// Write what [`exit`] reads in frame `fp`.
     pub fn set_exit(&mut self, fp: usize) {
         self.memory[fp + 100] = E::ONE;
@@ -349,7 +343,7 @@ impl Machine {
                 Extent::One => 1,
                 Extent::Memory => self.memory.len(),
                 Extent::Bytecode => self.ops.len(),
-                Extent::Keccak => panic!("no boundary runs over the KECCAK rows"),
+                Extent::Table(_) => panic!("no boundary runs over a table's rows"),
             };
             for i in 0..rows {
                 flush(self.boundary_tuple(&columns, push, i), 1);

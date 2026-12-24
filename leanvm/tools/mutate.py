@@ -57,12 +57,25 @@ MACHINE = f"{VERIFIER}/machine.rs"
 LAYOUT = f"{VERIFIER}/layout.rs"
 BYTECODE = f"{VERIFIER}/bytecode.rs"
 BUS = f"{VERIFIER}/bus.rs"
+REDUCTION = f"{VERIFIER}/keccak.rs"
 PROTOCOL = f"{VERIFIER}/lib.rs"
 PROVER = "leanvm/crates/lean_vm_core/src/cpu/mod.rs"
+# The workspace of the machine whose SET permutes too: the copy holds its own files.
+SECOND = "leanvm/two_carriers"
 
 # Each package's test targets and filter, so the reference's own tests stay out.
-TARGETS = {"soundness": ["--tests"], "lean_vm_core": ["--lib"]}
-FILTERS = {"soundness": [], "lean_vm_core": ["cpu::forged::"]}
+TARGETS = {
+    "soundness": ["--tests"],
+    "lean_vm_core": ["--lib"],
+    "two_carriers": ["--lib"],
+}
+FILTERS = {
+    "soundness": [],
+    "lean_vm_core": ["cpu::forged::"],
+    "two_carriers": ["cpu::forged::"],
+}
+# Where a package's tests run, and its name there.
+WORKSPACES = {"two_carriers": (SECOND, "lean_vm_core")}
 # Rules whose removal rejects honest runs and lets no forgery in.
 HONEST_ONLY = {
     f"boundary.{array}.{part}"
@@ -266,27 +279,22 @@ def fetches() -> Iterator[Mutation]:
             operands = list(table.fetch)
             operands[i] = table.only(table.fetch[neighbor], table.fetch[i])
             fetched = table.edit(fetch, f"bytecode(pc, tag, {', '.join(operands)}")
+            if table.fetch[i] in {"f_pc", "f_fp", "F"}:
+                # The program still checks the original operand. Change only the row's bus tuple.
+                fetched = Edit(
+                    LAYOUT,
+                    "tuple.iter().map(|&form| Form::declared(form)).collect()",
+                    "let mut forms: Vec<_> = tuple.iter().map(|&form| Form::declared(form)).collect();"
+                    f"if declared.opcode == {table.opcode} && tuple[0][0].coefficient == machine::separator::BYTECODE {{"
+                    f"forms[{4 + i}] = forms[{4 + neighbor}].clone(); }} forms",
+                )
             yield Mutation(
                 f"bytecode.{table.name}.operand_{i}",
-                (fetched, *fixed_slot(table.fetch[i])),
+                (fetched,),
                 case("bytecode::a_keccak_with", table.cases[i])
                 if table is KECCAK
                 else case("bytecode::a_row_with", f"{table.name}_{table.cases[i]}"),
             )
-
-
-def fixed_slot(operand: str) -> tuple[Edit, ...]:
-    """The slots the program's check would look up wrong in the mutated tuple, as
-    literals: it takes the first slot that holds a flag's column."""
-    f_pc = Edit(BYTECODE, "slot_of(OP_DEREF, machine::deref::F_PC)", "7")
-    f_fp = Edit(BYTECODE, "slot_of(OP_DEREF, machine::deref::F_FP)", "8")
-    # `f_fp, f_fp` holds no `f_pc`, and its first `f_fp` is the other flag's slot.
-    slots = {
-        "f_pc": (f_pc, f_fp),
-        "f_fp": (f_fp,),
-        "F": (Edit(BYTECODE, "slot_of(OP_KECCAK, KECCAK_FLAG_COL)", "14"),),
-    }
-    return slots.get(operand, ())
 
 
 def cells() -> Iterator[Mutation]:
@@ -508,22 +516,9 @@ def products() -> Iterator[Mutation]:
 def words() -> Iterator[Mutation]:
     """The ties between the virtual words and the permutation, dropped on both sides of the reduction."""
     for index in range(36 + 27):
-        weights = (
-            "let weights = powers(transcript.sample(), OUTPUT_WORDS + INPUT_WORDS);"
-        )
-        proved = "let weights = primitives::field::powers(ps.sample(), OUTPUT_WORDS + INPUT_WORDS);"
-        edits = (
-            Edit(
-                PROTOCOL,
-                weights,
-                weights.replace("let ", "let mut ") + f" weights[{index}] = E::ZERO;",
-            ),
-            Edit(
-                PROVER,
-                proved,
-                proved.replace("let ", "let mut ") + f" weights[{index}] = F192::ZERO;",
-            ),
-        )
+        batched = "add_word(weights, WINDOWS.get(table, w), scale);"
+        dropped = f"let scale = if table == OP_KECCAK && w == {index} {{ E::ZERO }} else {{ scale }};"
+        edits = (Edit(REDUCTION, batched, f"{dropped} {batched}"),)
         word = index - 36
         if index < 36:
             name, owner = (
@@ -620,32 +615,37 @@ def programs() -> Iterator[Mutation]:
     """What makes a bytecode a program: the gates and flags the tables take as bits."""
     flags, slot = "keccak_flags_no_mode_has", "a_slot_no_instruction_fills"
     unused = "None | Some([]) => slot(s) == 0"
-    for part, old, new, owner in (
-        ("modes", "&& modes == 1", "", case(flags, "state_and_two")),
+    for part, condition, owner in (
+        (
+            "modes",
+            "F[KECCAK_FLAG_STATE..KECCAK_FLAGS]) in 1..=1",
+            case(flags, "state_and_two"),
+        ),
         (
             "out_odd",
-            "&& !(flag(KECCAK_FLAG_OUT_ODD) && !flag(KECCAK_FLAG_STATE))",
-            "",
+            "F[KECCAK_FLAG_OUT_ODD], F[KECCAK_FLAG_TWO..KECCAK_FLAGS]) in 0..=1",
             case(flags, "odd_output_of_two"),
         ),
         (
             "val",
-            "&& !(flag(KECCAK_FLAG_VAL) && flag(KECCAK_FLAG_IN_ODD))",
-            "",
+            "F[KECCAK_FLAG_IN_ODD], F[KECCAK_FLAG_VAL]) in 0..=1",
             case(flags, "values_in_the_odd_layout"),
         ),
         (
             "high_bits",
-            "word >> KECCAK_FLAGS == 0",
-            "true",
-            case(flags, "first_bit_past_the_flags"),
+            "F[KECCAK_FLAGS..64]) in 0..=0",
+            case(flags, "state_and_a_bit_past_the_flags"),
         ),
         (
-            "deref",
-            "matches!((slot(DEREF_F_PC_SLOT), slot(DEREF_F_FP_SLOT)), (0, 0) | (1, 0) | (0, 1))",
-            "true",
-            "a_deref_of_two_modes",
+            "deref_high_bits",
+            "f_pc[1..64], f_fp[1..64]) in 0..=0",
+            case(slot, "deref(_fp)?_flag_that_is_no_bit"),
         ),
+        ("deref", "f_pc[0], f_fp[0]) in 0..=1", "a_deref_of_two_modes"),
+    ):
+        edit = Edit(MACHINE, f"program ones({condition};", "")
+        yield Mutation(f"program.{part}", (edit,), owner)
+    for part, old, new, owner in (
         (
             "leading_slots",
             "_ if s < FIRST_PROGRAM_SLOT => slot(s) == 0",
@@ -703,11 +703,11 @@ def protocol() -> Iterator[Mutation]:
         ),
     ):
         yield Mutation(f"protocol.{part}", (edit,), test, "lean_vm_core")
-    loop = "in [MEMORY_0, MEMORY_1, MEMORY_2].into_iter().zip(public_pairs) {"
+    loop = "in public_input_lines(words) {"
     bind = "claims.extend(bind_pi_claim(r_pi, public_input, l));"
     for i in range(3):
-        skip = f"{loop} if column == MEMORY_{i} {{ continue; }}"
-        kept = f"bind_pi_claim(r_pi, public_input, l).into_iter().filter(|c| c.col != MEMORY_{i})"
+        skip = f"{loop} if column == layout::MEMORY_{i} {{ continue; }}"
+        kept = f"bind_pi_claim(r_pi, public_input, l).into_iter().filter(|c| c.col != verifier::layout::MEMORY_{i})"
         edits = (
             Edit(PROTOCOL, loop, skip),
             Edit(PROVER, bind, f"claims.extend({kept});"),
@@ -718,9 +718,75 @@ def protocol() -> Iterator[Mutation]:
         yield Mutation(f"protocol.public_input_{i}", edits, owner, "lean_vm_core")
 
 
+def carriers() -> Iterator[Mutation]:
+    """What ties a second permuting table to its own shared column, dropped on both sides of the proof."""
+    source = {
+        name: path.replace("leanvm/crates", f"{SECOND}/crates")
+        for name, path in {
+            "words": REDUCTION,
+            "layout": LAYOUT,
+            "protocol": PROTOCOL,
+            "prover": PROVER,
+        }.items()
+    }
+
+    def second(rule: str, owner: str, *edits: tuple[str, str, str]) -> Mutation:
+        changed = tuple(Edit(source[name], old, new) for name, old, new in edits)
+        return Mutation(f"carrier.set.{rule}", changed, owner, "two_carriers")
+
+    batched = "add_word(weights, WINDOWS.get(table, w), scale);"
+    # SET declares the complete output followed by its one input word.
+    for index in range(26):
+        owner = (
+            at("forged::an_output_word", "word", index)
+            if index < 25
+            else "forged::an_input_word"
+        )
+        dropped = f"let scale = if table == crate::layout::OP_SET && w == {index} {{ E::ZERO }} else {{ scale }};"
+        yield second(
+            f"word_{index}", owner, ("words", batched, f"{dropped} {batched}")
+        )
+    located = "claims.iter().filter_map(|claim| claim.on_stack(&layout))"
+    skipped = "if column_kind(col) == Kind::Virtual {"
+    for column, name in (("PC", "first_spare"), ("O", "last_spare")):
+        local = f"layout::machine::set::{column}"
+        base = "layout::GLOBAL_COLUMN_BASES[layout::OP_SET]"
+        kept = located.replace(
+            ".iter()", f".iter().filter(|claim| claim.column != {base} + {local})"
+        )
+        either = f"if column_kind(col) == Kind::Virtual || col == GLOBAL_COLUMN_BASES[verifier::layout::OP_SET] + verifier::{local} {{"
+        yield second(
+            f"slot_{column.lower()}",
+            case("forged::a_slot_that_is_not", name),
+            ("protocol", located, kept),
+            ("prover", skipped, either),
+        )
+    carrier = "state_carrier(table).map(|carrier|"
+    yield second(
+        "reduction",
+        "forged::a_state_off_the_permutation",
+        (
+            "layout",
+            carrier,
+            carrier.replace(".map", ".filter(|_| table != OP_SET).map"),
+        ),
+    )
+    placed = "let carrier = layout.placements[reduction.carrier]"
+    yield second(
+        "slices",
+        "forged::slices_off_the_commitment",
+        (
+            "protocol",
+            placed,
+            f"if reduction.table == layout::OP_SET {{ continue; }} {placed}",
+        ),
+        ("prover", "claims: claims.collect()", "claims: claims.skip(1).collect()"),
+    )
+
+
 FAMILIES = (state, fetches, cells, stores, constraints, keccak, words, counts)
 FAMILIES += (masks, products, arrays)
-FAMILIES += (boundaries, programs, protocol)
+FAMILIES += (boundaries, programs, protocol, carriers)
 
 
 def paths(mutations: list[Mutation]) -> set[str]:
@@ -767,13 +833,16 @@ BUILD = {
 
 
 def cargo_test(root: Path, package: str, *arguments: str) -> tuple[int, str, str]:
+    workspace, name = WORKSPACES.get(package, ("leanvm", package))
     command = ["cargo", "test", "--release", "--locked", "--no-fail-fast"]
-    command += ["-p", package, *TARGETS[package], *arguments]
-    environment = os.environ | BUILD | {"CARGO_TARGET_DIR": str(root.parent / "target")}
+    command += ["-p", name, *TARGETS[package], *arguments]
+    # Both workspaces build a lean_vm_core test binary with different tests.
+    target = root.parent / "target" / Path(workspace).name
+    environment = os.environ | BUILD | {"CARGO_TARGET_DIR": str(target)}
     done = subprocess.run(
         command,
         check=False,
-        cwd=root / "leanvm",
+        cwd=root / workspace,
         env=environment,
         capture_output=True,
         text=True,
@@ -913,7 +982,7 @@ def mutate(
     done = resumed(report, sources)
     results = []
     # The rules that need no proof first.
-    for package in ("soundness", "lean_vm_core"):
+    for package in TARGETS:
         of_package = [m for m in selected if m.package == package]
         known = [m for m in of_package if fingerprint(m, sources) in done]
         results += [done[fingerprint(m, sources)] for m in known]

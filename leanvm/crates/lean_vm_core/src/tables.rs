@@ -6,11 +6,11 @@
 //! Copyright (c) 2026 leanEthereum (its LICENSE-MIT).
 //! Copyright 2026 Succinct Labs, Benedikt Bunz, and William Wang (its LICENSE-APACHE).
 
-use crate::cpu::{Cell, Op, from_scalar};
+use crate::cpu::{Cell, Op};
 use crate::leaf::Coord::{self, Col, Const, Prod, Scaled};
 use fill::{RUN, inverse_run, keccak_f_run};
 use primitives::field::F64;
-use verifier::layout::{Form, OP_KECCAK, TABLE_LOG_FLOORS, TABLE_WIDTHS, Table};
+use verifier::layout::{Form, KECCAK_MIN_STEPS_LOG, TABLE_WIDTHS, Table};
 
 mod fill;
 
@@ -22,8 +22,8 @@ verifier::machine!(binary_air_macros::define_binary_fill);
 /// The instruction tables, in opcode order: the order of `row_counts` and `taus` throughout `cpu`.
 pub const N_TABLES: usize = verifier::layout::N_TABLES;
 
-// The KECCAK table's least height is the Keccak reduction's block of steps.
-const _: () = assert!(crate::keccak::MIN_STEPS == 1 << TABLE_LOG_FLOORS[OP_KECCAK]);
+// The least height of a table that permutes is the Keccak reduction's block of steps.
+const _: () = assert!(crate::keccak::MIN_STEPS == 1 << KECCAK_MIN_STEPS_LOG);
 
 /// The fewest columns a step of the run takes, which bounds the steps a stack can hold.
 pub(crate) const MIN_COMMITTED_COLUMNS: usize = {

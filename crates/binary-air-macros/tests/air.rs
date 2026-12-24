@@ -1,7 +1,7 @@
 //! The data `define_binary_air!` emits for a machine small enough to check by
 //! hand, one language feature a case.
 
-use machine::{BOUNDARIES, Coordinate, Form, Kind, Source, TABLES, Term, Window};
+use machine::{BOUNDARIES, Coordinate, Extent, Form, Kind, SHARED, Source, TABLES, Term, Window};
 use rstest::rstest;
 
 mod machine {
@@ -80,6 +80,7 @@ const PC: usize = machine::hash::PC;
 const FLAGS: usize = machine::hash::FLAGS;
 const CNT: usize = machine::hash::CNT;
 const FLAG: usize = machine::hash::FLAG;
+const CARRIER: usize = machine::shared::CARRIER;
 
 #[rstest]
 #[case::separator(TABLES[0].push[0][0], vec![term(&[], 2)])]
@@ -102,8 +103,8 @@ fn a_coordinate_is(#[case] form: Form, #[case] expected: Vec<Term>) {
 }
 
 #[rstest]
-#[case::array_in_slots(3, "in_3", Kind::Slot(3), false)]
-#[case::riding(PC, "pc", Kind::Slot(25), false)]
+#[case::array_in_slots(3, "in_3", Kind::Slot { carrier: CARRIER, slot: 3 }, false)]
+#[case::riding(PC, "pc", Kind::Slot { carrier: CARRIER, slot: 25 }, false)]
 #[case::count(CNT + 1, "cnt_1", Kind::Committed, true)]
 #[case::word(FLAG, "flag_0", Kind::Virtual, false)]
 fn a_column_is(#[case] index: usize, #[case] name: &str, #[case] kind: Kind, #[case] count: bool) {
@@ -141,6 +142,13 @@ fn a_word_keeps_its_windows() {
 fn a_boundary_holds(#[case] boundary: usize, #[case] slot: usize, #[case] coordinate: Coordinate) {
     let boundary = BOUNDARIES[boundary];
     assert!(boundary.push[slot] == coordinate || boundary.pull[slot] == coordinate);
+}
+
+#[rstest]
+#[case::an_array(machine::shared::MEM, Extent::Memory)]
+#[case::a_table(CARRIER, Extent::Table(machine::hash::OPCODE))]
+fn a_shared_column_spans(#[case] column: usize, #[case] extent: Extent) {
+    assert_eq!(SHARED[column].extent, extent);
 }
 
 #[test]

@@ -98,9 +98,23 @@ pub const TAG: &[u8] = b"leanvm-v1";
 
 // The columns no instruction table owns. They come first in the global column numbering, the tables after.
 pub const NUM_GLOBAL_COLUMNS: usize = machine::N_SHARED;
-pub const MEMORY_0: usize = machine::shared::MEM;
-pub const MEMORY_1: usize = MEMORY_0 + 1;
-pub const MEMORY_2: usize = MEMORY_0 + 2;
+pub const MEMORY_0: usize = machine::PUBLIC_LIMBS[0].0;
+pub const MEMORY_1: usize = machine::PUBLIC_LIMBS[1].0;
+pub const MEMORY_2: usize = machine::PUBLIC_LIMBS[2].0;
+// The executor fills the shared memory image the guest opens.
+const _: () = assert!(MEMORY_0 == machine::shared::MEM);
+
+/// The two public cells differ in the address bit sampled by the transcript.
+pub const PUBLIC_AXIS: usize = (machine::PUBLIC_CELLS[0] ^ machine::PUBLIC_CELLS[1]).trailing_zeros() as usize;
+
+/// Each claim opens a column on the line between the corresponding public limbs.
+pub fn public_input_lines(words: [[u64; 2]; 2]) -> [(usize, [u64; 2]); 3] {
+    machine::PUBLIC_LIMBS.map(|(column, source)| {
+        let line = words.map(|word| source.map_or(0, |index| word[index]));
+        (column, line)
+    })
+}
+
 pub const MEMORY_FINAL_COUNTERS: usize = machine::shared::MEM_FINAL;
 pub const BYTECODE_FINAL_COUNTERS: usize = machine::shared::BYTECODE_FINAL;
 pub const QKECCAK: usize = machine::shared::Q_KECCAK;
@@ -134,13 +148,13 @@ pub struct Layout<'a> {
     pub push: Vec<BusBlock>,
     pub pull: Vec<BusBlock>,
     pub count: Vec<BusBlock>,
-    /// Where each column sits, `None` for a column nothing commits: the `KECCAK` output and input words.
+    /// Where each column sits, `None` for a word, which nothing commits.
     pub placements: Vec<Option<Placement>>,
     pub stack_log: usize,
     /// The level-0 lanes the commitment encodes ([`committed_lanes`]).
     pub stack_lanes: usize,
     pub table_log_heights: Vec<usize>,
-    pub keccak: KeccakShape,
+    pub reductions: Vec<Reduction>,
 }
 
 pub fn gpow(index: u64) -> E {
@@ -362,62 +376,137 @@ const _: () = {
     assert!(machine::STATE_LANES as usize == STATE_LANES);
     assert!(QKECCAK_SLOTS == STATE_LANES * (ROUNDS / KECCAK_DEPTH));
     assert!(machine::SHARED[QKECCAK].slots == 1 << log2_ceil(QKECCAK_SLOTS as u64));
-    assert!(matches!(machine::SHARED[QKECCAK].extent, Extent::Keccak));
 };
 
-/// The local KECCAK column riding spare slot `k`.
-pub const fn spare_local(k: usize) -> usize {
-    let columns = machine::TABLES[OP_KECCAK].columns;
-    let mut local = 0;
-    while local < columns.len() {
-        if let Kind::Slot(slot) = columns[local].kind
-            && slot == QKECCAK_SLOTS + k
-        {
-            return local;
-        }
-        local += 1;
-    }
-    panic!("no column rides this spare slot")
+/// A table whose words the Keccak reduction proves, and the shared column that commits the states it permutes.
+#[derive(Clone, Copy, Debug)]
+pub struct Reduction {
+    pub table: usize, // by opcode
+    pub carrier: usize,
+    pub shape: KeccakShape,
 }
-// Every spare slot carries a column: the stack holds no block of zeros there.
-const _: () = {
-    let mut k = 0;
-    while k < QKECCAK_SPARE {
-        spare_local(k);
-        k += 1;
+
+/// The shared column that commits the states table `table` permutes, if it permutes any: the one its first lane rides.
+pub(crate) const fn state_carrier(table: usize) -> Option<usize> {
+    let machine::Table { columns, permuted, .. } = machine::TABLES[table];
+    let Some(first) = permuted else { return None };
+    match columns[first].kind {
+        Kind::Slot { carrier, .. } => Some(carrier),
+        _ => panic!("a permuted lane rides a shared column"),
     }
+}
+
+// Each boundary column opens at most once. Public limbs and the OOD point open separately.
+const _: () = {
+    let mut claims = machine::PUBLIC_LIMBS.len() + 1;
+    let mut shared = 0;
+    while shared < machine::N_SHARED {
+        if !matches!(machine::SHARED[shared].extent, Extent::Table(_)) {
+            claims += 1;
+        }
+        shared += 1;
+    }
+    let mut table = 0;
+    while table < N_TABLES {
+        let machine::Table { columns, words, .. } = machine::TABLES[table];
+        // A single ring opening covers all the table's words.
+        if state_carrier(table).is_some() {
+            claims += 1;
+        }
+        let mut local = 0;
+        while local < columns.len() {
+            // Each slot has a single writer and the height of the table that fills it.
+            if let Kind::Slot { carrier, slot } = columns[local].kind {
+                assert!(matches!(machine::SHARED[carrier].extent, Extent::Table(owner) if owner == table));
+                assert!(slot < machine::SHARED[carrier].slots);
+                let mut prior = 0;
+                while prior < local {
+                    if let Kind::Slot {
+                        carrier: other,
+                        slot: index,
+                    } = columns[prior].kind
+                    {
+                        assert!(other != carrier || index != slot);
+                    }
+                    prior += 1;
+                }
+            }
+            if matches!(columns[local].kind, Kind::Virtual) {
+                assert!(state_carrier(table).is_some());
+                let mut w = 0;
+                while w < words.len() && words[w].column != local {
+                    w += 1;
+                }
+                assert!(w < words.len());
+            } else {
+                claims += 1;
+            }
+            local += 1;
+        }
+        table += 1;
+    }
+    assert!(claims <= crate::MAX_STACKED_CLAIMS);
 };
-// Only the KECCAK table rides `q_keccak` or holds words: the stack and the Keccak reduction know no other.
+// What the Keccak reduction proves words against is the first state its carrier commits, lane `l` in slot `l`, whatever
+// the declaration names. Its other states are the prover's, so no column rides them. It is sized for one shape.
 const _: () = {
     let mut table = 0;
     while table < N_TABLES {
-        let columns = machine::TABLES[table].columns;
-        let mut local = 0;
-        while local < columns.len() {
-            assert!(table == OP_KECCAK || matches!(columns[local].kind, Kind::Committed));
-            local += 1;
+        let machine::Table { columns, permuted, .. } = machine::TABLES[table];
+        if let (Some(states), Some(first)) = (state_carrier(table), permuted) {
+            assert!(machine::SHARED[states].slots == machine::SHARED[QKECCAK].slots);
+            assert!(TABLE_LOG_FLOORS[table] == KECCAK_MIN_STEPS_LOG);
+            let mut local = 0;
+            while local < columns.len() {
+                let is_lane = first <= local && local < first + STATE_LANES;
+                match columns[local].kind {
+                    Kind::Slot { carrier, slot } if carrier == states => {
+                        assert!(if is_lane {
+                            slot == local - first
+                        } else {
+                            slot >= QKECCAK_SLOTS
+                        });
+                    }
+                    _ => assert!(!is_lane),
+                }
+                local += 1;
+            }
+        } else {
+            // Nothing else ties a word to what it is made of.
+            assert!(machine::TABLES[table].words.is_empty());
         }
-        assert!(table == OP_KECCAK || machine::TABLES[table].permuted.is_none());
         table += 1;
     }
 };
-// The state KECCAK permutes is the first one `q_keccak` commits, lane `l` in slot `l`: the Keccak reduction proves
-// the output words against those slots, whatever the declaration names.
+// The reference's crates read KECCAK's lanes and its carrier by these names.
 const _: () = {
     assert!(matches!(machine::TABLES[OP_KECCAK].permuted, Some(KECCAK_IN)));
-    let columns = machine::TABLES[OP_KECCAK].columns;
-    let mut lane = 0;
-    while lane < STATE_LANES {
-        assert!(matches!(columns[KECCAK_IN + lane].kind, Kind::Slot(slot) if slot == lane));
-        lane += 1;
-    }
+    assert!(matches!(state_carrier(OP_KECCAK), Some(QKECCAK)));
 };
 
+/// The Keccak reductions of a proof whose tables have these log heights, in the tables' order.
+pub fn reductions(table_log_heights: &[usize]) -> Vec<Reduction> {
+    let reduction = |(table, &log_steps): (usize, &usize)| {
+        let shape = KeccakShape {
+            log_steps,
+            depth: KECCAK_DEPTH,
+        };
+        state_carrier(table).map(|carrier| Reduction { table, carrier, shape })
+    };
+    table_log_heights.iter().enumerate().filter_map(reduction).collect()
+}
+
+/// Where the values of the global column `column` live: a block of its own in the stack, a slot of a shared column's
+/// block, or nowhere, a Keccak reduction taking on its claims.
+pub fn column_kind(column: usize) -> Kind {
+    let owner = GLOBAL_COLUMN_BASES.iter().rposition(|&base| base <= column);
+    owner.map_or(Kind::Committed, |table| {
+        machine::TABLES[table].columns[column - GLOBAL_COLUMN_BASES[table]].kind
+    })
+}
+
 /// The slot of `q_keccak` the global column `column` IS, if it is one: an input lane (slot = lane), or one of the
-/// KECCAK table's own columns riding a slot past the committed states. The layers weigh none of those spare slots, and
-/// the input-word claim weighs only the three holding `F`, `part_b` and `part_a` (`keccak::FLAG_SLOT`,
-/// `keccak::PART_B_SLOT`, `keccak::PART_A_SLOT`), each exactly its column. So the stack carries those columns there
-/// rather than a block of zeros and a block of its own.
+/// KECCAK table's own columns riding a slot past the committed states.
 pub fn qkeccak_slot(column: usize) -> Option<usize> {
     match keccak_column(column)? {
         KeccakColumn::Slot(slot) => Some(slot),
@@ -428,11 +517,9 @@ pub fn qkeccak_slot(column: usize) -> Option<usize> {
 /// A KECCAK column with no block of its own in the stack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeccakColumn {
-    /// A column whose words are `q_keccak`'s slot `s`, so a claim on it is a claim on that slot: an input lane
-    /// (slot = lane), or one of the columns riding the spare slots ([`qkeccak_slot`]).
+    /// A column whose words are `q_keccak`'s slot `s`, so a claim on it is a claim on that slot.
     Slot(usize),
-    /// A column with no words in the commitment: an output word or an input word, whose claims the Keccak reduction
-    /// takes on.
+    /// An output word or an input word, whose claims the Keccak reduction takes on.
     Virtual,
 }
 
@@ -442,21 +529,15 @@ impl KeccakColumn {
     }
 }
 
-/// The global column `column` as a KECCAK column with no block of its own in the stack, if it is one: the columns
-/// `stacked_blocks` leaves out.
+/// [`column_kind`] for the reference's crates, which know the KECCAK table's columns only.
 pub fn keccak_column(column: usize) -> Option<KeccakColumn> {
-    let local = column.checked_sub(GLOBAL_COLUMN_BASES[OP_KECCAK])?;
-    match machine::TABLES[OP_KECCAK].columns.get(local)?.kind {
-        Kind::Slot(slot) => Some(KeccakColumn::Slot(slot)),
+    if !(GLOBAL_COLUMN_BASES[OP_KECCAK]..GLOBAL_COLUMN_BASES[OP_KECCAK] + TABLE_WIDTHS[OP_KECCAK]).contains(&column) {
+        return None;
+    }
+    match column_kind(column) {
+        Kind::Slot { slot, .. } => Some(KeccakColumn::Slot(slot)),
         Kind::Virtual => Some(KeccakColumn::Virtual),
         Kind::Committed => None,
-    }
-}
-
-fn keccak_shape(table_log_heights: &[usize]) -> KeccakShape {
-    KeccakShape {
-        log_steps: table_log_heights[OP_KECCAK],
-        depth: KECCAK_DEPTH,
     }
 }
 
@@ -498,7 +579,7 @@ fn extent_source(extent: Extent, log_bytecode: usize) -> (usize, usize) {
         Extent::One => (0, 0),
         Extent::Memory => (1, 0),
         Extent::Bytecode => (0, log_bytecode),
-        Extent::Keccak => (2 + OP_KECCAK, 0),
+        Extent::Table(table) => (2 + table, 0),
     }
 }
 
@@ -506,7 +587,7 @@ fn extent_source(extent: Extent, log_bytecode: usize) -> (usize, usize) {
 const _: () = {
     let mut boundary = 0;
     while boundary < machine::BOUNDARIES.len() {
-        assert!(!matches!(machine::BOUNDARIES[boundary].extent, Extent::Keccak));
+        assert!(!matches!(machine::BOUNDARIES[boundary].extent, Extent::Table(_)));
         boundary += 1;
     }
 };
@@ -549,11 +630,15 @@ fn column_kappas(log_memory: usize, log_bytecode: usize, table_log_heights: &[us
     kappas
 }
 
-/// The columns with a block of their own in the stack, out of `columns`. A column q_keccak carries gets none: it is
-/// one of its slots, 2^height words, whether an input lane or a KECCAK column riding a spare slot (`qkeccak_slot`). An
-/// output word and an input word are not committed at all, nothing ever opening them.
+/// Whether the global column `column` has a block of its own in the stack. One riding a shared column is 2^height words
+/// of that column's block, and a word is not committed at all, nothing ever opening it.
+fn is_stacked(column: usize) -> bool {
+    column_kind(column) == Kind::Committed
+}
+
+/// The columns with a block of their own in the stack, out of `columns`.
 fn stacked_blocks(columns: usize) -> Vec<usize> {
-    (0..columns).filter(|&column| keccak_column(column).is_none()).collect()
+    (0..columns).filter(|&column| is_stacked(column)).collect()
 }
 
 /// The stack of columns of these log sizes: each stacked column's offset, its log size, floored at the PCS minimum,
@@ -578,7 +663,7 @@ pub fn committed_lanes(placed: u64, stack_log: usize) -> usize {
 }
 
 /// Each column's place in the stack at the announced sizes, `None` for a column with no block of its own
-/// ([`keccak_column`]), with the stack's log size and the lanes its commitment encodes: `build_layout`'s stack.
+/// ([`column_kind`]), with the stack's log size and the lanes its commitment encodes: `build_layout`'s stack.
 pub fn stacked_placements(
     log_memory: usize,
     log_bytecode: usize,
@@ -595,13 +680,13 @@ pub fn stacked_placements(
 /// Each column's log size as a source and an offset, for the recursion guest's in-circuit certification of the
 /// stack's size: `Some((source, adj))` is `kappa = value(source) + adj`, where source 0 is the constant 0 (the
 /// bytecode's count column takes `adj = log_bytecode`), source 1 is `log_memory`, and source `2 + t` is table `t`'s
-/// log height. `None` marks a column with no block of its own ([`keccak_column`]). It evaluates to `column_kappas` on
+/// log height. `None` marks a column with no block of its own ([`column_kind`]). It evaluates to `column_kappas` on
 /// the stacked columns (`column_kappa_sources_are_the_stack`).
 pub fn column_kappa_sources(log_bytecode: usize) -> Vec<Option<(usize, usize)>> {
     let shared = (0..NUM_GLOBAL_COLUMNS).map(|column| shared_source(column, log_bytecode));
     let tables = (0..N_TABLES).flat_map(|table| std::iter::repeat_n((2 + table, 0), TABLE_WIDTHS[table]));
     (shared.chain(tables).enumerate())
-        .map(|(column, source)| keccak_column(column).is_none().then_some(source))
+        .map(|(column, source)| is_stacked(column).then_some(source))
         .collect()
 }
 
@@ -649,13 +734,14 @@ pub fn build_layout<'a>(
     let tables = tables();
     let [push, pull, count] = table_bus_blocks(&tables, &table_log_heights, table_rows);
 
-    let keccak = keccak_shape(&table_log_heights);
+    let reductions = reductions(&table_log_heights);
     let kappas = column_kappas(log_memory, log_bytecode, &table_log_heights);
     let (offsets, stack_log, stack_lanes) = stack(&kappas);
     let placement = |(column, &kappa): (usize, &usize)| {
-        let index = match qkeccak_slot(column) {
-            Some(slot) => offsets[&QKECCAK] + ((slot as u64) << kappa),
-            None => *offsets.get(&column)?,
+        let index = match column_kind(column) {
+            Kind::Committed => offsets[&column],
+            Kind::Slot { carrier, slot } => offsets[&carrier] + ((slot as u64) << kappa),
+            Kind::Virtual => return None,
         };
         Some(Placement {
             variables: kappa,
@@ -675,7 +761,7 @@ pub fn build_layout<'a>(
         stack_log,
         stack_lanes,
         table_log_heights,
-        keccak,
+        reductions,
     })
 }
 
@@ -759,7 +845,7 @@ mod tests {
         let actual: Vec<_> = placements.iter().map(|p| p.map(|p| p.variables)).collect();
         let expected: Vec<_> = sources.iter().map(|s| s.map(|(i, adj)| values[i] + adj)).collect();
         let skipped: Vec<_> = placements.iter().map(Option::is_none).collect();
-        let special: Vec<_> = (0..N_COLUMNS).map(|i| keccak_column(i).is_some()).collect();
+        let special: Vec<_> = (0..N_COLUMNS).map(|i| !is_stacked(i)).collect();
         assert_eq!((actual, skipped), (expected, special));
     }
 

@@ -21,8 +21,11 @@ pub type Tuple = Vec<Form>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Committed,
-    /// Carried by this slot of a shared column.
-    Slot(usize),
+    /// Carried by slot `slot` of the shared column of global index `carrier`.
+    Slot {
+        carrier: usize,
+        slot: usize,
+    },
     Virtual,
 }
 
@@ -70,6 +73,13 @@ const PERMUTATION: &str = "keccak_f";
 /// The lanes it takes and gives.
 pub const PERMUTED: usize = 25;
 
+/// Masks are disjoint within each operand, so each bit contributes once.
+pub struct Condition {
+    pub bits: Vec<(usize, u64)>,
+    pub min: u32,
+    pub max: u32,
+}
+
 pub struct Table {
     pub name: Ident,
     pub opcode: usize,
@@ -80,6 +90,7 @@ pub struct Table {
     /// The declared columns, in order.
     pub fills: Vec<Fill>,
     pub permute: Option<Permute>,
+    pub conditions: Vec<Condition>,
     pub push: Vec<Tuple>,
     pub pull: Vec<Tuple>,
 }
@@ -106,12 +117,18 @@ pub struct Boundary {
     pub pull: Vec<Coordinate>,
 }
 
+pub struct PublicInput {
+    pub cells: [usize; 2],
+    pub limbs: Vec<(usize, Option<usize>)>,
+}
+
 pub struct Machine {
     pub bus_width: usize,
     pub constants: Vec<(Ident, Value)>,
     /// Each relation's separator, the constraints' last.
     pub separators: Vec<(Ident, u64)>,
     pub shared: Vec<SharedColumn>,
+    pub public_input: Option<PublicInput>,
     pub boundaries: Vec<Boundary>,
     pub tables: Vec<Table>,
 }
@@ -219,6 +236,7 @@ fn bind_names(scope: &mut Scope, names: &[Ident], value: Value) -> syn::Result<(
 struct Globals<'a> {
     bus_width: usize,
     relations: &'a [Relation],
+    program: Option<&'a Relation>,
     constraint_separator: u64,
     functions: Functions,
     scope: Scope,
@@ -290,6 +308,7 @@ pub fn lower(machine: &ast::Machine) -> syn::Result<Machine> {
     let mut globals = Globals {
         bus_width: machine.bus_width,
         relations: &machine.relations,
+        program: None,
         constraint_separator: field::generator_power(machine.constraint_separator),
         functions: HashMap::new(),
         scope: Scope::from([(
@@ -326,11 +345,31 @@ pub fn lower(machine: &ast::Machine) -> syn::Result<Machine> {
     }
 
     let shared = lower_shared(machine, &globals)?;
-    let boundaries = machine
+    let public_input = machine
+        .public_input
+        .as_ref()
+        .map(|input| lower_public_input(input, &shared, &globals))
+        .transpose()?;
+    let boundaries: Vec<_> = machine
         .boundaries
         .iter()
         .map(|boundary| lower_boundary(boundary, &shared, &globals))
         .collect::<syn::Result<_>>()?;
+    for boundary in &boundaries {
+        if boundary.push.contains(&Coordinate::Program) {
+            let relation = machine
+                .relations
+                .iter()
+                .find(|relation| {
+                    boundary.push[0]
+                        == Coordinate::Constant(field::generator_power(relation.separator))
+                })
+                .expect("a lowered boundary names a declared relation");
+            if globals.program.replace(relation).is_some() {
+                return error(&boundary.extent, "only one boundary carries the program");
+            }
+        }
+    }
 
     let mut tables = Vec::new();
     for group in &machine.tables {
@@ -350,8 +389,63 @@ pub fn lower(machine: &ast::Machine) -> syn::Result<Machine> {
             .map(|(name, exponent)| (name, field::generator_power(exponent)))
             .collect(),
         shared,
+        public_input,
         boundaries,
         tables,
+    })
+}
+
+/// The recursive guest opens two adjacent words, with the low bit varying.
+fn lower_public_input(
+    input: &ast::PublicInput,
+    shared: &[SharedColumn],
+    globals: &Globals,
+) -> syn::Result<PublicInput> {
+    let Some(column) = shared.iter().find(|column| column.name == input.memory) else {
+        return error(&input.memory, "expected a shared memory column");
+    };
+    if column.extent != "memory" || column.slots != 1 || column.size != Some(3) {
+        return error(
+            &input.memory,
+            "the public input needs three single-slot memory limbs",
+        );
+    }
+    let Expr::Range(range) = &input.cells else {
+        return error(&input.cells, "expected a half-open range of public cells");
+    };
+    let (Some(start), Some(end), syn::RangeLimits::HalfOpen(_)) =
+        (&range.start, &range.end, &range.limits)
+    else {
+        return error(range, "expected a half-open range of public cells");
+    };
+    let (start, end) = (globals.natural(start)?, globals.natural(end)?);
+    if (start, end) != (0, 2) {
+        return error(range, "the guest opens public cells 0..2");
+    }
+    let limbs = input
+        .limbs
+        .iter()
+        .enumerate()
+        .map(|(i, name)| {
+            let source = match name.to_string().as_str() {
+                "low" => Some(0),
+                "high" => Some(1),
+                "zero" => None,
+                _ => return error(name, "expected low, high or zero"),
+            };
+            Ok((column.first + i, source))
+        })
+        .collect::<syn::Result<Vec<_>>>()?;
+    if !limbs
+        .iter()
+        .map(|&(_, source)| source)
+        .eq([Some(0), Some(1), None])
+    {
+        return error(&input.memory, "the guest expects [low, high, zero]");
+    }
+    Ok(PublicInput {
+        cells: [start, end - 1],
+        limbs,
     })
 }
 
@@ -687,8 +781,8 @@ fn lower_table(
     }
     let mut slots = HashSet::new();
     for column in &lowerer.columns {
-        if let Kind::Slot(slot) = column.kind
-            && !slots.insert(slot)
+        if let Kind::Slot { carrier, slot } = column.kind
+            && !slots.insert((carrier, slot))
         {
             return error(&head.name, format!("two columns ride slot {slot}"));
         }
@@ -729,6 +823,11 @@ fn lower_table(
         lowerer.pull.push((name, [vec![separator], zeros].concat()));
     }
     check_table(head, &lowerer)?;
+    let conditions = group
+        .conditions
+        .iter()
+        .map(|rule| condition(rule, head, &fills, &lowerer))
+        .collect::<syn::Result<_>>()?;
     let tuples = |side: Vec<(Ident, Tuple)>| side.into_iter().map(|(_, tuple)| tuple).collect();
     Ok(Table {
         name: head.name.clone(),
@@ -742,8 +841,86 @@ fn lower_table(
         columns: lowerer.columns,
         fills,
         permute,
+        conditions,
         push: tuples(lowerer.push),
         pull: tuples(lowerer.pull),
+    })
+}
+
+/// The bytecode fetch fixes the slot of each operand before any row executes.
+fn condition(
+    rule: &ast::Condition,
+    head: &TableHead,
+    fills: &[Fill],
+    table: &Lowerer,
+) -> syn::Result<Condition> {
+    let Some(program) = table.globals.program else {
+        return error(
+            &head.name,
+            "a program condition needs a boundary carrying `program`",
+        );
+    };
+    let mut fetches = table.pull.iter().filter(|(name, _)| *name == program.name);
+    let (Some((_, tuple)), None) = (fetches.next(), fetches.next()) else {
+        return error(
+            &head.name,
+            "a program condition needs exactly one bytecode fetch",
+        );
+    };
+    let mut masks = std::collections::BTreeMap::<usize, u64>::new();
+    for selection in &rule.selections {
+        let name = &selection.column;
+        let Some(fill) = fills.iter().find(|f| f.name == *name && f.size.is_none()) else {
+            return error(name, "expected a scalar column");
+        };
+        // The operand tail follows the separator and the relation's named fields.
+        let mut slots = tuple
+            .iter()
+            .enumerate()
+            .skip(1 + program.fields.len())
+            .filter(|(_, form)| form.as_column() == Some(fill.first));
+        let (Some((slot, _)), None) = (slots.next(), slots.next()) else {
+            return error(name, "expected one bare operand of the bytecode fetch");
+        };
+        let natural = |expr| table.globals.natural(expr);
+        let (start, end) = match &selection.bits {
+            Expr::Range(range) => {
+                let (Some(start), Some(end), syn::RangeLimits::HalfOpen(_)) =
+                    (&range.start, &range.end, &range.limits)
+                else {
+                    return error(range, "expected a half-open bit range");
+                };
+                (natural(start)?, natural(end)?)
+            }
+            bit => {
+                let index = natural(bit)?;
+                (index, index.saturating_add(1))
+            }
+        };
+        if start >= end || end > 64 {
+            return error(
+                &selection.bits,
+                "expected a nonempty selection within bits 0..64",
+            );
+        }
+        let selected = (u64::MAX >> (64 - end)) & (u64::MAX << start);
+        let mask = masks.entry(slot).or_default();
+        if *mask & selected != 0 {
+            return error(name, "a program condition counts a bit twice");
+        }
+        *mask |= selected;
+    }
+    let width: u32 = masks.values().map(|mask| mask.count_ones()).sum();
+    if rule.min > rule.max || rule.max > width || (rule.min == 0 && rule.max == width) {
+        return error(
+            &head.name,
+            "expected a nontrivial range of possible bit counts",
+        );
+    }
+    Ok(Condition {
+        bits: masks.into_iter().collect(),
+        min: rule.min,
+        max: rule.max,
     })
 }
 
@@ -795,15 +972,6 @@ fn carrier_of<'a>(
     if carrier.extent != head.name {
         return error(name, format!("`{name}` is not over `{}`", head.name));
     }
-    // `Kind::Slot` does not name the carrier.
-    if shared
-        .iter()
-        .filter(|column| column.extent == head.name)
-        .count()
-        > 1
-    {
-        return error(name, format!("two shared columns are over `{}`", head.name));
-    }
     Ok(carrier)
 }
 
@@ -824,11 +992,16 @@ impl Lowerer<'_> {
             .map(|size| self.globals.natural(size))
             .transpose()?;
         let len = size.unwrap_or(1);
-        if let Some((carrier, start)) = slot
-            && start + len > carrier_of(head, carrier, shared)?.slots
-        {
-            return error(&column.name, format!("`{carrier}` has too few slots"));
-        }
+        let riding = match slot {
+            Some((name, start)) => {
+                let carrier = carrier_of(head, name, shared)?;
+                if start + len > carrier.slots {
+                    return error(&column.name, format!("`{name}` has too few slots"));
+                }
+                Some((carrier.first, start))
+            }
+            None => None,
+        };
         let name = column.name.unraw().to_string();
         let is_virtual = matches!(column.source, ColumnSource::Virtual(_));
         for offset in 0..len {
@@ -837,9 +1010,12 @@ impl Lowerer<'_> {
                     Some(_) => format!("{name}_{offset}"),
                     None => name.clone(),
                 },
-                kind: match slot {
+                kind: match riding {
                     _ if is_virtual => Kind::Virtual,
-                    Some((_, start)) => Kind::Slot(start + offset),
+                    Some((carrier, start)) => Kind::Slot {
+                        carrier,
+                        slot: start + offset,
+                    },
                     None => Kind::Committed,
                 },
                 count: column.count,
@@ -952,6 +1128,46 @@ mod tests {
     const STEP: &str = "emit state(g * pc); consume state(pc);";
 
     #[rstest]
+    #[case::supported("mem[0..2] = [low, high, zero]", "accepted")]
+    #[case::unknown("absent[0..2] = [low, high, zero]", "shared memory column")]
+    #[case::other_extent("words[0..2] = [low, high, zero]", "single-slot memory limbs")]
+    #[case::width("pair[0..2] = [low, high, zero]", "single-slot memory limbs")]
+    #[case::other_cells("mem[1..3] = [low, high, zero]", "cells 0..2")]
+    #[case::reordered("mem[0..2] = [high, low, zero]", "guest expects")]
+    #[case::missing_zero("mem[0..2] = [low, high]", "guest expects")]
+    #[case::duplicate("mem[0..2] = [low, low, zero]", "guest expects")]
+    fn public_input_binding(#[case] binding: &str, #[case] expected: &str) {
+        let source = machine(&format!(
+            "shared {{ mem: [3] over memory; pair: [2] over memory; words: [3] over bytecode; }}
+             public_input {binding};"
+        ));
+        assert!(message(&source).contains(expected));
+    }
+
+    #[rstest]
+    #[case::address("pc[0]", "0..=0", "one bare operand")]
+    #[case::count("c[0]", "0..=0", "one bare operand")]
+    #[case::missing("other[0]", "0..=0", "scalar column")]
+    #[case::empty("a[2..2]", "0..=0", "nonempty selection")]
+    #[case::past_word("a[64]", "0..=0", "nonempty selection")]
+    #[case::overlap("a[1..3], a[2]", "0..=1", "counts a bit twice")]
+    #[case::impossible("a[0]", "2..=2", "nontrivial range")]
+    #[case::reversed("a[0]", "1..=0", "nontrivial range")]
+    #[case::tautology("a[0]", "0..=1", "nontrivial range")]
+    #[case::top_bit("a[63]", "1..=1", "accepted")]
+    fn program_condition(#[case] bits: &str, #[case] bounds: &str, #[case] expected: &str) {
+        let source = format!(
+            "bus 8; relation code(pc, count, opcode, ..) = 2; constraints = 3;
+             boundary bytecode {{ emit code(index, 1, program); consume code(index, 1, program); }}
+             table t = 0 from trace.t as Op::T {{ .. }} {{
+                 columns {{ pc = p; c: count = p; a = p; }}
+                 program ones({bits}) in {bounds}; access(c) code(pc, tag, a);
+             }}"
+        );
+        assert!(message(&source).contains(expected));
+    }
+
+    #[rstest]
     #[case::degree("pc = p; a = p;", "constrain a * a * pc;", "degree at most 2")]
     #[case::degree_in_a_function("pc = p; a = p;", "constrain double(a) * pc;", "degree at most 2")]
     #[case::integer("pc = p;", "constrain pc + 2;", "2 is not a field constant")]
@@ -1052,11 +1268,6 @@ mod tests {
     }
 
     #[rstest]
-    #[case::two_carriers(
-        "shared { states over t; others over t; }
-         table t = 0 from trace.t as Op::T { .. } { columns { pc in others[0] = p; } }",
-        "two shared columns are over `t`"
-    )]
     #[case::other_boundary(
         "shared { x over bytecode; } boundary memory { emit state(x); consume state(1); }",
         "`x` is not declared"
@@ -1146,6 +1357,22 @@ mod tests {
                 consume state(pc);
             }";
         assert_ne!(message(source), "accepted");
+    }
+
+    #[test]
+    fn a_table_rides_two_shared_columns() {
+        let source = "bus 8; relation state(pc) = 0; constraints = 3;
+            shared { states over t; others over t; }
+            table t = 0 from trace.t as Op::T { .. } {
+                columns { pc in states[0] = p; next in others[0] = p; }
+                emit state(next);
+                consume state(pc);
+            }";
+        let machine = syn::parse_str::<ast::Machine>(source).and_then(|machine| lower(&machine));
+        let kinds: Vec<Kind> = machine
+            .map(|machine| machine.tables[0].columns.iter().map(|c| c.kind).collect())
+            .unwrap_or_default();
+        assert_eq!(kinds, [0, 1].map(|carrier| Kind::Slot { carrier, slot: 0 }));
     }
 
     #[test]

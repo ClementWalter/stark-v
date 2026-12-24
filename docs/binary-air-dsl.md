@@ -93,6 +93,45 @@ table jump = 4 from trace.jump as Op::Jump { oc, od, of } {
 - Every coordinate is a polynomial of degree at most 2 in the table's columns. A
   higher degree is a compile error.
 
+## Conditions on a program
+
+Write program conditions immediately after the table's `columns` block, before
+the first row statement. For example, DEREF uses two one-bit operands to select
+at most one mode.
+
+```text
+program ones(f_pc[1..64], f_fp[1..64]) in 0..=0;
+program ones(f_pc[0], f_fp[0]) in 0..=1;
+```
+
+The verifier counts the selected one bits of each instruction when it admits the
+program. The bounds on the total are inclusive. Bit zero is the low bit. `a[i]`
+selects one bit and `a[i..j]` selects bits from `i` up to but excluding `j`.
+Indices can use declared integer constants.
+
+The boundary carrying `program` identifies the relation. The table must fetch it
+exactly once. Each selected name must be a scalar column occurring once as a
+bare operand after the relation's named fields. The compiler rejects empty or
+overlapping selections, bits outside a 64-bit word, reversed or impossible
+bounds and conditions that accept every word. Separate conditions may use the
+same bit. All must hold.
+
+## Public input
+
+```text
+public_input mem[0..2] = [low, high, zero];
+```
+
+The two public words occupy cells 0 and 1 of the shared memory array `mem`. Each
+word supplies its low and high 64-bit limbs. The last limb must be zero. The
+prover and verifier read the column numbers, limb sources and cell addresses
+from the declaration. They open all three columns at the same challenge on the
+address bit that differs between the two cells.
+
+The recursive guest fixes this opening. A second binding, a different cell range
+or limb order, or an array without three single-slot memory columns is a compile
+error.
+
 ## Columns
 
 | Form                            | Meaning                                   |
@@ -109,8 +148,9 @@ table jump = 4 from trace.jump as Op::Jump { oc, od, of } {
 | `virtual name = bits(..);`      | not committed, a word of other bits       |
 | `virtual name: [N] = \|k\| ..;` | `N` words                                 |
 
-The carrier extends over the riding table, and is the only shared column that
-does.
+The carrier extends over the riding table. A table may ride several carriers,
+and the emitted kind names the one: `Kind::Slot { carrier, slot }`. An extent
+that names a table is emitted as `Extent::Table(opcode)`.
 
 A column written `name;` lies in a slot that something else fills, and
 `permute`, `inverse` and `bits` cannot read it.
@@ -127,6 +167,14 @@ only permutation: the proof system reduces no other. A virtual word is a sum of
 fill and its padding value come from that expression. `<<` binds looser than
 `+`, so parenthesize it: `bits(..) + (bits(..) << 48)`. The table's body can
 name `output` too, inside `word(..)`.
+
+The leanVM verifier requires a whole virtual word for each output lane of every
+permuting table. For example,
+`virtual out: [STATE_LANES] = |w| bits(output[w], 0..64);` covers the state. Two
+partial words cannot stand in for one whole lane. A table may also declare
+narrower projections. Each window must fit in both its source and destination,
+and each input word must read slots of the carrier that holds this table's
+states.
 
 In a coordinate, `word(..)` names the column that carries exactly these bits: a
 virtual word, or the source itself for `0..64`. A word no column carries is a

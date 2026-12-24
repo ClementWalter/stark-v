@@ -11,6 +11,7 @@ use syn::{Expr, ItemConst, ItemFn, ItemImpl, Macro};
 const PIN: &str = "9c35d8392099d4938c52b251a8bbc575d64e11db";
 
 const PACKAGES: &[(&str, &str)] = &[
+    ("aggregation", "crates/aggregation"),
     ("verifier", "crates/verifier"),
     ("lean_vm_core", "crates/prover/lean_vm_core"),
 ];
@@ -20,6 +21,7 @@ const CONFORMANCE: &str = "crates/conformance/Cargo.toml";
 // Every exception to the one-to-one mapping to the pinned source needs a reason.
 const MACHINE: &str = "verifier/src/machine.rs";
 const OWNERS: &[(&str, &str)] = &[
+    ("aggregation/src/guest.rs", "Compile the rendered guest source"),
     (MACHINE, "Forward one machine declaration to both backends"),
     ("verifier/src/layout.rs", "Declare tables and derive protocol layout"),
     ("verifier/src/bus.rs", "Evaluate declared boundary tuples"),
@@ -28,6 +30,18 @@ const OWNERS: &[(&str, &str)] = &[
         "Derive instruction slots from the declared bytecode fetches",
     ),
     ("verifier/src/keccak.rs", "Derive virtual words from the declaration"),
+    (
+        "verifier/src/ring_switch.rs",
+        "Switch every declared carrier's opening by one map",
+    ),
+    (
+        "verifier/src/lib.rs",
+        "Reduce the declared words and bind the declared public cells",
+    ),
+    (
+        "lean_vm_core/src/cpu/tests.rs",
+        "Exercise the pinned executor with its own declaration",
+    ),
     ("lean_vm_core/src/tables.rs", "Fill the declared columns"),
     (
         "lean_vm_core/src/cpu/mod.rs",
@@ -40,6 +54,10 @@ const OWNERS: &[(&str, &str)] = &[
     (
         "lean_vm_core/src/cpu/forged.rs",
         "Test verifier rejection of invalid inputs in a test-only CPU module",
+    ),
+    (
+        "lean_vm_core/src/cpu/forged/proof.rs",
+        "Prove a claimed execution of any declared machine, in that test module",
     ),
     (
         "lean_vm_core/src/cpu/layout.rs",
@@ -178,7 +196,7 @@ impl<'ast> Visit<'ast> for Inspection {
     }
 
     fn visit_item_mod(&mut self, item: &'ast syn::ItemMod) {
-        if item.ident == "forged"
+        if (item.ident == "forged" || item.ident == "tests")
             && !item.attrs.iter().any(|attr| {
                 attr.path().is_ident("cfg") && attr.parse_args::<syn::Ident>().is_ok_and(|flag| flag == "test")
             })
@@ -290,8 +308,10 @@ impl<'ast> Visit<'ast> for Inspection {
     }
 
     fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
-        if matches!(item.ident.to_string().as_str(), "INPUT_WINDOWS" | "OUTPUT_WINDOWS")
-            && !matches!(&*item.expr, Expr::Call(call)
+        if matches!(
+            item.ident.to_string().as_str(),
+            "WINDOWS" | "INPUT_WINDOWS" | "OUTPUT_WINDOWS"
+        ) && !matches!(&*item.expr, Expr::Call(call)
                 if matches!(&*call.func, Expr::Path(p) if path_is(&p.path, "WordWindows", "declared")))
         {
             self.violations.push(format!("handwritten window table {}", item.ident));
@@ -417,6 +437,7 @@ fn one_declaration_owns_the_air() {
 #[case::slot("fn code() { slot(3); }")]
 #[case::suffix("fn code() { zero_from(7); }")]
 #[case::window("static INPUT_WINDOWS: [usize; 1] = [4];")]
+#[case::all_windows("static WINDOWS: [usize; 1] = [4];")]
 #[case::names("const SET_COLUMNS: &[&str] = &[\"o\"];")]
 #[case::product("const TOWER_LANES: [usize; 2] = [0, 1];")]
 #[case::helper("impl Flushes { fn state_step() {} }")]
@@ -505,7 +526,7 @@ fn dependency_errors(
                 if !dev_allowed || section != "dev-dependencies" {
                     errors.push(format!("reference dependency {alias} in {section}"));
                 }
-            } else if matches!(package, "verifier" | "lean_vm_core")
+            } else if PACKAGES.iter().any(|&(local, _)| package == local)
                 && base.join(path).canonicalize().ok() != Some(root().join("crates").join(package))
             {
                 errors.push(format!("nonlocal AIR dependency {alias} in {section}"));

@@ -1,0 +1,43 @@
+# leanVM with a second table on a shared column of its own, for the tests of that machine alone. The crates are the ones
+# of leanvm/crates, file by file, but for the declaration and the forged proofs. A workspace apart, since a build holds
+# one `verifier`.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+
+[workspace.lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(leanvm_tier)"] }
+
+[workspace.dependencies]
+lean_vm_core = { path = "crates/lean_vm_core" }
+soundness = { path = "crates/soundness" }
+verifier = { path = "crates/verifier" }
+
+# The K/E backend of the AIR language, which compiles the machine's declaration.
+binary-air-macros = { path = "../../crates/binary-air-macros" }
+
+# The reference's crates, with `verifier` and `lean_vm_core` replaced by ours (see the patch below).
+fiat_shamir_prover = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+isa = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+keccak256 = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+keccak_gkr = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+parallel = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+pcs = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+primitives = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+zkdsl_compiler = { git = "https://github.com/leanEthereum/leanVM", rev = "9c35d8392099d4938c52b251a8bbc575d64e11db" }
+
+rand = { version = "0.9", features = ["small_rng"] }
+rstest = "0.26.1"
+tracing = "0.1.26"
+
+[patch."https://github.com/leanEthereum/leanVM"]
+lean_vm_core = { path = "crates/lean_vm_core" }
+verifier = { path = "crates/verifier" }
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

@@ -95,7 +95,10 @@ fn generated_column_roles() {
                     let global = pinned::GLOBAL_COLUMN_BASES[table.opcode] + i;
                     let kind = match pinned::keccak_column(global) {
                         None => Kind::Committed,
-                        Some(pinned::KeccakColumn::Slot(slot)) => Kind::Slot(slot),
+                        Some(pinned::KeccakColumn::Slot(slot)) => Kind::Slot {
+                            carrier: pinned::QKECCAK,
+                            slot,
+                        },
                         Some(pinned::KeccakColumn::Virtual) => Kind::Virtual,
                     };
                     (name.as_str(), name.starts_with("cnt"), kind)

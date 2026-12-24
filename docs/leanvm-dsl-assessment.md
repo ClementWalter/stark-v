@@ -1,6 +1,7 @@
 # Declaring Ethereum’s leanVM in stark-v
 
 <!-- cspell:ignore leanvm xmss sphincs leanda multilinear sumcheck arithmetization WHIR bytecode deref -->
+<!-- cspell:words mktemp pathlib -->
 
 The compatibility target is
 [leanVM at 9c35d83](https://github.com/leanEthereum/leanVM/tree/9c35d8392099d4938c52b251a8bbc575d64e11db).
@@ -145,9 +146,10 @@ with two reads that can name the same cell.
 
 The [mutation driver](../leanvm/tools/mutate.py) removes one rule at a time in a
 scratch copy. It runs the tests assigned to that rule and records how their
-verdict changes. The campaign covered **408 rules**. The tests caught 404
-removals through adversarial cases. Four more broke honest execution only. No
-removal in the campaign went undetected.
+verdict changes. The initial campaign covered **408 rules**. The tests caught
+404 removals through adversarial cases. Four more broke honest execution only.
+No removal in that campaign went undetected. These counts predate the
+declaration of program conditions and the second machine’s carrier checks.
 
 | Rules | What changed when the rule was removed                                                            |
 | ----: | ------------------------------------------------------------------------------------------------- |
@@ -160,11 +162,24 @@ The four error changes were for `protocol.gkr_layer`, `protocol.rows`,
 detects a problem. They do not establish that removing the first check alone
 would allow an invalid proof.
 
-The merged results contain 397 outcomes from `4d08db4` and 11 from `4fdd96d`.
-The latter changed the tests and mutation driver. The first pass caught 336 of
-355 removals. The team corrected the tests or edits for the other 19, splitting
-nine of them into 58 finer rules before rerunning the affected cases. The final
-count includes each resulting rule once.
+The merged results contain 397 outcomes from scratch revision `4d08db4` and 11
+from scratch revision `4fdd96d`. The latter changed the tests and mutation
+driver. The first pass caught 336 of 355 removals. The team corrected the tests
+or edits for the other 19, splitting nine of them into 58 finer rules before
+rerunning the affected cases. The final count includes each resulting rule once.
+
+### 2026-12-24 · removal results
+
+The [release campaign](roadmap.md#rule-removal-campaign) tested the machine at
+`b3c9afd60` and used the corrected driver at `98794d075` for the carrier rerun.
+The reports cover each of the **439 rules** in `--list` exactly once. All
+records share the same source digest. No removal went undetected.
+
+| Rules | Effect of removal                                                                |
+| ----: | -------------------------------------------------------------------------------- |
+|   431 | An assigned test accepted a forgery.                                             |
+|     4 | An assigned test detected a change in the rejection error.                       |
+|     4 | Only honest execution failed, for the memory and bytecode seed and final blocks. |
 
 ### Coverage limits
 
@@ -214,6 +229,10 @@ directly and reports SHA-256 digests for auditing.
 
 ### Small-case results
 
+The 2026-12-24 run at `b3c9afd60` reproduced the cycle and proof sizes below.
+The [evidence log](roadmap.md#leanvm-release-checks--2026-12-24) records the
+commands.
+
 Both builds produced identical bytecode, public inputs, claims and proofs in
 three runs per side. Each verifier accepted the other build’s proofs. The
 compiled guest matched across all 67,108,864 bytes and all 188 substituted
@@ -246,10 +265,11 @@ allowed. The test excludes local and Git packages.
 
 ### README-size measurements
 
-At `2e34065`, each build ran five times per case with four threads on the same
-host at the [reference benchmark sizes](../leanvm/reference/README.md). The
-bytecode, public input, claims and proof bytes matched in every case. Each
-verifier accepted the other build’s proofs.
+At scratch revision `2e34065`, each build ran five times per case with four
+threads on the same host at the
+[reference benchmark sizes](../leanvm/reference/README.md). The bytecode, public
+input, claims and proof bytes matched in every case. Each verifier accepted the
+other build’s proofs.
 
 The paired columns give the reference first and the declared machine second.
 Times are median seconds. Peak RSS is the median process peak in whole MiB,
@@ -268,6 +288,28 @@ individual rounds**. Values above one mean the candidate took longer.
 Every range crosses 1.0. Even the largest median difference, 6.5% longer for
 recursion, changed direction between rounds. These measurements show no
 difference beyond noise. Five rounds cannot rule out small differences.
+
+#### 2026-12-24 · `b3c9afd60`
+
+The benchmark VM ran Ubuntu 24.04.5 LTS on a 2.20 GHz Intel Xeon with four vCPUs
+(two cores, two threads per core) and 16,369,256 KiB of RAM. The benchmark ran
+with four threads and five rounds, alternating which build ran first. The table
+uses the same units and order as above. Compare ratios within a run because the
+two runs used different hosts. The bytecode, public inputs, claims and proofs
+matched byte for byte, and both verifiers accepted each other's proofs. All
+cycle counts and proof sizes agree with `2e34065`.
+
+| Case                                | VM cycles | Proof bytes |        Time (s) | Time ratio | Round range | Peak RSS (MiB) |
+| ----------------------------------- | --------: | ----------: | --------------: | ---------: | ----------: | -------------: |
+| 1,300 XMSS                          | 1,101,742 |     256,368 | 12.319 / 12.230 |      0.993 | 0.934–1.033 |  4,610 / 4,606 |
+| 500 SPHINCS                         | 2,173,178 |     370,384 | 22.222 / 22.282 |      1.003 | 0.980–1.202 |  7,139 / 7,136 |
+| 32 LeanDA blobs                     | 2,568,776 |     348,944 | 10.735 / 11.158 |      1.039 | 0.962–1.632 |  5,689 / 5,687 |
+| Second 1,300 XMSS leaf              | 1,101,822 |     258,160 | 12.120 / 12.108 |      0.999 | 0.982–1.028 |  4,610 / 4,609 |
+| Two XMSS proofs aggregated into one |   458,796 |     327,528 |   1.942 / 1.954 |      1.006 | 1.001–1.122 |  1,057 / 1,050 |
+
+LeanDA showed the largest difference between medians. Its third round had a
+ratio of 1.632. Recursion took longer in all five pairs despite a ratio of
+medians of 1.006. The controls below measure variation on the same VM.
 
 ### LeanDA control
 
@@ -299,6 +341,19 @@ runs with matching versions did not reproduce it. They cannot distinguish the
 effect of dependency versions from run-to-run variation in that earlier
 comparison.
 
+#### LeanDA on 2026-12-24 · `b3c9afd60`
+
+The control measured ten rounds at 32 blobs and four threads. The first
+reference median was 10.749 s.
+
+| Compared with the first reference | Median seconds | Median ratio | Ratio range | Slower rounds |
+| --------------------------------- | -------------: | -----------: | ----------: | ------------: |
+| Same reference binary             |         10.742 |        0.999 | 0.610–1.032 |       3 of 10 |
+| Declared machine                  |         10.776 |        1.002 | 0.787–1.048 |       6 of 10 |
+
+The control did not reproduce the size of the LeanDA timing difference in the
+five-round run. The same binary also varied substantially between runs.
+
 ### Recursion control
 
 The recursion over two leaves of 1,300 XMSS signatures was timed the same way
@@ -306,6 +361,21 @@ for 20 rounds, by calling the two drivers directly. The repeated reference had a
 median ratio of 0.991 (0.830–1.205) and was slower in 8 rounds. The declared
 machine had 0.995 (0.818–1.051) and was slower in 7. The 6.5% in the table above
 is therefore run-to-run variation.
+
+#### Recursion on 2026-12-24 · `b3c9afd60`
+
+The control used the same reference children for all three builds, with 1,300
+XMSS signatures per child. Over 20 rounds the first reference median was 1.948
+s.
+
+| Compared with the first reference | Median seconds | Median ratio | Ratio range | Slower rounds |
+| --------------------------------- | -------------: | -----------: | ----------: | ------------: |
+| Same reference binary             |          1.951 |        0.998 | 0.857–1.063 |       8 of 20 |
+| Declared machine                  |          1.944 |        0.997 | 0.859–1.127 |       9 of 20 |
+
+The five-round pattern did not persist. Both controls put the declared machine's
+median ratio close to that of two runs of the reference. These measurements show
+no consistent slowdown on this VM.
 
 ### Reproduce the comparison
 
@@ -391,29 +461,91 @@ to show its size separately. A declaration inside either measured crate is
 already included in the candidate total. Generated Rust expansions, upstream
 protocol dependencies and the benchmark driver are outside the comparison.
 
-At `2e34065`, the counter found **1,016 removed and 852 added lines** across the
-verifier and prover core relative to `9c35d83`, a net reduction of 164. The 330
-lines of `machine.rs` are included in the candidate sources. The reusable binary
-backend measured 2,530 lines and the shared syntax crate 337 lines. Those two
-figures describe the size of the crates and include code shared with other
-machines. They do not measure the net change across the whole repository.
+At scratch revision `2e34065`, the counter found **1,016 removed and 852 added
+lines** across the verifier and prover core relative to `9c35d83`, a net
+reduction of 164. The 330 lines of `machine.rs` are included in the candidate
+sources. The reusable binary backend measured 2,530 lines and the shared syntax
+crate 337 lines. Those two figures describe the size of the crates and include
+code shared with other machines. They do not measure the net change across the
+whole repository.
 
 ```sh
 uv run leanvm/conformance/source_count.py --extra leanvm/crates/verifier/src/machine.rs --extra crates/binary-air-macros/src --extra crates/air-syntax/src
 ```
 
-## Open work
+## Upstream comparison
+
+The reference stays at `9c35d83`. On 2026-12-24, upstream `main` pointed to
+`521e2b25005600713d485a0fa9e89d8db240baec`. In a separate upstream checkout,
+`git diff 9c35d83 521e2b25 -- '*.rs'` showed four changes to tracing. LeanDA and
+the CPU prover enter spans explicitly so the build can omit the tracing
+attribute macro. The other changes affect dependency configuration, tier
+generation and lockfiles.
+`git diff --exit-code 9c35d83 521e2b25 -- guests crates/aggregation crates/isa`
+exited successfully. The guest and instruction encoding have the same sources at
+both revisions.
+
+On `950bfc08b`, the comparison built the candidate at the pin and compared it
+with a reference built from upstream main. The guest and small proof comparisons
+passed. The driver checked the upstream revision in a scratch copy. The
+candidate kept its pinned dependencies throughout.
+
+The commands below start in `leanvm/`.
+
+```sh
+cargo build --release --locked -p leanvm-conformance
+root=$(mktemp -d)
+git -C .. archive HEAD | tar -x -C "$root"
+git init -q "$root/leanvm/reference"
+git -C "$root/leanvm/reference" fetch --quiet --depth=1 https://github.com/leanEthereum/leanVM 521e2b25005600713d485a0fa9e89d8db240baec
+git -C "$root/leanvm/reference" checkout --detach FETCH_HEAD
+git -C "$root/leanvm/reference" rev-parse HEAD
+candidate="$PWD/target/release/leanvm-conformance"
+cd "$root/leanvm"
+uv run --no-project python -c 'from pathlib import Path; p=Path("conformance/compare.py"); p.write_text(p.read_text().replace("9c35d8392099d4938c52b251a8bbc575d64e11db","521e2b25005600713d485a0fa9e89d8db240baec"))'
+uv run --script conformance/compare.py build-reference
+uv run --script conformance/compare.py guest target/guest --candidate "$candidate"
+uv run --script conformance/compare.py run target/small --candidate "$candidate"
+```
+
+### Testing a possible pin update
+
+On 2026-12-24, a scratch run tested **both builds** at `521e2b25` in a scratch
+copy of `948d3ed77`. It changed the reference checkout and substituted the full
+revision in the two workspace manifests and lockfiles, `conformance/compare.py`
+and `crates/conformance/tests/owners.rs`. The repository still pins `9c35d83`.
+
+The following checks passed from the scratch `leanvm/` directory. The guest had
+the
+[same digest and constants](roadmap.md#lvm-004-guest-against-the-pin--2026-12-24)
+as the pinned run. All seven small proofs matched byte for byte and verified in
+both directions. The README-size benchmark remains a comparison with the pin.
+
+```sh
+cargo test --release --locked -p aggregation --test literals
+cargo test --release --locked -p conformance --test owners
+cargo test --release --locked -p conformance
+cargo test --release --locked --workspace
+cargo clippy --release --locked --workspace --all-targets -- -D warnings
+(cd two_carriers && cargo test --release --locked --workspace && cargo clippy --release --locked --workspace --all-targets -- -D warnings)
+cargo build --release --locked -p leanvm-conformance
+uv run --script conformance/compare.py build-reference
+uv run --script conformance/compare.py guest target/guest --candidate target/release/leanvm-conformance
+uv run --script conformance/compare.py run target/small --candidate target/release/leanvm-conformance
+```
+
+## Declaration and compatibility
 
 The [project roadmap](roadmap.md#leanvm-declared-in-the-air-language) tracks
 four leanVM entries.
 
-- **LVM-001** has local evidence for guest equality, sensitivity to changes in
-  the declaration and agreement of guest literals. It remains pending under the
-  ledger’s publication requirement.
-- **LVM-002** would move the DEREF and KECCAK flag restrictions into the
-  declaration. The native bytecode validator currently checks them in Rust.
-- **LVM-003** would generalize shared storage and virtual word reductions to a
-  second table. Only KECCAK needs them in the pinned machine.
-- **LVM-004** would derive the guest’s remaining literals and layout
-  conventions. It needs a new compatibility target because changing the guest
-  would change the bytecode being compared.
+- **LVM-001** records guest equality, sensitivity to changes in the declaration
+  and agreement of guest literals in the roadmap’s evidence log.
+- **LVM-002** places the DEREF and KECCAK flag restrictions in the declaration.
+  The bytecode validator applies the resulting masks to each instruction.
+- **LVM-003** generalizes shared storage and virtual word reductions to other
+  tables. The test workspace `leanvm/two_carriers` declares a second one.
+- **LVM-004** renders the seven identified scalar assignments and four families
+  of hashing expressions before the guest compiler runs. The
+  [guest layout conventions](leanvm-machine.md#what-the-in-guest-verifier-reads)
+  fix the meaning of the arrays on both sides of the proof.

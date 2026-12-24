@@ -9,8 +9,8 @@ use syn::ext::IdentExt;
 
 use crate::eval::error;
 use crate::lower::{
-    Boundary, Column, Coordinate, FillSource, Form, Kind, Machine, SharedColumn, Source, Table,
-    Tuple, Value, Window,
+    Boundary, Column, Coordinate, FillSource, Form, Kind, Machine, Source, Table, Tuple, Value,
+    Window,
 };
 
 pub fn generate(machine: &Machine) -> syn::Result<TokenStream> {
@@ -28,9 +28,22 @@ pub fn generate(machine: &Machine) -> syn::Result<TokenStream> {
         let name = upper(name);
         quote!(pub const #name: u64 = #value;)
     });
-    let shared = shared(&machine.shared);
+    let shared = shared(machine);
+    let public_input = machine.public_input.as_ref().map(|input| {
+        let cells = input.cells;
+        let limbs = input.limbs.iter().map(|(column, source)| match source {
+            Some(index) => quote!((#column, Some(#index))),
+            None => quote!((#column, None)),
+        });
+        let count = input.limbs.len();
+        quote! {
+            pub const PUBLIC_CELLS: [usize; 2] = [#(#cells),*];
+            /// Committed column and source limb of each public word. None denotes zero.
+            pub const PUBLIC_LIMBS: [(usize, Option<usize>); #count] = [#(#limbs),*];
+        }
+    });
     let extents = extents(machine);
-    let boundaries = machine.boundaries.iter().map(boundary);
+    let boundaries = machine.boundaries.iter().map(|b| boundary(b, machine));
     let tables = machine.tables.iter().map(table);
     let modules = machine.tables.iter().map(table_module);
     let (n_tables, n_boundaries) = (machine.tables.len(), machine.boundaries.len());
@@ -46,6 +59,7 @@ pub fn generate(machine: &Machine) -> syn::Result<TokenStream> {
         pub mod separator { #(#separators)* }
 
         #shared
+        #public_input
 
         /// The tuples no table owns.
         pub const BOUNDARIES: [Boundary; #n_boundaries] = [#(#boundaries),*];
@@ -78,8 +92,8 @@ fn types() -> TokenStream {
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub enum Kind {
             Committed,
-            /// This slot of a shared column.
-            Slot(usize),
+            /// Slot `slot` of the shared column `carrier`.
+            Slot { carrier: usize, slot: usize },
             /// Nowhere: a word of other bits.
             Virtual,
         }
@@ -116,6 +130,14 @@ fn types() -> TokenStream {
             pub windows: &'static [Window],
         }
 
+        /// Inclusive bounds on the number of set bits in (program slot, mask) pairs.
+        #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+        pub struct Condition {
+            pub bits: &'static [(usize, u64)],
+            pub min: u32,
+            pub max: u32,
+        }
+
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
         pub struct Table {
             pub name: &'static str,
@@ -126,6 +148,7 @@ fn types() -> TokenStream {
             /// In the order of `push`.
             pub pull: &'static [Tuple],
             pub words: &'static [Word],
+            pub conditions: &'static [Condition],
             /// The first of the 25 columns the permutation takes.
             pub permuted: Option<usize>,
         }
@@ -203,12 +226,27 @@ fn constant(name: &Ident, value: &Value) -> syn::Result<(TokenStream, TokenStrea
     }
 }
 
+/// The opcode of the table `extent` names, if it names one.
+fn table_extent(extent: &Ident, machine: &Machine) -> Option<usize> {
+    let table = machine.tables.iter().find(|table| table.name == *extent)?;
+    Some(table.opcode)
+}
+
+fn extent(extent: &Ident, machine: &Machine) -> TokenStream {
+    if let Some(opcode) = table_extent(extent, machine) {
+        return quote!(Extent::Table(#opcode));
+    }
+    let variant = pascal(extent);
+    quote!(Extent::#variant)
+}
+
 fn extents(machine: &Machine) -> TokenStream {
     let used = machine
         .shared
         .iter()
         .map(|column| &column.extent)
-        .chain(machine.boundaries.iter().map(|boundary| &boundary.extent));
+        .chain(machine.boundaries.iter().map(|boundary| &boundary.extent))
+        .filter(|extent| table_extent(extent, machine).is_none());
     let variants: BTreeMap<String, Ident> = used
         .map(|extent| (extent.to_string(), pascal(extent)))
         .collect();
@@ -216,22 +254,27 @@ fn extents(machine: &Machine) -> TokenStream {
     quote! {
         /// How many rows a shared column or a boundary has.
         #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-        pub enum Extent { #(#variants),* }
+        pub enum Extent {
+            #(#variants,)*
+            /// The rows of the table of this opcode.
+            Table(usize),
+        }
     }
 }
 
-fn shared(columns: &[SharedColumn]) -> TokenStream {
+fn shared(machine: &Machine) -> TokenStream {
+    let columns = &machine.shared;
     let entries: Vec<_> = columns
         .iter()
         .flat_map(|column| {
-            let (extent, slots) = (pascal(&column.extent), column.slots);
+            let (extent, slots) = (extent(&column.extent, machine), column.slots);
             let base = column.name.unraw().to_string();
             (0..column.size.unwrap_or(1)).map(move |offset| {
                 let name = match column.size {
                     Some(_) => format!("{base}_{offset}"),
                     None => base.clone(),
                 };
-                quote!(SharedColumn { name: #name, extent: Extent::#extent, slots: #slots })
+                quote!(SharedColumn { name: #name, extent: #extent, slots: #slots })
             })
         })
         .collect();
@@ -260,8 +303,8 @@ fn index_constants(name: &Ident, first: usize, size: Option<usize>) -> TokenStre
     quote!(pub const #name: usize = #first; #len)
 }
 
-fn boundary(boundary: &Boundary) -> TokenStream {
-    let extent = pascal(&boundary.extent);
+fn boundary(boundary: &Boundary, machine: &Machine) -> TokenStream {
+    let extent = extent(&boundary.extent, machine);
     let side = |tuple: &[Coordinate]| {
         let coordinates = tuple.iter().enumerate().map(|(slot, coordinate)| {
             let coordinate = match coordinate {
@@ -276,7 +319,7 @@ fn boundary(boundary: &Boundary) -> TokenStream {
         quote!(&[#(#coordinates),*])
     };
     let (push, pull) = (side(&boundary.push), side(&boundary.pull));
-    quote!(Boundary { extent: Extent::#extent, push: #push, pull: #pull })
+    quote!(Boundary { extent: #extent, push: #push, pull: #pull })
 }
 
 fn form(form: &Form) -> TokenStream {
@@ -315,7 +358,7 @@ fn table(table: &Table) -> TokenStream {
         let Column { name, kind, count } = column;
         let kind = match kind {
             Kind::Committed => quote!(Committed),
-            Kind::Slot(slot) => quote!(Slot(#slot)),
+            Kind::Slot { carrier, slot } => quote!(Slot { carrier: #carrier, slot: #slot }),
             Kind::Virtual => quote!(Virtual),
         };
         quote!(Column { name: #name, kind: Kind::#kind, count: #count })
@@ -331,6 +374,14 @@ fn table(table: &Table) -> TokenStream {
             let windows = word.iter().map(window);
             quote!(Word { column: #column, windows: &[#(#windows),*] })
         })
+    });
+    let conditions = table.conditions.iter().map(|condition| {
+        let (min, max) = (condition.min, condition.max);
+        let bits = condition
+            .bits
+            .iter()
+            .map(|(slot, mask)| quote!((#slot, #mask)));
+        quote!(Condition { bits: &[#(#bits),*], min: #min, max: #max })
     });
     let permuted = match &table.permute {
         Some(permute) => {
@@ -348,6 +399,7 @@ fn table(table: &Table) -> TokenStream {
             push: #push,
             pull: #pull,
             words: &[#(#words),*],
+            conditions: &[#(#conditions),*],
             permuted: #permuted,
         }
     }

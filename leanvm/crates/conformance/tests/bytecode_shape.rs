@@ -84,6 +84,22 @@ fn a_flag_word_is_judged_alike(#[case] flags: Vec<u64>) {
     assert_eq!(declared, reference);
 }
 
+/// The opcode is the only nonzero slot in these stacked XOR instructions.
+#[rstest]
+#[case::control(0..0, true)]
+#[case::first(0..1, false)]
+#[case::middle(3..4, false)]
+#[case::last(6..7, false)]
+#[case::sentinel(7..8, false)]
+#[case::padding(5..8, false)]
+fn a_zero_word_is_not_an_instruction(#[case] rows: std::ops::Range<usize>, #[case] valid: bool) {
+    let mut words = [0; 8 * SLOTS];
+    let opcodes = &mut words[8 * OPCODE_SLOT..][..8];
+    opcodes.fill(1 << pinned::OP_XOR);
+    opcodes[rows].fill(0);
+    assert_eq!(accepted(&[words]), [[valid], [valid]]);
+}
+
 /// Four `XOR`s, one of them with a word in a slot the tuple holds zero.
 #[rstest]
 fn a_bad_row_is_judged_alike(#[values(0, 1, 2, 3)] row: usize) {
