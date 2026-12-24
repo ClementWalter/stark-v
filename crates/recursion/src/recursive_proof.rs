@@ -457,8 +457,14 @@ fn universal_twiddles(
 
 /// Twiddles reaching the extension domain of columns up to `max_log_size`.
 fn twiddles_for(max_log_size: u32, config: PcsConfig) -> TwiddleTree<SimdBackend> {
+    // The registry includes the split composition columns. Cover both their
+    // extension and the unsplit polynomial interpolated before commitment.
+    let extra = config
+        .fri_config
+        .log_blowup_factor
+        .max(stwo::core::verifier::COMPOSITION_LOG_SPLIT);
     SimdBackend::precompute_twiddles(
-        CanonicCoset::new(max_log_size + 2 + config.fri_config.log_blowup_factor)
+        CanonicCoset::new(max_log_size + extra)
             .circle_domain()
             .half_coset,
     )
