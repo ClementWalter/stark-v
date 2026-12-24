@@ -86,7 +86,7 @@ fn check_sourceless(table: &Table) -> syn::Result<()> {
         let mut columns = fill.first..fill.first + fill.len();
         let message = if columns
             .clone()
-            .any(|c| !matches!(table.columns[c].kind, Kind::Slot(_)))
+            .any(|c| !matches!(table.columns[c].kind, Kind::Slot { .. }))
         {
             "a column without a source lies in a shared column's slot"
         } else if columns.any(|c| read.contains(&c)) {

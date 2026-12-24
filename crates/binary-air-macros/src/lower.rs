@@ -21,8 +21,11 @@ pub type Tuple = Vec<Form>;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     Committed,
-    /// Carried by this slot of a shared column.
-    Slot(usize),
+    /// Carried by slot `slot` of the shared column of global index `carrier`.
+    Slot {
+        carrier: usize,
+        slot: usize,
+    },
     Virtual,
 }
 
@@ -778,8 +781,8 @@ fn lower_table(
     }
     let mut slots = HashSet::new();
     for column in &lowerer.columns {
-        if let Kind::Slot(slot) = column.kind
-            && !slots.insert(slot)
+        if let Kind::Slot { carrier, slot } = column.kind
+            && !slots.insert((carrier, slot))
         {
             return error(&head.name, format!("two columns ride slot {slot}"));
         }
@@ -969,15 +972,6 @@ fn carrier_of<'a>(
     if carrier.extent != head.name {
         return error(name, format!("`{name}` is not over `{}`", head.name));
     }
-    // `Kind::Slot` does not name the carrier.
-    if shared
-        .iter()
-        .filter(|column| column.extent == head.name)
-        .count()
-        > 1
-    {
-        return error(name, format!("two shared columns are over `{}`", head.name));
-    }
     Ok(carrier)
 }
 
@@ -998,11 +992,16 @@ impl Lowerer<'_> {
             .map(|size| self.globals.natural(size))
             .transpose()?;
         let len = size.unwrap_or(1);
-        if let Some((carrier, start)) = slot
-            && start + len > carrier_of(head, carrier, shared)?.slots
-        {
-            return error(&column.name, format!("`{carrier}` has too few slots"));
-        }
+        let riding = match slot {
+            Some((name, start)) => {
+                let carrier = carrier_of(head, name, shared)?;
+                if start + len > carrier.slots {
+                    return error(&column.name, format!("`{name}` has too few slots"));
+                }
+                Some((carrier.first, start))
+            }
+            None => None,
+        };
         let name = column.name.unraw().to_string();
         let is_virtual = matches!(column.source, ColumnSource::Virtual(_));
         for offset in 0..len {
@@ -1011,9 +1010,12 @@ impl Lowerer<'_> {
                     Some(_) => format!("{name}_{offset}"),
                     None => name.clone(),
                 },
-                kind: match slot {
+                kind: match riding {
                     _ if is_virtual => Kind::Virtual,
-                    Some((_, start)) => Kind::Slot(start + offset),
+                    Some((carrier, start)) => Kind::Slot {
+                        carrier,
+                        slot: start + offset,
+                    },
                     None => Kind::Committed,
                 },
                 count: column.count,
@@ -1266,11 +1268,6 @@ mod tests {
     }
 
     #[rstest]
-    #[case::two_carriers(
-        "shared { states over t; others over t; }
-         table t = 0 from trace.t as Op::T { .. } { columns { pc in others[0] = p; } }",
-        "two shared columns are over `t`"
-    )]
     #[case::other_boundary(
         "shared { x over bytecode; } boundary memory { emit state(x); consume state(1); }",
         "`x` is not declared"
@@ -1360,6 +1357,22 @@ mod tests {
                 consume state(pc);
             }";
         assert_ne!(message(source), "accepted");
+    }
+
+    #[test]
+    fn a_table_rides_two_shared_columns() {
+        let source = "bus 8; relation state(pc) = 0; constraints = 3;
+            shared { states over t; others over t; }
+            table t = 0 from trace.t as Op::T { .. } {
+                columns { pc in states[0] = p; next in others[0] = p; }
+                emit state(next);
+                consume state(pc);
+            }";
+        let machine = syn::parse_str::<ast::Machine>(source).and_then(|machine| lower(&machine));
+        let kinds: Vec<Kind> = machine
+            .map(|machine| machine.tables[0].columns.iter().map(|c| c.kind).collect())
+            .unwrap_or_default();
+        assert_eq!(kinds, [0, 1].map(|carrier| Kind::Slot { carrier, slot: 0 }));
     }
 
     #[test]
