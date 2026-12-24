@@ -33,7 +33,7 @@ sha2 = { version = "0.10", default-features = false }
 
 [features]
 slow-tests = []
-parallel = ["stwo/parallel"]
+parallel = ["stwo/parallel", "stwo-constraint-framework/parallel"]
 track-relations = []
 default = []
 
