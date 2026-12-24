@@ -487,8 +487,8 @@ fn commit_main_tree(
         .map(|column| {
             let log = column.domain.log_size() + config.fri_config.log_blowup_factor;
             let domain = CanonicCoset::new(log).circle_domain();
-            let coeffs = column.clone().interpolate_with_twiddles(twiddles);
-            Poly::new(None, coeffs.evaluate_with_twiddles(domain, twiddles))
+            let coefficients = column.clone().interpolate_with_twiddles(twiddles);
+            Poly::new(None, coefficients.evaluate_with_twiddles(domain, twiddles))
         })
         .collect::<Vec<_>>();
     let height = polynomials
