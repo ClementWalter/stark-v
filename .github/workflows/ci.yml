@@ -86,7 +86,7 @@ jobs:
   leanvm:
     name: leanVM
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 65
     defaults:
       run:
         working-directory: leanvm
@@ -109,10 +109,18 @@ jobs:
             ~/.cargo/git/db
           key:
             leanvm-${{ runner.os }}-${{ hashFiles('leanvm/Cargo.lock',
-            'leanvm/reference/Cargo.lock', 'leanvm/rust-toolchain.toml') }}
+            'leanvm/reference/Cargo.lock', 'leanvm/two_carriers/Cargo.lock',
+            'leanvm/rust-toolchain.toml') }}
 
       - run: cargo test --release --locked --workspace
       - run:
+          cargo clippy --release --locked --workspace --all-targets -- -D
+          warnings
+      # Each workspace selects a different verifier for the same ISA dependency.
+      - working-directory: leanvm/two_carriers
+        run: cargo test --release --locked --workspace
+      - working-directory: leanvm/two_carriers
+        run:
           cargo clippy --release --locked --workspace --all-targets -- -D
           warnings
       - run: cargo build --release --locked -p leanvm-conformance
