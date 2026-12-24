@@ -55,8 +55,8 @@ mod tests {
             .map(|column| {
                 column
                     .values
-                    .into_cpu_vec()
-                    .into_iter()
+                    .as_slice()
+                    .iter()
                     .map(|value| value.0)
                     .collect()
             })

@@ -21,6 +21,7 @@ use stwo::core::fields::qm31::SecureField;
 use stwo::core::pcs::TreeVec;
 use stwo::core::pcs::quotients::{PointSample, fri_answers};
 use stwo::core::poly::circle::CanonicCoset;
+use stwo::prover::backend::Column;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::backend::simd::column::BaseColumn;
 use stwo::prover::poly::BitReversedOrder;
@@ -1506,11 +1507,13 @@ fn pad_preprocessed_column(
     if actual_log_size == expected_log_size {
         return Ok(column);
     }
-    let mut values = column.values.into_cpu_vec();
-    values.resize(1_usize << expected_log_size, BaseField::zero());
+    // Keep ownership in SIMD storage so deallocation uses the packed alignment.
+    let mut values = BaseColumn::zeros(1_usize << expected_log_size);
+    let source = column.values.as_slice();
+    values.as_mut_slice()[..source.len()].copy_from_slice(source);
     Ok(CircleEvaluation::new(
         CanonicCoset::new(expected_log_size).circle_domain(),
-        BaseColumn::from_cpu(&values),
+        values,
     ))
 }
 
@@ -3077,7 +3080,7 @@ mod tests {
         let mut channel = prover::poseidon2_channel::Poseidon2M31Channel::default();
         let relations = UniversalRelations::draw(&mut channel);
         let witness = empty_witness(&profile, &relations);
-        let values = witness.traces.0[1][0].values.clone().into_cpu_vec();
+        let values = witness.traces.0[1][0].values.as_slice();
         assert_eq!(
             values,
             vec![BaseField::zero(); 1 << witness.component_log_sizes().transcript_air]
