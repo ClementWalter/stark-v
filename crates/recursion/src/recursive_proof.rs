@@ -604,6 +604,7 @@ mod tests {
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
     use stwo::core::fields::m31::{BaseField, P};
+    use stwo::core::vcs_lifted::verifier::MerkleVerificationError;
     use stwo::prover::backend::Column;
 
     use super::*;
@@ -1332,6 +1333,25 @@ mod tests {
             ],
             [true; 23]
         );
+    }
+
+    /// The queries are drawn after the proof of work, so an opened value moves
+    /// no earlier check: the STARK verifier alone compares it with its commitment.
+    #[test]
+    fn an_opened_value_outside_its_commitment_is_refused() {
+        let _assembly_guard = crate::segment_leaf::tests::universal_assembly_guard();
+        let profile = crate::profile::frozen_protocol_profile().expect("frozen profile is valid");
+        let preprocessing =
+            preprocess_recursion(&profile).expect("universal preprocessing is valid");
+        let statement = empty_statement(&profile, trusted_root(&preprocessing), 2);
+        let mut proof = stored_empty_leaf(&profile, &preprocessing, &statement);
+        proof.stark_proof.0.queried_values[1][0][0] += BaseField::one();
+        let protocol = profile.manifest().protocol_id();
+        assert!(matches!(
+            verify_recursion_proof(&profile, &preprocessing, protocol, &statement, proof),
+            Err(RecursionProofError::Stwo(reason))
+                if reason == MerkleVerificationError::RootMismatch.to_string()
+        ));
     }
 
     #[test]
