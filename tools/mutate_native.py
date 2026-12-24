@@ -145,14 +145,12 @@ class Suite:
 @dataclass(frozen=True)
 class Mutation:
     """A check taken out. `test` is a pattern over the names of the tests that own it,
-    or None when no test does. `shown` is what an owner prints when the forgery is
-    accepted, beyond ACCEPTED. `note` is the forgery a missing owner would need."""
+    or None when no test does. `note` is the forgery a missing owner would need."""
 
     rule: str
     edits: tuple[Edit, ...]
     test: str | None
     suite: str
-    shown: str = ""
     note: str = ""
 
 
@@ -1754,8 +1752,7 @@ def judge(mutation: Mutation, run: Run) -> str:
             return "elsewhere"
         return "survived" if pattern else "no test"
     if owners <= failed and all(own(suite, panic) for panic in panics):
-        shown = re.compile(mutation.shown) if mutation.shown else ACCEPTED
-        accepted = all(ACCEPTED.search(p) or shown.search(p) for p in panics)
+        accepted = all(ACCEPTED.search(panic) for panic in panics)
         return "caught" if accepted else "own assertion"
     return "other verdict"
 
