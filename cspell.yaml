@@ -41,6 +41,7 @@ words:
   - decommitted
   - dedup
   - denoms
+  - DISASM
   - divrem
   - divu
   - docstrings
