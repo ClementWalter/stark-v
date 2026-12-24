@@ -29,7 +29,7 @@ use super::transcript_program::VerifierTranscriptExecution;
 use super::wire::ProofKind;
 use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
-const DRAW_WORDS: usize = 8;
+const DRAW_WORDS: usize = air::poseidon2::RATE;
 
 /// Non-interchangeable semantic classes for verifier transcript draws.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]

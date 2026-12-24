@@ -13,15 +13,14 @@ use air::poseidon2::{DIGEST_WORDS, RATE};
 use prover::poseidon2_channel::DRAW_TAG;
 
 use super::kernel::{VerifierControlPlan, VerifierStep};
-use super::protocol::CanonicalWords;
+use super::protocol::{CanonicalWords, SECURE_WORD_COUNT};
 use super::statement::SPAN_STATEMENT_CANONICAL_WORDS;
-use super::transcript::{HashPurpose, TranscriptError, TranscriptTrace};
+use super::transcript::{HashPurpose, POW_NONCE_WORDS, TranscriptError, TranscriptTrace};
 use super::transcript_program::{
     TranscriptEffect, TranscriptOperationTrace, TranscriptProgramError, operation_header,
 };
 
 const DRAW_COUNTER: u16 = 0;
-const POW_NONCE_WORDS: usize = 4;
 
 /// Origin of one padded sponge input word.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -407,13 +406,13 @@ fn payload_word_count(
         VerifierStep::VerifyAndAbsorbInteractionPow { .. }
         | VerifierStep::AbsorbJointInteractionNonce { .. }
         | VerifierStep::VerifyAndAbsorbPcsPow { .. } => POW_NONCE_WORDS,
-        VerifierStep::AbsorbJointInteractionSeeds => 8,
-        VerifierStep::AbsorbSharedRelationSum => 4,
+        VerifierStep::AbsorbJointInteractionSeeds => 2 * SECURE_WORD_COUNT,
+        VerifierStep::AbsorbSharedRelationSum => SECURE_WORD_COUNT,
         VerifierStep::AbsorbClaimedSums { count }
         | VerifierStep::AbsorbSampledValues { count }
         | VerifierStep::AbsorbLastLayerCoefficients { count } => {
             return count
-                .checked_mul(4)
+                .checked_mul(SECURE_WORD_COUNT as u32)
                 .ok_or(TranscriptLayoutError::PayloadWordCountOverflow { count });
         }
         VerifierStep::AccumulatePublicLogupTerm { .. }
