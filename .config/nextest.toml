@@ -7,14 +7,17 @@ max-threads = 1
 filter = '''test(recursive_proof::tests::) | test(segment_leaf::tests::)
     | test(tree::tests::one_commit_recursion_leaf_is_the_complete_root)
     | test(tree::tests::capacity_segmented_guest_produces_a_two_leaf_root)
-    | test(tree::tests::cycle_segmented_guest_produces_the_expected_root)'''
+    | test(tree::tests::cycle_segmented_guest_produces_the_expected_root)
+    | test(the_tuples_of_a_real_leaf_cancel)'''
 test-group = 'heavy-proofs'
 
 # Rebuilding proof fixtures in separate nextest processes strains hosted
 # runners' time and memory budgets. Run these modules with shared fixtures
 # under the release procedure in docs/roadmap.md (MEM-001 and REL-002).
+# `the_tuples_of_a_real_leaf_cancel` assembles a real segment leaf, too heavy
+# next to the other tests: docs/mutation-results.md names the rules it guards.
 [profile.ci]
-default-filter = 'not (test(recursive_proof::tests::) | test(segment_leaf::tests::))'
+default-filter = 'not (test(recursive_proof::tests::) | test(segment_leaf::tests::) | test(the_tuples_of_a_real_leaf_cancel))'
 
 # The fixed-table padding and lookup checks peak at 3 GiB (measured).
 # Universal-witness assembly tests peak at 6-9 GiB each (measured); reserving

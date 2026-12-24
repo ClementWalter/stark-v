@@ -24,6 +24,7 @@ thiserror.workspace = true
 [dev-dependencies]
 rand.workspace = true
 rstest.workspace = true
+rule-probe.workspace = true
 serde_json.workspace = true
 syn.workspace = true
 

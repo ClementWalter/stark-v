@@ -26,6 +26,7 @@ rayon.workspace = true
 
 [dev-dependencies]
 divan.workspace = true
+rule-probe.workspace = true
 rstest.workspace = true
 test-log.workspace = true
 postcard.workspace = true
