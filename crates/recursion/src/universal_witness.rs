@@ -1664,7 +1664,7 @@ fn assemble_universal_components(
     branch: UniversalAssemblyBranch<'_>,
 ) -> Result<UniversalMainWitness, UniversalWitnessError> {
     let proof_kind = branch.proof_kind();
-    let statement = branch.statement();
+    let statement = *branch.statement();
     let references = preprocessing.references.circuits();
     let witnesses = branch.circuits(references);
     let transcript_witness = match &branch {
@@ -2207,6 +2207,8 @@ fn assemble_universal_components(
 
     let mut circuit_traces = CircuitTraces::default();
     lower_fixed_circuits(&mut circuit_traces, &references, &witnesses, proof_kind)?;
+    // The lowered tables own their rows before padded SIMD traces are allocated.
+    drop(branch);
 
     original_components.transcript_air = table_trace(
         transcript_table.into_witness_with_log_size(component_log_sizes.transcript_air),
@@ -2374,7 +2376,7 @@ fn assemble_universal_components(
 
     Ok(UniversalMainWitness {
         proof_kind,
-        statement: *statement,
+        statement,
         preprocessed_components,
         original_components,
         component_log_sizes,

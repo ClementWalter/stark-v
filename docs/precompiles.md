@@ -89,9 +89,8 @@ before deriving the segment statement.
    extra tuple proofs at exact shared-sum cancellation. The generated Poseidon2
    AIR rejects outputs re-paired with different inputs, and the recursive leaf
    rejects independent mutations across the detached proof wire.
-7. **scheduling**: one Rayon pool proves at most two independent tree jobs at a
-   time and also serves STWO proof kernels. The cap keeps peak RSS within the
-   measured 35.56 GB envelope and descendants are discarded after every level.
+7. **Scheduling**. One Rayon pool runs the kernels of one proof at a time.
+   The prover discards descendants after every level.
 
 ## What it buys
 

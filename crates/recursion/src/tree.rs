@@ -3,9 +3,9 @@
 //! The driver derives one complete execution job from runner-authenticated
 //! public data, proves every executed leaf, appends the unique canonical padding
 //! leaves, and replaces each adjacent pair with one binary recursion proof.
-//! Proofs run one after another, each on the whole thread pool, so the peak is
-//! that of a single proof. Descendant proofs are consumed while building the next level; the returned
-//! artifact owns only the root statement and root proof.
+//! Proofs run one at a time so their extended traces never overlap. Each
+//! level consumes its descendants. The returned artifact owns only the root
+//! statement and root proof.
 
 use core::fmt;
 
@@ -336,6 +336,8 @@ fn prove_segment_task(
     channel.vm.finish()?;
     channel.poseidon2.finish()?;
     let leaf = adapt_vm_segment_leaf(profile, &proof, &task.metadata, job)?;
+    // The wire owns all openings needed by the outer proof.
+    drop(proof);
     Ok(prove_segment_leaf(profile, recursion_preprocessing, &leaf)?)
 }
 
