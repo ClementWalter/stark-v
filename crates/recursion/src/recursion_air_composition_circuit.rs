@@ -23,7 +23,7 @@ use crate::recorder::Rec;
 use crate::recursion_air_program::RecursionAirProgram;
 use crate::roster::{UNIVERSAL_COMPONENT_COUNT, UniversalComponentLogSizes};
 use crate::statement::{SPAN_STATEMENT_CANONICAL_WORDS, canonical_layout};
-use crate::statement_input_air::PARENT_STATEMENT_SCOPE;
+use crate::statement_input_air::{PARENT_STATEMENT_SCOPE, STATEMENT_WORD, statement_word_tuple};
 use crate::universal_relations::{UNIVERSAL_RELATION_COUNT, UniversalRelations};
 use crate::verifier_circuit::{InputBinding, VerifierCircuit};
 use crate::wire::ProofKind;
@@ -260,23 +260,7 @@ fn constrain_global_logup(
     claimed_sums: &[Rec],
     relation_parameters: &std::collections::HashMap<String, Rec>,
 ) {
-    let z = relation_parameters["StatementWordRelation_z"].clone();
-    let alphas = core::array::from_fn::<_, 3, _>(|index| {
-        relation_parameters[&format!("StatementWordRelation_alpha{index}")].clone()
-    });
-    let scope = Rec::from(BaseField::from(PARENT_STATEMENT_SCOPE));
-    let public_sum = statement_words
-        .iter()
-        .enumerate()
-        .fold(Rec::zero(), |sum, (index, word)| {
-            let denominator = scope.clone() * alphas[0].clone()
-                + Rec::from(BaseField::from(
-                    u32::try_from(index).expect("statement word index fits u32"),
-                )) * alphas[1].clone()
-                + word.clone() * alphas[2].clone()
-                - z.clone();
-            sum + denominator.inverse()
-        });
+    let public_sum = statement_word_sum(statement_words, relation_parameters);
     let claimed_sum = claimed_sums
         .iter()
         .cloned()
@@ -285,6 +269,37 @@ fn constrain_global_logup(
     // close; the child is accepted only when its verifier-owned public terms
     // cancel every component interaction claim.
     builder.constrain(active, claimed_sum + public_sum);
+}
+
+fn statement_word_sum(
+    words: &[Rec; SPAN_STATEMENT_CANONICAL_WORDS],
+    parameters: &std::collections::HashMap<String, Rec>,
+) -> Rec {
+    let name = STATEMENT_WORD.name;
+    let z = &parameters[&format!("{name}_z")];
+    let alphas = core::array::from_fn::<_, { STATEMENT_WORD.size }, _>(|index| {
+        &parameters[&format!("{name}_alpha{index}")]
+    });
+    let scope = Rec::from(BaseField::from(PARENT_STATEMENT_SCOPE));
+    words
+        .iter()
+        .enumerate()
+        .fold(Rec::zero(), |sum, (index, word)| {
+            let index = u32::try_from(index).expect("statement word index fits u32");
+            let tuple = statement_word_tuple(
+                scope.clone(),
+                Rec::from(BaseField::from(index)),
+                word.clone(),
+            );
+            // Reduce from the first product to keep the recorded operation order.
+            let combined = tuple
+                .into_iter()
+                .zip(alphas)
+                .map(|(value, alpha)| value * alpha.clone())
+                .reduce(core::ops::Add::add)
+                .expect("a statement tuple has at least one field");
+            sum + (combined - z.clone()).inverse()
+        })
 }
 
 fn bind_child_kind(
@@ -369,6 +384,33 @@ mod tests {
     use super::*;
     use crate::circuit::{CircuitTraces, lower_arena_operations};
     use crate::profile::{recursion_component_log_sizes, recursion_preprocessed_column_ids};
+
+    #[test]
+    fn child_public_statement_sum_matches_native_terms() {
+        use crate::statement_input_air::public_statement_terms;
+        use crate::statement_semantics_circuit::statement_words;
+        use prover::poseidon2_channel::Poseidon2M31Channel;
+        use stwo::core::channel::Channel;
+
+        let (_, _, parent) = crate::test_fixtures::two_executed();
+        let mut channel = Poseidon2M31Channel::default();
+        let relations = UniversalRelations::draw(&mut channel.clone());
+        let challenges = UniversalRelations::DESCRIPTORS.map(|_| {
+            let draw = channel.draw_secure_felts(2);
+            RelationChallengeCircuit::new(core::array::from_fn(|i| {
+                Rec::from(draw[i / SECURE_WORD_COUNT].to_m31_array()[i % SECURE_WORD_COUNT])
+            }))
+        });
+        let parameters = bind_relation_parameters(&UniversalRelations::DESCRIPTORS, &challenges)
+            .expect("one draw per relation");
+        let words = statement_words(&parent)
+            .expect("canonical fixture")
+            .map(|word| Rec::from(BaseField::from(word.as_u32())));
+        assert_eq!(
+            statement_word_sum(&words, &parameters).value(),
+            public_statement_terms(&parent, &relations).expect("canonical fixture")
+        );
+    }
 
     #[test]
     fn combined_child_kind_graph_has_a_fixed_measured_shape() {

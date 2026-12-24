@@ -337,6 +337,14 @@ pub fn push_statement_inputs(
     Ok(())
 }
 
+pub(crate) const STATEMENT_WORD: prover::relations::RelationDescriptor =
+    UniversalRelations::descriptor("statement_word");
+
+/// Shared tuple order for the public verifier term and the child circuit.
+pub(crate) fn statement_word_tuple<T>(scope: T, index: T, word: T) -> [T; STATEMENT_WORD.size] {
+    [scope, index, word]
+}
+
 /// Verifier-owned contribution that emits every public parent statement word.
 pub fn public_statement_terms(
     statement: &SpanStatement,
@@ -355,11 +363,11 @@ fn statement_scope_terms(
     for (index, word) in words.into_iter().enumerate() {
         let index = u32::try_from(index)
             .map_err(|_| StatementInputError::WordIndexOutOfRange { word_index: index })?;
-        let denominator: QM31 = relations.statement_word.combine(&[
+        let denominator: QM31 = relations.statement_word.combine(&statement_word_tuple(
             M31::from(scope),
             M31::from(index),
             M31::from(word.as_u32()),
-        ]);
+        ));
         total += denominator.inverse();
     }
     Ok(total)
