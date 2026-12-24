@@ -19,9 +19,11 @@ use crate::tables::{self, FillCtx};
 use crate::witness;
 use fiat_shamir_prover::ProverState;
 use primitives::field::{F64, F192, g_pow};
+use verifier::keccak::word_claims;
+use verifier::layout::machine::Kind;
 use verifier::layout::{
-    GLOBAL_COLUMN_BASES, KECCAK_OUT, KeccakColumn, MEMORY_0, N_COLUMNS, NUM_GLOBAL_COLUMNS, PUBLIC_AXIS, TABLE_WIDTHS,
-    block_kappa_sources, keccak_column, public_input_lines,
+    GLOBAL_COLUMN_BASES, MEMORY_0, N_COLUMNS, NUM_GLOBAL_COLUMNS, PUBLIC_AXIS, TABLE_WIDTHS, block_kappa_sources,
+    column_kind, public_input_lines,
 };
 
 mod execute;
@@ -151,25 +153,47 @@ fn table_inputs<'a>(
         .collect()
 }
 
-/// The KECCAK table's claims on its output and input words at its point, as the Keccak reduction's claims on the
-/// permutation's output and on the committed block (`verifier`'s `keccak_claims`): the powers of one challenge
-/// `r_word` weigh the words, output words first.
-fn keccak_output_claim(ps: &mut ProverState, table_claims: &[table_sumcheck::Claims]) -> keccak_gkr::OutputClaim {
-    use verifier::keccak::{INPUT_WORDS, OUTPUT_WORDS};
-    let claims = &table_claims[verifier::layout::OP_KECCAK];
-    let weights = primitives::field::powers(ps.sample(), OUTPUT_WORDS + INPUT_WORDS);
-    let (out, input) = weights.split_at(OUTPUT_WORDS);
-    let out_evals = &claims.evals[KECCAK_OUT..][..OUTPUT_WORDS];
-    // A verifier helper's weights of the word weights `words`, in the prover's field.
-    let scalars = |words: &[F192], weights: fn(&[verifier::E]) -> Vec<verifier::E>| -> Vec<F192> {
-        let words: Vec<_> = words.iter().map(to_scalar).collect();
-        weights(&words).into_iter().map(from_scalar).collect()
-    };
+/// Table `table`'s claims on its words at its point, as its Keccak reduction's claims on the permutation's output and
+/// on the committed block (`verifier`'s [`word_claims`]), batched by one challenge.
+fn keccak_output_claim(
+    ps: &mut ProverState,
+    table: usize,
+    table_claims: &[table_sumcheck::Claims],
+) -> keccak_gkr::OutputClaim {
+    let claims = &table_claims[table];
+    let values: Vec<_> = claims.evals.iter().map(to_scalar).collect();
+    let words = word_claims(table, to_scalar(&ps.sample()), &values);
+    let scalars = |weights: Vec<verifier::E>| weights.into_iter().map(from_scalar).collect();
     keccak_gkr::OutputClaim {
         instance: claims.chi.clone(),
-        weights: scalars(out, verifier::keccak::output_weights),
-        value: out.iter().zip(out_evals).map(|(&w, &v)| w * v).sum(),
-        block_weights: scalars(input, verifier::keccak::input_weights),
+        weights: scalars(words.output.0),
+        value: from_scalar(words.output.1),
+        block_weights: scalars(words.input.0),
+    }
+}
+
+/// The reductions' openings as one ring-switched opening of the stack, `offsets` their carriers' places in its `2^mu`
+/// words. The opener takes one offset for all: with several openings it is the whole stack's, and each point ends with
+/// the bits that select its carrier's window, where `eq` is zero on every other word.
+fn ring_claims(openings: Vec<keccak_gkr::Opening>, offsets: &[usize], mu: usize) -> pcs::RingSwitchOpen {
+    let mut rings: Vec<_> = (openings.into_iter().zip(offsets))
+        .map(|(opening, &offset)| opening.into_pcs_claims(offset))
+        .collect();
+    if rings.len() == 1 {
+        return rings.remove(0);
+    }
+    let claims = rings.into_iter().flat_map(|ring| {
+        let offset = ring.offset;
+        ring.claims.into_iter().map(move |mut claim| {
+            let bits = claim.suffix_point.len()..mu;
+            let select = |bit: usize| if offset >> bit & 1 == 1 { F192::ONE } else { F192::ZERO };
+            claim.suffix_point.extend(bits.map(select));
+            claim
+        })
+    });
+    pcs::RingSwitchOpen {
+        offset: 0,
+        claims: claims.collect(),
     }
 }
 
@@ -229,7 +253,7 @@ fn prove_execution(
         });
     }
     let cycles = exec.cycles;
-    let w = crate::stage!("Build witness", || build(program, &exec, layout, keccak_blocks));
+    let w = crate::stage!("Build witness", || build(program, &exec, layout, vec![keccak_blocks]));
     let memory_used = exec.mem_used;
     drop(exec);
     // The public statement (program digest + input) seeds the transcript, so
@@ -259,12 +283,12 @@ fn prove_witness(
         pcs::commit(&mut ps, &w.q, w.layout.shape, log_inv_rate)
     });
 
-    // KECCAK (§keccak), single PCS: q_keccak is ALWAYS a column in `w.q` (the
-    // KECCAK table is filled to the reduction's floor, so the proof shape is uniform
-    // and there is no has/hasn't-KECCAK fork). The Keccak reduction's claims and
+    // Permutations (§keccak), single PCS: a permuting table's carrier is ALWAYS a column in
+    // `w.q` (the table is filled to the reduction's floor, so the proof shape is uniform
+    // and there is no fork on whether it has rows). The Keccak reductions' claims and
     // EVERY leanVM point claim are discharged together by ONE
     // WHIR over this commitment (below). Input lanes and output words bind through the
-    // memory bus: their value columns route to q_keccak (inputs) and to the reduction's
+    // memory bus: their value columns route to the carrier (inputs) and to the reduction's
     // output claim (outputs), so no separate pin claims are needed.
     let (owners, spans) = bus_wiring(program, &w.layout);
     // The columns are windows into `w.q`, so both stages read them in place: the
@@ -301,23 +325,26 @@ fn prove_witness(
     // is still a challenge, squeezed after the commitment so the memory cannot
     // be chosen to fit it.
     let r_pi = ps.sample();
-    let output = keccak_output_claim(&mut ps, &table_claims);
     let l = &w.layout;
-    // Memory binds every step's input and output words. Their value columns have no
-    // placement: the input lanes route to q_keccak through `slot_claims`, the virtual
-    // columns' claims are the Keccak reduction's.
+    // Memory binds every step's input and output words. The input lanes' claims route to
+    // their carrier through `slot_claims`, the virtual columns' are the Keccak reductions'.
     let slots = finish_claims(l, bus.claims, &table_claims, r_pi, public_input);
 
-    // Run the Keccak reduction over the witness rebuilt from q_keccak's input
-    // states; it ends on a ring-switched claim on the committed `q_keccak`,
+    // Run each Keccak reduction over the witness rebuilt from its carrier's input
+    // states; it ends on a ring-switched claim on the committed carrier,
     // discharged by the PCS below in the SAME WHIR as every leanVM point claim.
-    let keccak_reduction = w.keccak_reduction;
-    let (offset, n_vars) = w.layout.window(QKECCAK);
-    let q_keccak = &w.q[offset..][..1 << n_vars];
-    let opening = crate::stage!("Keccak reduction", || {
-        keccak_reduction.prove(&mut ps, q_keccak, &output)
-    });
-    let ring = opening.into_pcs_claims(offset);
+    let mut openings = Vec::new();
+    let mut offsets = Vec::new();
+    for (reduction, keccak) in l.reductions().into_iter().zip(w.keccak_reductions) {
+        let output = keccak_output_claim(&mut ps, reduction.table, &table_claims);
+        let (offset, n_vars) = l.window(reduction.carrier);
+        let committed_block = &w.q[offset..][..1 << n_vars];
+        openings.push(crate::stage!("Keccak reduction", || {
+            keccak.prove(&mut ps, committed_block, &output)
+        }));
+        offsets.push(offset);
+    }
+    let ring = ring_claims(openings, &offsets, l.shape.mu);
     crate::stage!("PCS open", || { pcs::open(&mut ps, committed, w.q, &slots, &ring) })
         .map_err(|fiat_shamir_prover::GrindFailed| ProveError::GrindFailed)?;
     Ok((
@@ -333,7 +360,7 @@ fn prove_witness(
 
 /// Everything the PCS has to open, in the ORDER that feeds the batch's weights:
 /// the bus's framework claims, then the table sumcheck's per-table column claims (less the
-/// virtual `KECCAK` columns', which go to the Keccak reduction), then the three public-input limb
+/// virtual columns', which go to the Keccak reductions), then the three public-input limb
 /// claims, each located in its committed slot. Every verifier assembles the same list in
 /// the same order.
 fn finish_claims(
@@ -348,8 +375,8 @@ fn finish_claims(
     for (t, (base, width)) in table_spans().into_iter().enumerate() {
         for c in 0..width {
             let col = base + c;
-            if keccak_column(col).is_some_and(KeccakColumn::is_virtual) {
-                continue; // the Keccak reduction's (`keccak_output_claim`)
+            if column_kind(col) == Kind::Virtual {
+                continue; // its table's Keccak reduction's (`keccak_output_claim`)
             }
             claims.push(ColumnClaim {
                 col,
@@ -415,31 +442,16 @@ pub fn verify(
 /// Lift `ColumnClaim`s to located PCS claims: a claim on column `c` lives in
 /// the slot at the column's offset, with the claim's point as the low point.
 ///
-/// The columns `q_keccak` carries are virtual: they have no committed placement. A claim
-/// `col(r) = v` on one (at the `n_log`-dim instance point `r`) is re-routed to the equal
-/// `q_keccak` slot evaluation: an ordinary claim on the committed `QKECCAK` column at the
-/// point whose low coords are `r` and whose next `SLOT_LOG` are the slot's bits. No
+/// A column riding a slot of a shared column has no block of its own: a claim `col(r) = v` on it is an ordinary claim
+/// on the shared column, at the point whose low coords are `r` and whose next ones are the slot's bits. No
 /// downstream special-casing: it folds into the one opening like every other point claim.
 fn slot_claims(l: &Layout, claims: Vec<ColumnClaim>) -> Vec<pcs::StackClaim> {
-    claims
-        .into_iter()
-        .map(|c| {
-            // A KECCAK value column (always virtual): its bus claim at instance point
-            // `c.point` is a claim on the slot's `2^n_log` words of QKECCAK.
-            if let Some(KeccakColumn::Slot(slot)) = keccak_column(c.col) {
-                return pcs::StackClaim::Point {
-                    offset: l.window(QKECCAK).0 + (slot << c.point.len()),
-                    low_point: c.point,
-                    value: c.value,
-                };
-            }
-            pcs::StackClaim::Point {
-                offset: l.window(c.col).0,
-                low_point: c.point,
-                value: c.value,
-            }
-        })
-        .collect()
+    let locate = |c: ColumnClaim| pcs::StackClaim::Point {
+        offset: l.values_at(c.col).expect("the stack holds a claimed column").start,
+        low_point: c.point,
+        value: c.value,
+    };
+    claims.into_iter().map(locate).collect()
 }
 
 #[cfg(test)]

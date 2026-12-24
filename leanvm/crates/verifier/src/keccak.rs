@@ -1,8 +1,8 @@
 //! Keccak, by GKR over its rounds: a claim on the permutation's output, `depth` layers down to one opening of the
 //! committed states.
 //!
-//! The claim on the output weighs its bits. The VM's weighs its words ([`output_words`]): the 25 lanes, the piece of
-//! its bytes 16 to 19, then the value windows a placed write writes.
+//! The claim on the output weighs its bits. The VM's weighs the words a table makes of them ([`word_claims`]): KECCAK's
+//! are the 25 lanes, the piece of its bytes 16 to 19, then the value windows a placed write writes.
 //!
 //! A claim is a weighted sum of the bits of one state per segment: the weight of bit `j` of instance `i` of pack `y`
 //! in segment `m` is `eq(point, (y, m)) * weights[j] * mu[i]`. A pack is sixteen consecutive steps.
@@ -14,13 +14,13 @@
 
 use std::ops::{Add, AddAssign};
 
-use crate::field::{E, K};
+use crate::field::{E, K, powers};
 pub use crate::hash::STATE_LANES;
 use crate::hash::{KECCAK_PI, KECCAK_RC, KECCAK_RHO, ROUNDS};
 use crate::layout::machine::{self, Kind, Source};
 use crate::layout::{
-    K_BITS, KECCAK_FLAG_COL, KECCAK_INW, KECCAK_OUT, KECCAK_PART_A_COL, KECCAK_PART_B_COL, OP_KECCAK, QKECCAK_SLOTS,
-    QKECCAK_SPARE,
+    K_BITS, KECCAK_FLAG_COL, KECCAK_INW, KECCAK_OUT, KECCAK_PART_A_COL, KECCAK_PART_B_COL, N_TABLES, OP_KECCAK,
+    QKECCAK_SLOTS, QKECCAK_SPARE, state_carrier,
 };
 use crate::multilinear::{dot, eq_eval, eq_kernel, log2_ceil, multilinear_eval, poly_eval};
 use crate::transcript::{Transcript, sumcheck};
@@ -53,29 +53,46 @@ pub struct Window {
     pub to: usize,
 }
 
-/// The virtual columns the machine declares: the output words, then the input words.
-const WORDS: &[machine::Word] = machine::TABLES[OP_KECCAK].words;
-/// The words a claim on the output weighs: those made of the permutation's output.
+/// Whether a word is made of the permutation's output, and not of columns its input's carrier holds.
+const fn is_output(word: &machine::Word) -> bool {
+    matches!(word.windows[0].source, Source::Output(_))
+}
+
+/// The position of table `table`'s first word among every table's, the tables in order.
+const fn first_word(table: usize) -> usize {
+    let (mut first, mut t) = (0, 0);
+    while t < table {
+        first += machine::TABLES[t].words.len();
+        t += 1;
+    }
+    first
+}
+
+const N_WORDS: usize = first_word(N_TABLES);
+
+/// KECCAK's words: the output words, then the input words.
+const KECCAK_WORDS: &[machine::Word] = machine::TABLES[OP_KECCAK].words;
+/// KECCAK's words made of the permutation's output.
 pub const OUTPUT_WORDS: usize = {
     let mut n = 0;
-    while n < WORDS.len() && matches!(WORDS[n].windows[0].source, Source::Output(_)) {
+    while n < KECCAK_WORDS.len() && is_output(&KECCAK_WORDS[n]) {
         n += 1;
     }
     n
 };
-/// The input words: those made of columns q_keccak's slots carry.
-pub const INPUT_WORDS: usize = WORDS.len() - OUTPUT_WORDS;
+/// KECCAK's input words: those made of columns q_keccak's slots carry.
+pub const INPUT_WORDS: usize = KECCAK_WORDS.len() - OUTPUT_WORDS;
 
-// The verifier takes the words' evaluations as two runs of columns, in the declared order.
+// The reference's guest takes KECCAK's words' evaluations as two runs of columns, in the declared order.
 const _: () = {
     assert!(KECCAK_INW == KECCAK_OUT + OUTPUT_WORDS);
     let mut w = 0;
-    while w < WORDS.len() {
-        assert!(WORDS[w].column == KECCAK_OUT + w);
+    while w < KECCAK_WORDS.len() {
+        assert!(KECCAK_WORDS[w].column == KECCAK_OUT + w);
         // `verify_keccak_batch` weighs the lanes by the first words' weights.
         if w < STATE_LANES {
             assert!(matches!(
-                WORDS[w].windows,
+                KECCAK_WORDS[w].windows,
                 [machine::Window { source: Source::Output(lane), from: 0, len: 64, to: 0 }] if *lane == w
             ));
         }
@@ -83,75 +100,87 @@ const _: () = {
     }
 };
 
-/// The slot of q_keccak that carries KECCAK's local column `column`.
-const fn slot_of(column: usize) -> usize {
-    match machine::TABLES[OP_KECCAK].columns[column].kind {
-        Kind::Slot(slot) => slot,
-        _ => panic!("no slot of q_keccak carries this column"),
+/// The slot that carries table `table`'s local column `column`, in the shared column that commits its states.
+const fn slot_of(table: usize, column: usize) -> usize {
+    match (machine::TABLES[table].columns[column].kind, state_carrier(table)) {
+        (Kind::Slot { carrier, slot }, Some(states)) if carrier == states => slot,
+        _ => panic!("the reduction's opening holds no slot with this column"),
     }
 }
 
 /// The most runs a declared word has.
 const MAX_WINDOWS: usize = {
-    let (mut most, mut w) = (0, 0);
-    while w < WORDS.len() {
-        if WORDS[w].windows.len() > most {
-            most = WORDS[w].windows.len();
+    let (mut most, mut table) = (0, 0);
+    while table < N_TABLES {
+        let words = machine::TABLES[table].words;
+        let mut w = 0;
+        while w < words.len() {
+            if words[w].windows.len() > most {
+                most = words[w].windows.len();
+            }
+            w += 1;
         }
-        w += 1;
+        table += 1;
     }
     most
 };
 
-/// The `N` declared words from `first` on, over the output's lanes or q_keccak's slots.
-struct WordWindows<const N: usize> {
-    windows: [[Window; MAX_WINDOWS]; N],
-    len: [usize; N],
+/// Every table's declared words, over the output's lanes or over the slots of the table's carrier.
+struct WordWindows {
+    windows: [[Window; MAX_WINDOWS]; N_WORDS],
+    len: [usize; N_WORDS],
 }
 
-impl<const N: usize> WordWindows<N> {
-    const fn declared(first: usize, output: bool) -> Self {
+impl WordWindows {
+    const fn declared() -> Self {
         let empty = Window {
             slot: 0,
             from: 0,
             len: 0,
             to: 0,
         };
-        let mut words = Self {
-            windows: [[empty; MAX_WINDOWS]; N],
-            len: [0; N],
+        let mut all = Self {
+            windows: [[empty; MAX_WINDOWS]; N_WORDS],
+            len: [0; N_WORDS],
         };
-        let mut w = 0;
-        while w < N {
-            let windows = WORDS[first + w].windows;
-            let mut k = 0;
-            while k < windows.len() {
-                let machine::Window { source, from, len, to } = windows[k];
-                let slot = match source {
-                    Source::Output(lane) if output => lane,
-                    Source::Column(column) if !output => slot_of(column),
-                    _ => panic!("a word reads the output or the committed slots, not both"),
-                };
-                words.windows[w][k] = Window { slot, from, len, to };
-                k += 1;
+        let mut table = 0;
+        while table < N_TABLES {
+            let words = machine::TABLES[table].words;
+            let mut w = 0;
+            while w < words.len() {
+                let windows = words[w].windows;
+                let at = first_word(table) + w;
+                let mut k = 0;
+                while k < windows.len() {
+                    let machine::Window { source, from, len, to } = windows[k];
+                    let slot = match source {
+                        Source::Output(lane) if is_output(&words[w]) => lane,
+                        Source::Column(column) if !is_output(&words[w]) => slot_of(table, column),
+                        _ => panic!("a word reads the output or the committed slots, not both"),
+                    };
+                    all.windows[at][k] = Window { slot, from, len, to };
+                    k += 1;
+                }
+                all.len[at] = windows.len();
+                w += 1;
             }
-            words.len[w] = windows.len();
-            w += 1;
+            table += 1;
         }
-        words
+        all
     }
 
-    fn get(&self, w: usize) -> &[Window] {
-        &self.windows[w][..self.len[w]]
+    fn get(&self, table: usize, w: usize) -> &[Window] {
+        let at = first_word(table) + w;
+        &self.windows[at][..self.len[at]]
     }
 }
 
-static OUTPUT_WINDOWS: WordWindows<OUTPUT_WORDS> = WordWindows::declared(0, true);
-static INPUT_WINDOWS: WordWindows<INPUT_WORDS> = WordWindows::declared(OUTPUT_WORDS, false);
+static WINDOWS: WordWindows = WordWindows::declared();
 
 /// Output word `w`'s windows over the output's lanes.
 pub fn output_word_windows(w: usize) -> &'static [Window] {
-    OUTPUT_WINDOWS.get(w)
+    assert!(w < OUTPUT_WORDS);
+    WINDOWS.get(OP_KECCAK, w)
 }
 
 /// The value of a word of windows over `slots`.
@@ -170,13 +199,13 @@ pub fn output_words(output: &[u64; STATE_LANES]) -> [u64; OUTPUT_WORDS] {
 
 /// q_keccak's slot holding the KECCAK flag word `F`, and the ones holding a placed write's partial fills `part_b` and
 /// `part_a`.
-pub const FLAG_SLOT: usize = slot_of(KECCAK_FLAG_COL);
-pub const PART_B_SLOT: usize = slot_of(KECCAK_PART_B_COL);
-pub const PART_A_SLOT: usize = slot_of(KECCAK_PART_A_COL);
+pub const FLAG_SLOT: usize = slot_of(OP_KECCAK, KECCAK_FLAG_COL);
+pub const PART_B_SLOT: usize = slot_of(OP_KECCAK, KECCAK_PART_B_COL);
+pub const PART_A_SLOT: usize = slot_of(OP_KECCAK, KECCAK_PART_A_COL);
 
 /// Input word `v`'s windows over q_keccak's slots.
 pub fn input_word_windows(v: usize) -> &'static [Window] {
-    INPUT_WINDOWS.get(v)
+    WINDOWS.get(OP_KECCAK, OUTPUT_WORDS + v)
 }
 
 /// A row's input words, from its input lanes, its flag word and its partial fills `part_b` and `part_a`.
@@ -394,47 +423,64 @@ fn slot_row(shape: KeccakShape, claim: &Claim, first: usize, count: usize, slots
     row
 }
 
-/// The weights per `64 slot + bit` of a claim combining by `words` the words of `windows`: bit `z` of a word weighs
-/// `x^z`.
-fn weights_of(windows: fn(usize) -> &'static [Window], words: &[E], len: usize) -> Vec<E> {
-    let mut weights = vec![E::ZERO; len];
-    for (w, &weight) in words.iter().enumerate() {
-        for win in windows(w) {
-            for z in 0..win.len {
-                weights[64 * win.slot + win.from + z] += weight * K(1 << (win.to + z));
-            }
+/// Add a word of `windows` scaled by `weight` to a claim's weights per `64 slot + bit`: bit `z` of a word weighs `x^z`.
+fn add_word(weights: &mut [E], windows: &[Window], weight: E) {
+    for win in windows {
+        for z in 0..win.len {
+            weights[64 * win.slot + win.from + z] += weight * K(1 << (win.to + z));
         }
+    }
+}
+
+/// The bit weights of a claim combining KECCAK's output words by `words`.
+pub fn output_weights(words: &[E]) -> Vec<E> {
+    let mut weights = vec![E::ZERO; BITS];
+    for (w, &weight) in words.iter().enumerate().take(OUTPUT_WORDS) {
+        add_word(&mut weights, output_word_windows(w), weight);
     }
     weights
 }
 
-/// The bit weights of a claim combining the output words by `words`.
-pub fn output_weights(words: &[E]) -> Vec<E> {
-    weights_of(output_word_windows, &words[..words.len().min(OUTPUT_WORDS)], BITS)
+/// A table's claims on its words at one point, as the two claims the Keccak reduction takes: each its weights and its
+/// value.
+pub struct WordClaims {
+    /// On the permutation's output, bit `j` being bit `j % 64` of lane `j / 64`.
+    pub output: (Vec<E>, E),
+    /// On the committed slots, bit `z` of slot `s` at `64 s + z`.
+    pub input: (Vec<E>, E),
 }
 
-/// The weights per slot of q_keccak and bit, `64 slot + bit`, of a claim combining the input words by `rho`.
-pub fn input_weights(rho: &[E]) -> Vec<E> {
-    weights_of(
-        input_word_windows,
-        &rho[..rho.len().min(INPUT_WORDS)],
-        64 * (QKECCAK_SLOTS + QKECCAK_SPARE),
-    )
+/// Batch the claims `values` holds for the words of table `table`, its columns' evaluations, by the powers of
+/// `challenge` in the declared order (§sec:e2e-keccak).
+pub fn word_claims(table: usize, challenge: E, values: &[E]) -> WordClaims {
+    let mut claims = WordClaims {
+        output: (vec![E::ZERO; BITS], E::ZERO),
+        input: (vec![E::ZERO; 64 * (QKECCAK_SLOTS + QKECCAK_SPARE)], E::ZERO),
+    };
+    let words = machine::TABLES[table].words;
+    for (w, (word, scale)) in words.iter().zip(powers(challenge, words.len())).enumerate() {
+        let (weights, value) = if is_output(word) {
+            &mut claims.output
+        } else {
+            &mut claims.input
+        };
+        add_word(weights, WINDOWS.get(table, w), scale);
+        *value += scale * values[word.column];
+    }
+    claims
 }
 
-/// The weight a claim combining the input words by `rho` puts on each slice at the slot point whose eq table is
-/// `slots`.
-pub fn input_slice_weights(rho: &[E], slots: &[E]) -> [E; 64] {
-    let weights = input_weights(rho);
+/// The weight a claim of these weights per slot and bit puts on each slice at the slot point whose eq table is `slots`.
+fn slice_weights(weights: &[E], slots: &[E]) -> [E; 64] {
     std::array::from_fn(|z| weights.chunks(64).zip(slots).map(|(w, &s)| s * w[z]).sum())
 }
 
 /// The reduction: a claim on every segment's output at `instance`, `depth` layers down to the committed states, then
 /// one opening of them. The last segment's output is the permutation's: `output` weighs its bits (bit `j` is bit
 /// `j % 64` of lane `j / 64`) and `output_value` claims the weighted sum at `instance`. The other segments' outputs are
-/// committed. `inputs` weighs the input words ([`input_words`]) and `input_value` claims their weighted sum at
-/// `instance`, opened at bit level with the committed states. Returns the opening's point and its 64 slices, the bits
-/// of `q_keccak` there.
+/// committed. `inputs` weighs the bits of the committed slots (bit `z` of slot `s` at `64 s + z`, none for no claim) and
+/// `input_value` claims the weighted sum at `instance`, opened with the committed states. Returns the opening's point
+/// and its 64 slices, the bits of the committed column there.
 pub(crate) fn verify_keccak(
     transcript: &mut Transcript,
     shape: KeccakShape,
@@ -447,7 +493,7 @@ pub(crate) fn verify_keccak(
     require(
         instance.len() == shape.log_steps
             && output.len() == BITS
-            && inputs.len() <= INPUT_WORDS
+            && (inputs.is_empty() || inputs.len() == 64 << shape.slot_bits())
             && shape.log_steps >= PACK_BITS,
         VerifierError::AnnouncedTableSizes,
     )?;
@@ -467,7 +513,7 @@ pub(crate) fn verify_keccak(
         claim = verify_layer(transcript, shape, step, &claim)?;
     }
 
-    // Three claims on q_keccak: the inputs' the layers leave, and at `instance` the committed outputs' and the input
+    // Three claims on the committed column: the inputs' the layers leave, and at `instance` the committed outputs' and the input
     // words'. Batched by the powers of gamma, one sumcheck over the step then the slot, then the 64 slices there.
     let gamma = transcript.sample();
     let value = claim.value + gamma * (committed + gamma * input_value);
@@ -481,7 +527,7 @@ pub(crate) fn verify_keccak(
         let on_instance = eq_eval(instance, step);
         let inputs_row = slot_row(shape, &claim, 0, shape.segments(), &slots);
         let committed_row = slot_row(shape, &first, 1, shape.segments() - 1, &slots);
-        let words_row = input_slice_weights(inputs, &slots);
+        let words_row = slice_weights(inputs, &slots);
         let weights: Vec<E> = (0..K_BITS)
             .map(|z| on_inputs * inputs_row[z] + on_instance * gamma * (committed_row[z] + gamma * words_row[z]))
             .collect();
@@ -493,7 +539,7 @@ pub(crate) fn verify_keccak(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::field::{powers, random_e};
+    use crate::field::random_e;
 
     /// `v^(2^n)`.
     fn frobenius(v: E, n: usize) -> E {

@@ -31,6 +31,10 @@ const OWNERS: &[(&str, &str)] = &[
     ),
     ("verifier/src/keccak.rs", "Derive virtual words from the declaration"),
     (
+        "verifier/src/ring_switch.rs",
+        "Switch every declared carrier's opening by one map",
+    ),
+    (
         "verifier/src/lib.rs",
         "Reduce the declared words and bind the declared public cells",
     ),
@@ -296,8 +300,10 @@ impl<'ast> Visit<'ast> for Inspection {
     }
 
     fn visit_item_static(&mut self, item: &'ast syn::ItemStatic) {
-        if matches!(item.ident.to_string().as_str(), "INPUT_WINDOWS" | "OUTPUT_WINDOWS")
-            && !matches!(&*item.expr, Expr::Call(call)
+        if matches!(
+            item.ident.to_string().as_str(),
+            "WINDOWS" | "INPUT_WINDOWS" | "OUTPUT_WINDOWS"
+        ) && !matches!(&*item.expr, Expr::Call(call)
                 if matches!(&*call.func, Expr::Path(p) if path_is(&p.path, "WordWindows", "declared")))
         {
             self.violations.push(format!("handwritten window table {}", item.ident));
@@ -423,6 +429,7 @@ fn one_declaration_owns_the_air() {
 #[case::slot("fn code() { slot(3); }")]
 #[case::suffix("fn code() { zero_from(7); }")]
 #[case::window("static INPUT_WINDOWS: [usize; 1] = [4];")]
+#[case::all_windows("static WINDOWS: [usize; 1] = [4];")]
 #[case::names("const SET_COLUMNS: &[&str] = &[\"o\"];")]
 #[case::product("const TOWER_LANES: [usize; 2] = [0, 1];")]
 #[case::helper("impl Flushes { fn state_step() {} }")]

@@ -47,13 +47,10 @@ pub use whir::{Subspace, WhirConfig, derive_config, subspace_roots};
 use bus::{ColumnClaim, table_sumcheck, verify_bus_balance};
 use field::powers;
 use hash::{ROUNDS, STATE_LANES};
-use keccak::{INPUT_WORDS, KeccakShape, LANE_BITS, OUTPUT_WORDS, output_weights, verify_keccak};
-use layout::{
-    GLOBAL_COLUMN_BASES, KECCAK_INW, KECCAK_OUT, MEMORY_0, N_TABLES, OP_KECCAK, PUBLIC_AXIS, QKECCAK, build_layout,
-    public_input_lines,
-};
+use keccak::{KeccakShape, LANE_BITS, output_weights, verify_keccak, word_claims};
+use layout::{GLOBAL_COLUMN_BASES, MEMORY_0, N_TABLES, PUBLIC_AXIS, build_layout, public_input_lines};
 use multilinear::{dot, eq_eval, eq_kernel, multilinear_eval};
-use ring_switch::ring_switch;
+use ring_switch::RingMap;
 use std::ops::Range;
 use transcript::Transcript;
 use whir::verify_whir;
@@ -144,7 +141,7 @@ fn require(condition: bool, error: VerifierError) -> Result<(), VerifierError> {
     if condition { Ok(()) } else { Err(error) }
 }
 
-/// The stacked opening's batching is accounted for up to this many claims, the ring-switched one included. The count
+/// The stacked opening's batching is accounted for up to this many claims, the ring-switched ones included. The count
 /// follows from the announced shape, so a replay checks it too, like the committed size.
 pub const MAX_STACKED_CLAIMS: usize = 512;
 
@@ -199,7 +196,7 @@ pub struct Summary {
     /// The stacked bytecode's point, `(zeta_low, a)`, `a` the fingerprint's slot point. Its value there is the claim an
     /// aggregate defers.
     pub bytecode_point: Vec<E>,
-    /// The positions of the scalars the Keccak reduction reads, in [`Read::scalars`].
+    /// The positions of the scalars the Keccak reductions read, in [`Read::scalars`].
     pub keccak_scalars: Range<usize>,
     /// What the walk read of the proof.
     pub read: Read,
@@ -259,26 +256,13 @@ pub fn verify_keccak_batch(
     let output = transcript.next_scalar()?;
     let weights = output_weights(&lane_weights[..STATE_LANES]);
     let (point, slices) = verify_keccak(&mut transcript, shape, &instance, (&weights, output), (&[], E::ZERO))?;
-    let (target, weight) = ring_switch(point, &slices, &mut transcript);
+    let (target, weight) = RingMap::sample(&mut transcript).switch(point, &slices);
     let claims: Vec<StackClaim> = vec![(Box::new(weight), target), ood];
     // The commitment encodes the lanes the states fill, as an execution proof's does.
     let states = (STATE_LANES * shape.segments()) as u64;
     let lanes = layout::committed_lanes(states << log_steps, stack_log);
     verify_stacked_opening(&mut transcript, root, stack_log, lanes, log_inv_rate, &claims)?;
     transcript.finish().map(drop)
-}
-
-/// The KECCAK table's claims at its point on the output words, `out`, and the input words, `input`, as one claim on the
-/// output's bits and one on the input words, batched by the powers of one challenge `r_word`, output word `w`
-/// weighing `r_word^w` and input word `v` weighing `r_word^(OUTPUT_WORDS + v)` (§sec:e2e-keccak): what the Keccak
-/// reduction takes. Each is its weights, per bit and per word, and its value.
-fn keccak_claims(transcript: &mut Transcript, out: &[E], input: &[E]) -> [(Vec<E>, E); 2] {
-    let weights = powers(transcript.sample(), OUTPUT_WORDS + INPUT_WORDS);
-    let (w_out, w_in) = weights.split_at(OUTPUT_WORDS);
-    [
-        (output_weights(w_out), dot(w_out, out)),
-        (w_in.to_vec(), dot(w_in, input)),
-    ]
 }
 
 fn walk(bytecode: &Bytecode, public_input: &[u8; 32], proof: &[u8], checked: bool) -> Result<Summary, VerifierError> {
@@ -351,33 +335,37 @@ fn walk(bytecode: &Bytecode, public_input: &[u8; 32], proof: &[u8], checked: boo
         });
     }
 
-    // 6] KECCAK validity. The table's claims on its output and input words become a claim on the output and one on the
-    // input words at the table's point (`keccak_claims`), which the reduction takes: they leave the batch, their columns
-    // having no placement.
-    let (point, values) = &evaluations[OP_KECCAK];
+    // 6] Permutation validity, a table at a time. A table's claims on its words become a claim on the output and one on
+    // the committed slots at the table's point (`word_claims`), which its reduction takes: they leave the batch, their
+    // columns having no placement.
     let keccak_start = transcript.scalars_read();
-    let [output, inputs] = keccak_claims(
-        &mut transcript,
-        &values[KECCAK_OUT..KECCAK_OUT + OUTPUT_WORDS],
-        &values[KECCAK_INW..KECCAK_INW + INPUT_WORDS],
-    );
-    let (opening, slices) = verify_keccak(
-        &mut transcript,
-        layout.keccak,
-        point,
-        (&output.0, output.1),
-        (&inputs.0, inputs.1),
-    )?;
+    let mut openings = Vec::with_capacity(layout.reductions.len());
+    for reduction in &layout.reductions {
+        let (point, values) = &evaluations[reduction.table];
+        let words = word_claims(reduction.table, transcript.sample(), values);
+        openings.push(verify_keccak(
+            &mut transcript,
+            reduction.shape,
+            point,
+            (&words.output.0, words.output.1),
+            (&words.input.0, words.input.1),
+        )?);
+    }
     let keccak_scalars = keccak_start..transcript.scalars_read();
 
-    // 7] Ring-switching: the opening's slices. Its claim is supported on q_keccak's region of the stack, so its weight
-    // carries the placement's selector, and it leads the batch, taking the first power.
-    let qkeccak = layout.placements[QKECCAK].expect("q_keccak is committed");
-    let (target, weight) = ring_switch(opening, &slices, &mut transcript);
-    let mut stack_claims: Vec<StackClaim> = vec![(
-        Box::new(move |x| qkeccak.eq_above(x) * weight(&x[..qkeccak.variables])),
-        target,
-    )];
+    // 7] Ring-switching: every opening's slices, by one map drawn once they are all fixed. An opening's claim is
+    // supported on its carrier's region of the stack, so its weight carries the placement's selector. These claims lead
+    // the batch, taking the first powers.
+    let ring_map = RingMap::sample(&mut transcript);
+    let mut stack_claims: Vec<StackClaim> = Vec::new();
+    for (reduction, (opening, slices)) in layout.reductions.iter().zip(openings) {
+        let carrier = layout.placements[reduction.carrier].expect("a carrier is committed");
+        let (target, weight) = ring_map.switch(opening, &slices);
+        stack_claims.push((
+            Box::new(move |x| carrier.eq_above(x) * weight(&x[..carrier.variables])),
+            target,
+        ));
+    }
     stack_claims.extend(claims.iter().filter_map(|claim| claim.on_stack(&layout)));
     stack_claims.push(ood);
     verify_stacked_opening(

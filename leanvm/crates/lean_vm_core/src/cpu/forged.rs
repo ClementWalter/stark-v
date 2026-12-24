@@ -15,42 +15,39 @@ use soundness::keccak::read_address;
 use std::sync::LazyLock;
 use verifier::VerifierError::{self, *};
 use verifier::layout::{
-    BYTECODE_FINAL_COUNTERS, OP_DEREF, OP_JUMP, OP_KECCAK, OP_MUL, OP_SET, OP_XOR, table_log_heights,
+    BYTECODE_FINAL_COUNTERS, OP_DEREF, OP_JUMP, OP_KECCAK, OP_MUL, OP_SET, OP_XOR, Reduction, table_log_heights,
 };
 
 const LOG_INV_RATE: usize = 1;
 
-/// The witness whose columns are `columns`, in global order, the Keccak reduction's committed states built from
-/// `keccak_inputs`.
-fn witness_of(columns: Vec<Vec<u64>>, keccak_inputs: Vec<[u64; 25]>, rows: [usize; tables::N_TABLES]) -> Witness {
+/// The witness whose columns are `columns`, in global order, a shared column that commits states left empty: they are
+/// built from `states`, what each table that permutes takes.
+fn witness_of(columns: Vec<Vec<u64>>, states: Vec<Vec<[u64; 25]>>, rows: [usize; tables::N_TABLES]) -> Witness {
     let log_of = |column: usize| crate::log2_strict_usize(columns[column].len());
     let (log_mem, log_bytecode) = (log_of(MEMORY_0), log_of(BYTECODE_FINAL_COUNTERS));
     let layout = layout_of(log_bytecode, log_mem, rows);
     let mut q = vec![F64::ZERO; layout.shape.committed_len()];
-    let (states, _) = layout.window(QKECCAK);
-    let steps = 1 << layout.taus[OP_KECCAK];
-    // SAFETY: `place` writes only words.
-    let window = unsafe { primitives::as_uninit_mut(&mut q[states..][..SLOTS * steps]) };
-    let keccak_reduction = Blocks(keccak_inputs).place(rows[OP_KECCAK], window);
+    let mut place = |(reduction, inputs): (Reduction, Vec<[u64; 25]>)| {
+        let (start, _) = layout.window(reduction.carrier);
+        // SAFETY: `place` writes only words.
+        let window = unsafe { primitives::as_uninit_mut(&mut q[start..][..SLOTS << layout.taus[reduction.table]]) };
+        Blocks(inputs).place(rows[reduction.table], window)
+    };
+    let keccak_reductions = layout.reductions().into_iter().zip(states).map(&mut place).collect();
     let mut virt = Vec::new();
-    for (column, words) in columns.into_iter().enumerate().filter(|&(column, _)| column != QKECCAK) {
+    for (column, words) in columns.into_iter().enumerate().filter(|(_, words)| !words.is_empty()) {
         let values: Vec<F64> = words.into_iter().map(F64).collect();
-        let start = match keccak_column(column) {
-            Some(KeccakColumn::Virtual) => {
-                virt.push((column, values));
-                continue;
-            }
-            Some(KeccakColumn::Slot(slot)) => states + slot * steps,
-            None => layout.window(column).0,
-        };
-        q[start..][..values.len()].copy_from_slice(&values);
+        match layout.values_at(column) {
+            Some(at) => q[at].copy_from_slice(&values),
+            None => virt.push((column, values)),
+        }
     }
     Witness {
         q,
         virt,
         layout,
         log_mem,
-        keccak_reduction,
+        keccak_reductions,
     }
 }
 
@@ -79,7 +76,7 @@ fn prove_forged(machine: &Machine, statement: &Statement, alter: impl FnOnce(&mu
     let mut columns = machine.columns();
     alter(&mut columns);
     let rows = machine.announced_rows().map(|rows| rows as usize);
-    let witness = witness_of(columns, machine.keccak_inputs(), rows);
+    let witness = witness_of(columns, vec![machine.keccak_inputs()], rows);
     let ps = ProverState::new(
         verifier::Digest(statement.program.bytecode().fiat_shamir_iv()).words(),
         verifier::Digest(public_input_bytes(&statement.public_input)).words(),

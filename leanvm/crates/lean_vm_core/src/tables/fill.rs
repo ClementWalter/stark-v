@@ -14,7 +14,7 @@ use std::mem::MaybeUninit;
 pub(crate) const RUN: usize = 32;
 
 /// Where one column's values go: its window in the stacked witness, a buffer of its own if the column is virtual, or
-/// nothing if `q_keccak` already holds it.
+/// nothing if the states its table permutes already hold it.
 pub(crate) type ColumnOut<'a> = &'a mut [MaybeUninit<F64>];
 
 /// Proof that every window of a set of columns was written, which only the passes below give: the stack is allocated
@@ -29,8 +29,8 @@ pub(crate) struct FillCtx<'a> {
     /// `g^0..`, past every cell and count of the run.
     pub(crate) gpow: &'a [F64],
     pub(crate) prog: &'a [Op],
-    /// The `KECCAK` rows' input lanes, lane `l` of row `j` at `l·2^tau + j`: the committed states' first slots.
-    pub(crate) keccak_inputs: &'a [F64],
+    /// The committed states of a table that permutes, lane `l` of row `j`'s input at `l·2^tau + j`.
+    pub(crate) states: &'a [F64],
     /// The table's height `2^tau`, the length of its windows.
     pub(crate) height: usize,
     /// The row held past the trace's.
@@ -51,10 +51,10 @@ impl FillCtx<'_> {
         self.mem.word(cell as usize).to_limbs().map(F64)
     }
 
-    /// The input lanes of `KECCAK` row `j`.
+    /// The lanes row `j` permutes.
     #[inline(always)]
     pub(crate) fn keccak_input(&self, j: usize) -> [F64; STATE_LANES] {
-        std::array::from_fn(|lane| self.keccak_inputs[lane * self.height + j])
+        std::array::from_fn(|lane| self.states[lane * self.height + j])
     }
 
     /// Write `N` columns in one pass, so a row, its instruction and the words it names are read once:

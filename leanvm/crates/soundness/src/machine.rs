@@ -349,7 +349,7 @@ impl Machine {
                 Extent::One => 1,
                 Extent::Memory => self.memory.len(),
                 Extent::Bytecode => self.ops.len(),
-                Extent::Keccak => panic!("no boundary runs over the KECCAK rows"),
+                Extent::Table(_) => panic!("no boundary runs over a table's rows"),
             };
             for i in 0..rows {
                 flush(self.boundary_tuple(&columns, push, i), 1);

@@ -69,6 +69,15 @@ struct BusLayout {
     tables: Vec<Placement>,    // one per block a table owns, in the side's own block order
 }
 
+/// `PartialEq` for a check at compile time.
+const fn same_extent(a: Extent, b: Extent) -> bool {
+    match (a, b) {
+        (Extent::One, Extent::One) | (Extent::Memory, Extent::Memory) | (Extent::Bytecode, Extent::Bytecode) => true,
+        (Extent::Table(a), Extent::Table(b)) => a == b,
+        _ => false,
+    }
+}
+
 // A shared column a boundary names has that boundary's rows, so its claim is made at zeta's low coordinates. The
 // program's words sit in a boundary over the bytecode.
 const _: () = {
@@ -77,7 +86,7 @@ const _: () = {
         while slot < tuple.len() {
             match tuple[slot] {
                 Coordinate::Shared(column) => {
-                    assert!(SHARED[column].extent as usize == extent as usize && SHARED[column].slots == 1);
+                    assert!(same_extent(SHARED[column].extent, extent) && SHARED[column].slots == 1);
                 }
                 Coordinate::Program(_) => assert!(matches!(extent, Extent::Bytecode)),
                 _ => {}
