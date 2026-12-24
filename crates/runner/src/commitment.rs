@@ -100,7 +100,7 @@ impl MemoryLayout {
             io_base,
             io_end,
             input_base: loaded.input_len_addr,
-            input_end: loaded.input_start_addr + input_len.next_multiple_of(4),
+            input_end: loaded.input_start_addr + input_len.next_multiple_of(air::WORD_BYTES),
             output_len_addr: loaded.output_len_addr,
             output_data_addr: loaded.output_data_addr,
             output_base: loaded.output_len_addr,
@@ -114,17 +114,11 @@ impl MemoryLayout {
     }
 
     pub(crate) fn is_public_output_addr(&self, addr: u32, output_len: u32) -> bool {
-        let len_addr = self.output_len_addr & !3;
+        let len_addr = air::word_base(self.output_len_addr);
         if addr == len_addr {
             return true;
         }
-        if output_len == 0 {
-            return false;
-        }
-        let start = self.output_data_addr & !3;
-        let end = self.output_data_addr.wrapping_add(output_len);
-        let end_aligned = end.wrapping_add(3) & !3;
-        addr >= start && addr < end_aligned
+        crate::output_word_range(self.output_data_addr, output_len).contains(&addr)
     }
 
     pub(crate) fn is_rw_addr(&self, addr: u32) -> bool {
@@ -404,12 +398,12 @@ fn collect_memory_commitment(
     let mut mem_addrs = BTreeSet::new();
     for addr in memory.keys() {
         if layout.is_rw_addr(addr) {
-            mem_addrs.insert(addr & !3);
+            mem_addrs.insert(air::word_base(addr));
         }
     }
     for addr in tracer.mem_clock.keys().copied() {
         if layout.is_rw_addr(addr) {
-            mem_addrs.insert(addr & !3);
+            mem_addrs.insert(air::word_base(addr));
         }
     }
 

@@ -119,7 +119,7 @@ impl PublicData {
         let output_data_end = run_result
             .output_data_addr
             .wrapping_add(run_result.output_len);
-        let output_len_word_addr = run_result.output_len_addr & !3;
+        let output_len_word_addr = air::word_base(run_result.output_len_addr);
         let mut output_words = Vec::new();
         for word in &run_result.output_words {
             if let Some(&clock) = tracer.mem_clock.get(&word.addr) {

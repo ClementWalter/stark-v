@@ -123,7 +123,7 @@ impl ProgramCommitment {
                 | Opcode::Bltu
                 | Opcode::Bgeu
         );
-        if !is_control_flow || !pc.is_multiple_of(4) {
+        if !is_control_flow || !pc.is_multiple_of(air::WORD_BYTES) {
             return false;
         }
         let mut cpu = Cpu::new(pc, 0, 0);
@@ -148,7 +148,7 @@ impl ProgramCommitment {
 /// input covers.
 fn check_io_memory(loaded: &LoadedElf) -> Result<(), ProgramCommitmentError> {
     let addr = loaded.halt_flag_addr;
-    if !addr.is_multiple_of(4) {
+    if !addr.is_multiple_of(air::WORD_BYTES) {
         return Err(ProgramCommitmentError::MisalignedHaltFlag { addr });
     }
     let is_public = [
@@ -156,7 +156,7 @@ fn check_io_memory(loaded: &LoadedElf) -> Result<(), ProgramCommitmentError> {
         (loaded.output_len_addr, loaded.output_end_addr),
     ]
     .into_iter()
-    .any(|(start, end)| addr < end && addr.saturating_add(4) > start);
+    .any(|(start, end)| addr < end && addr.saturating_add(air::WORD_BYTES) > start);
     if is_public {
         return Err(ProgramCommitmentError::PublicHaltFlag { addr });
     }
@@ -175,7 +175,7 @@ fn check_io_memory(loaded: &LoadedElf) -> Result<(), ProgramCommitmentError> {
 fn initial_rw_leaves(loaded: &LoadedElf, layout: &MemoryLayout) -> FxHashMap<u32, MerkleValue> {
     let mut leaves = FxHashMap::default();
     for addr in loaded.memory.keys().filter(|addr| layout.is_rw_addr(*addr)) {
-        let word_addr = addr & !3;
+        let word_addr = air::word_base(addr);
         if !layout.is_input_addr(word_addr) {
             insert_word_leaves(&mut leaves, word_addr, loaded.memory.read_u32(word_addr));
         }

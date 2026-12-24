@@ -190,9 +190,11 @@ pub fn check_output(
         length.addr == layout.output_len_addr && length.value == io.output_len,
         OutputShape,
     )?;
-    let first = layout.output_data_addr & !3;
+    let first = air::word_base(layout.output_data_addr);
     let end = layout.output_data_addr + io.output_len;
-    let expected = (first..end).step_by(4).filter(|_| io.output_len != 0);
+    let expected = (first..end)
+        .step_by(air::WORD_BYTES as usize)
+        .filter(|_| io.output_len != 0);
     ensure(data.iter().map(|word| word.addr).eq(expected), OutputShape)
 }
 
@@ -203,7 +205,9 @@ pub fn check_input(program: &ProgramCommitment, io: &IoEntries) -> Result<(), Pr
 
     let layout = &program.io;
     ensure(io.input_len_addr == layout.input_len_addr, InputAddress)?;
-    let capacity = layout.input_end.saturating_sub(layout.input_len_addr + 4);
+    let capacity = layout
+        .input_end
+        .saturating_sub(layout.input_len_addr + air::WORD_BYTES);
     // Without a length word, the guest would read a length nobody claimed.
     ensure(
         !io.input_words.is_empty() && io.input_is_canonical() && io.input_len <= capacity,

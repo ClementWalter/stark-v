@@ -37,6 +37,11 @@ pub const MAX_TREE_HEIGHT: u32 = 31;
 /// RV32 words set the address stride for instructions and public I/O.
 pub const WORD_BYTES: u32 = u32::BITS / u8::BITS;
 
+/// Memory accesses and public claims identify a word by its first byte.
+pub const fn word_base(address: u32) -> u32 {
+    address & !(WORD_BYTES - 1)
+}
+
 /// First address past the ones a program row can hold: `range_check_20` looks
 /// up the word index of an instruction.
 pub const PROGRAM_ADDRESS_LIMIT: u32 = WORD_BYTES

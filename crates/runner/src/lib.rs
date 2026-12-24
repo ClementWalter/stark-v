@@ -35,7 +35,7 @@ pub(crate) fn get_or_decode(cache: &mut InstCache, mem: &Memory, pc: u32) -> Opt
 
 /// The program table only holds instructions at word boundaries.
 fn fetch(cache: &mut InstCache, mem: &Memory, pc: u32) -> Result<DecodedInst, RunError> {
-    if !pc.is_multiple_of(4) {
+    if !pc.is_multiple_of(air::WORD_BYTES) {
         return Err(RunError::MisalignedPc { pc });
     }
     get_or_decode(cache, mem, pc).ok_or(RunError::InvalidInstruction { pc })
@@ -533,9 +533,10 @@ fn writes_output_region(cpu: &Cpu, inst: &DecodedInst, io: IoAddrs) -> bool {
     };
     let addr = cpu.reg(inst.rs1).wrapping_add(inst.imm as u32);
     let end = addr.wrapping_add(width);
-    let len_word = io.output_len & !3;
+    let len_word = air::word_base(io.output_len);
     let overlaps = |lo: u32, hi: u32| addr < hi && end > lo;
-    overlaps(len_word, len_word.wrapping_add(4)) || overlaps(io.output_data, io.output_end)
+    overlaps(len_word, len_word.wrapping_add(air::WORD_BYTES))
+        || overlaps(io.output_data, io.output_end)
 }
 
 /// The effective address and access width of a load/store, or `None` for a
@@ -650,12 +651,22 @@ fn make_run_result(
 
 /// The input length word followed by the data, padded with zero bytes.
 pub fn public_input_words(input: &[u8]) -> Vec<u32> {
-    let data = input.chunks(4).map(|bytes| {
-        let mut word = [0; 4];
+    let data = input.chunks(air::WORD_BYTES as usize).map(|bytes| {
+        let mut word = [0; air::WORD_BYTES as usize];
         word[..bytes.len()].copy_from_slice(bytes);
         u32::from_le_bytes(word)
     });
     core::iter::once(input.len() as u32).chain(data).collect()
+}
+
+/// The runner commits and reads whole words, even for a partial final word.
+fn output_word_range(start: u32, length: u32) -> core::ops::Range<u32> {
+    let first = air::word_base(start);
+    if length == 0 {
+        return first..first;
+    }
+    let end = start.wrapping_add(length).wrapping_add(air::WORD_BYTES - 1);
+    first..air::word_base(end)
 }
 
 pub(crate) fn collect_output_words(
@@ -665,24 +676,16 @@ pub(crate) fn collect_output_words(
     output_len: u32,
 ) -> Vec<IoWord> {
     let mut words = Vec::new();
-    let len_addr = output_len_addr & !3;
+    let len_addr = air::word_base(output_len_addr);
     words.push(IoWord {
         addr: len_addr,
         value: mem.read_u32(len_addr),
     });
-    if output_len == 0 {
-        return words;
-    }
-    let start = output_data_addr & !3;
-    let end = output_data_addr.wrapping_add(output_len);
-    let end_aligned = end.wrapping_add(3) & !3;
-    let mut addr = start;
-    while addr < end_aligned {
+    for addr in output_word_range(output_data_addr, output_len).step_by(air::WORD_BYTES as usize) {
         words.push(IoWord {
             addr,
             value: mem.read_u32(addr),
         });
-        addr = addr.wrapping_add(4);
     }
     words
 }
@@ -690,6 +693,19 @@ pub(crate) fn collect_output_words(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[rstest::rstest]
+    #[case::empty(5, 0, 4..4)]
+    #[case::last_byte(7, 1, 4..8)]
+    #[case::straddles_words(7, 2, 4..12)]
+    #[case::whole_word(8, 4, 8..12)]
+    fn output_covers_exactly_the_touched_words(
+        #[case] start: u32,
+        #[case] length: u32,
+        #[case] expected: core::ops::Range<u32>,
+    ) {
+        assert_eq!(output_word_range(start, length), expected);
+    }
 
     #[rstest::rstest]
     #[case::no_data(&[], &[0])]
