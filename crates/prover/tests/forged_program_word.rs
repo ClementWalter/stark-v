@@ -13,8 +13,8 @@ use air::poseidon2::poseidon2_traced_digest;
 use air::trace::{MerkleTable, Poseidon2Table};
 
 use forgery::{
-    FINAL, INITIAL, Leaf, PROGRAM, Verdict, add_one_more, drop_one_fetch, guest_run, leaf_digest,
-    memory_leaves, merkle_row, program_leaves, prove_and_verify, push_tree,
+    FINAL, INITIAL, Leaf, PROGRAM, Verdict, add_one_more, drop_one_fetch, guest_image, guest_run,
+    leaf_digest, memory_leaves, merkle_row, program_leaves, prove_and_verify, push_tree,
 };
 
 /// A program row with `enabler = 0` opens no leaf and still emits its word.
@@ -94,8 +94,9 @@ fn test_full_proof_rejects_a_program_word_opened_from_the_final_memory_tree() {
     let word = drop_one_fetch(&mut run.tracer, pc);
     let [opcode, rd, rs1, imm] = word;
     let program = program_leaves(&run.tracer);
-    let initial = memory_leaves(&run.tracer, INITIAL);
-    let mut finals = memory_leaves(&run.tracer, FINAL);
+    let image = guest_image();
+    let initial = memory_leaves(&run.tracer, INITIAL).with_image(&image);
+    let mut finals = memory_leaves(&run.tracer, FINAL).with_image(&image);
     for (offset, value) in word.into_iter().enumerate() {
         finals.insert(pc + offset as u32, Leaf { value, openings: 1 });
     }
@@ -110,4 +111,23 @@ fn test_full_proof_rejects_a_program_word_opened_from_the_final_memory_tree() {
     let verdict = prove_and_verify(run);
 
     assert_eq!(verdict, Verdict::LookupsDoNotCancel);
+}
+
+/// The guest run is accepted with its memory trees rebuilt leaf by leaf.
+#[test]
+fn test_full_proof_accepts_memory_trees_that_list_the_image() {
+    let mut run = guest_run();
+    let image = guest_image();
+    let program = program_leaves(&run.tracer);
+    let initial = memory_leaves(&run.tracer, INITIAL).with_image(&image);
+    let finals = memory_leaves(&run.tracer, FINAL).with_image(&image);
+    run.tracer.merkle = MerkleTable::new();
+    run.tracer.poseidon2 = Poseidon2Table::new();
+    push_tree(&mut run.tracer, &program, PROGRAM);
+    push_tree(&mut run.tracer, &initial, INITIAL);
+    push_tree(&mut run.tracer, &finals, FINAL);
+
+    let verdict = prove_and_verify(run);
+
+    assert_eq!(verdict, Verdict::Accepted);
 }

@@ -110,6 +110,9 @@ pub enum MemoryFaultKind {
     /// A load or store touching the null page (address below the TEXT origin),
     /// which no valid pointer addresses.
     NullPage,
+    /// A load or store whose base register or address is at
+    /// [`air::MEMORY_ADDRESS_LIMIT`] or above, which no row can prove.
+    OutOfRange,
 }
 
 impl std::fmt::Display for MemoryFaultKind {
@@ -117,6 +120,7 @@ impl std::fmt::Display for MemoryFaultKind {
         match self {
             MemoryFaultKind::StoreIntoText => write!(f, "store into read-only code"),
             MemoryFaultKind::NullPage => write!(f, "null-page"),
+            MemoryFaultKind::OutOfRange => write!(f, "out-of-range"),
         }
     }
 }
@@ -556,8 +560,9 @@ fn mem_access(cpu: &Cpu, inst: &DecodedInst) -> Option<(u32, u32, bool)> {
     Some((addr, width, is_store))
 }
 
-/// Reject stores into the read-only code region and any access straddling the
-/// null page. Returns the fault to raise, or `None` if the access is allowed.
+/// Reject stores into the read-only code region, any access straddling the null
+/// page, and any access that no row can prove. Returns the fault to raise, or
+/// `None` if the access is allowed.
 fn memory_fault(
     cpu: &Cpu,
     inst: &DecodedInst,
@@ -580,6 +585,13 @@ fn memory_fault(
             pc: cpu.pc,
             addr,
             kind: MemoryFaultKind::StoreIntoText,
+        });
+    }
+    if cpu.reg(inst.rs1).max(addr) >= air::MEMORY_ADDRESS_LIMIT {
+        return Some(RunError::MemoryFault {
+            pc: cpu.pc,
+            addr,
+            kind: MemoryFaultKind::OutOfRange,
         });
     }
     None

@@ -3,7 +3,10 @@
 
 mod forgery;
 
+use air::poseidon2::Poseidon2Digest;
 use air::trace::{MerkleTable, Poseidon2Table};
+use rstest::rstest;
+use runner::RunResult;
 
 use forgery::{
     FINAL, INITIAL, Leaf, PROGRAM, Verdict, guest_run, memory_leaves, program_leaves,
@@ -156,6 +159,21 @@ fn test_rebuilt_program_tree_has_the_committed_root() {
     let rebuilt = push_tree(&mut run.tracer, &program, PROGRAM);
 
     assert_eq!(rebuilt, committed);
+}
+
+#[rstest]
+#[case::initial(INITIAL, |run: &RunResult| run.roots.initial_rw)]
+#[case::last(FINAL, |run: &RunResult| run.roots.final_rw)]
+fn test_a_rebuilt_memory_tree_has_the_committed_root(
+    #[case] role: u32,
+    #[case] committed: fn(&RunResult) -> Poseidon2Digest,
+) {
+    let mut run = guest_run();
+    let leaves = memory_leaves(&run.tracer, role);
+
+    let rebuilt = push_tree(&mut run.tracer, &leaves, role);
+
+    assert_eq!(rebuilt, committed(&run));
 }
 
 /// The guest run is accepted with its three trees rebuilt by the fixture.

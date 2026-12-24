@@ -216,12 +216,24 @@ impl MemoryCommitmentEntry {
     }
 }
 
-pub(crate) fn insert_word_leaves(leaves: &mut FxHashMap<u32, MerkleValue>, addr: u32, word: u32) {
+/// First address past the leaves of a tree.
+pub(crate) const TREE_ADDRESS_LIMIT: u32 = 1 << (MAX_TREE_HEIGHT - 1);
+
+// Every accessed word has leaves.
+const _: () = assert!(air::MEMORY_ADDRESS_LIMIT <= TREE_ADDRESS_LIMIT);
+
+/// `openings` is the number of memory rows that open the word.
+pub(crate) fn insert_word_leaves(
+    leaves: &mut FxHashMap<u32, MerkleValue>,
+    addr: u32,
+    word: u32,
+    openings: u32,
+) {
     let bytes = word.to_le_bytes();
     for limb in 0..4u32 {
         leaves.insert(
             addr + limb,
-            MerkleValue::leaf(bytes[limb as usize] as u32, 1),
+            MerkleValue::leaf(bytes[limb as usize] as u32, openings),
         );
     }
 }
@@ -239,6 +251,8 @@ pub(crate) fn collect_program_leaves(program_rows: &[ProgramRow]) -> FxHashMap<u
     leaves
 }
 
+/// Root of the sparse tree over `leaves`, with a row for the root and for each
+/// node above an opened leaf. The rest is hashed outside the trace.
 pub fn build_partial_merkle_tree(
     leaves: &FxHashMap<u32, MerkleValue>,
     poseidon2: &mut Poseidon2Table,
@@ -291,6 +305,15 @@ pub fn build_partial_merkle_tree(
                 .copied()
                 .unwrap_or_else(|| MerkleValue::digest(defaults[depth as usize], 0));
 
+            processed.insert(left_index);
+            processed.insert(right_index);
+            // The public root claim needs a row that consumes it.
+            if depth > 1 && left.multiplicity + right.multiplicity == 0 {
+                let cur = poseidon2_hash_digest(left.value, right.value);
+                next.insert(left_index >> 1, MerkleValue::digest(cur, 0));
+                continue;
+            }
+
             let output = poseidon2_traced_digest(poseidon2, left.value, right.value);
             let cur = core::array::from_fn(|word| output[word]);
             let output_tail = core::array::from_fn(|word| output[DIGEST_WORDS + word]);
@@ -305,8 +328,6 @@ pub fn build_partial_merkle_tree(
             });
 
             next.insert(left_index >> 1, MerkleValue::digest(cur, 1));
-            processed.insert(left_index);
-            processed.insert(right_index);
         }
 
         current = next;
@@ -395,17 +416,19 @@ fn collect_memory_commitment(
     let mut rw_initial_leaves: FxHashMap<u32, MerkleValue> = FxHashMap::default();
     let mut rw_final_leaves: FxHashMap<u32, MerkleValue> = FxHashMap::default();
 
+    // The other words, such as the code, are committed but not opened.
     let mut mem_addrs = BTreeSet::new();
     for addr in memory.keys() {
         if layout.is_rw_addr(addr) {
             mem_addrs.insert(air::word_base(addr));
+        } else if addr < TREE_ADDRESS_LIMIT {
+            let word_addr = air::word_base(addr);
+            let word = memory.read_u32(word_addr);
+            insert_word_leaves(&mut rw_initial_leaves, word_addr, word, 0);
+            insert_word_leaves(&mut rw_final_leaves, word_addr, word, 0);
         }
     }
-    for addr in tracer.mem_clock.keys().copied() {
-        if layout.is_rw_addr(addr) {
-            mem_addrs.insert(air::word_base(addr));
-        }
-    }
+    mem_addrs.extend(tracer.mem_clock.keys());
 
     for addr in mem_addrs {
         let is_input = role.is_first && layout.is_input_addr(addr);
@@ -422,9 +445,9 @@ fn collect_memory_commitment(
             public_input: is_input,
             public_output: is_public_output,
         };
-        // Both trees open every address, so they skip the same subtrees.
-        insert_word_leaves(&mut rw_initial_leaves, addr, entry.initial_leaf_word());
-        insert_word_leaves(&mut rw_final_leaves, addr, entry.final_leaf_word());
+        // Both trees open the same words, so they skip the same subtrees.
+        insert_word_leaves(&mut rw_initial_leaves, addr, entry.initial_leaf_word(), 1);
+        insert_word_leaves(&mut rw_final_leaves, addr, entry.final_leaf_word(), 1);
         entries.push(entry);
     }
 
@@ -634,8 +657,8 @@ mod tests {
     /// Tree of two adjacent words and the opening of the second.
     fn opened_word(value: u32) -> (WordOpening, Poseidon2Digest) {
         let mut leaves = FxHashMap::default();
-        insert_word_leaves(&mut leaves, OPENED_ADDR - 4, 7);
-        insert_word_leaves(&mut leaves, OPENED_ADDR, value);
+        insert_word_leaves(&mut leaves, OPENED_ADDR - 4, 7, 1);
+        insert_word_leaves(&mut leaves, OPENED_ADDR, value, 1);
         let (nodes, root) = build_partial_merkle_tree(&leaves, &mut Poseidon2Table::new());
         let opening =
             WordOpening::from_nodes(&nodes, OPENED_ADDR, value).expect("the tree has the word");
@@ -871,6 +894,35 @@ mod tests {
         }
 
         assert_eq!(actual, expected);
+    }
+
+    /// Rows and root of a tree with one opened word and one with `openings`.
+    fn tree_with_a_second_word(openings: u32) -> (usize, Poseidon2Digest) {
+        let mut leaves = FxHashMap::default();
+        insert_word_leaves(&mut leaves, 0x400, 0x8765_4321, openings);
+        insert_word_leaves(&mut leaves, OPENED_ADDR, 7, 1);
+        let mut table = Poseidon2Table::new();
+        let (nodes, root) = build_partial_merkle_tree(&leaves, &mut table);
+        (nodes.len(), root)
+    }
+
+    #[test]
+    fn an_unopened_word_counts_in_the_root() {
+        assert_eq!(tree_with_a_second_word(0).1, tree_with_a_second_word(1).1);
+    }
+
+    #[test]
+    fn an_unopened_word_has_no_row() {
+        // One path, plus the second node at the depth of the byte pairs.
+        assert_eq!(tree_with_a_second_word(0).0, MAX_TREE_HEIGHT as usize);
+    }
+
+    #[test]
+    fn a_tree_that_opens_no_word_has_a_root_row() {
+        let mut leaves = FxHashMap::default();
+        insert_word_leaves(&mut leaves, OPENED_ADDR, 7, 0);
+        let (nodes, _) = build_partial_merkle_tree(&leaves, &mut Poseidon2Table::new());
+        assert_eq!(nodes.len(), 1);
     }
 
     #[test]

@@ -6,8 +6,8 @@ use rustc_hash::FxHashMap;
 use thiserror::Error;
 
 use crate::commitment::{
-    CommitmentError, MemoryLayout, MerkleValue, WordOpening, build_partial_merkle_tree,
-    collect_program_leaves, insert_word_leaves,
+    CommitmentError, MemoryLayout, MerkleValue, TREE_ADDRESS_LIMIT, WordOpening,
+    build_partial_merkle_tree, collect_program_leaves, insert_word_leaves,
 };
 use crate::elf::{ElfError, LoadedElf, load_elf};
 use crate::poseidon2::Poseidon2Digest;
@@ -42,6 +42,8 @@ pub enum ProgramCommitmentError {
     PublicHaltFlag { addr: u32 },
     #[error("the ELF initializes its input buffer at 0x{addr:08x}")]
     InitializedInput { addr: u32 },
+    #[error("the ELF loads memory at 0x{addr:08x}, outside the committed addresses")]
+    UncommittedMemory { addr: u32 },
 }
 
 /// The state every execution of one ELF starts from.
@@ -69,6 +71,7 @@ impl ProgramCommitment {
             halt_flag_addr: loaded.halt_flag_addr,
         };
         check_io_memory(&loaded)?;
+        check_committed_memory(&loaded.memory)?;
         let layout = MemoryLayout::from_loaded(&loaded, 0);
         let program_rows = decode_program(&loaded.memory, &layout)?;
         let text = program_rows
@@ -172,12 +175,21 @@ fn check_io_memory(loaded: &LoadedElf) -> Result<(), ProgramCommitmentError> {
     }
 }
 
+/// A tree has no leaf at the limit or above it.
+fn check_committed_memory(memory: &Memory) -> Result<(), ProgramCommitmentError> {
+    match memory.keys().find(|addr| *addr >= TREE_ADDRESS_LIMIT) {
+        Some(addr) => Err(ProgramCommitmentError::UncommittedMemory { addr }),
+        None => Ok(()),
+    }
+}
+
+/// Every byte the ELF loads, code included: a guest can read its own code.
 fn initial_rw_leaves(loaded: &LoadedElf, layout: &MemoryLayout) -> FxHashMap<u32, MerkleValue> {
     let mut leaves = FxHashMap::default();
-    for addr in loaded.memory.keys().filter(|addr| layout.is_rw_addr(*addr)) {
+    for addr in loaded.memory.keys() {
         let word_addr = air::word_base(addr);
         if !layout.is_input_addr(word_addr) {
-            insert_word_leaves(&mut leaves, word_addr, loaded.memory.read_u32(word_addr));
+            insert_word_leaves(&mut leaves, word_addr, loaded.memory.read_u32(word_addr), 1);
         }
     }
     leaves
@@ -280,6 +292,56 @@ mod tests {
         assert!(check_io_memory(&loaded).is_ok());
     }
 
+    fn initial_root(loaded: &LoadedElf) -> Poseidon2Digest {
+        let layout = MemoryLayout::from_loaded(loaded, 0);
+        let leaves = initial_rw_leaves(loaded, &layout);
+        build_partial_merkle_tree(&leaves, &mut Poseidon2Table::new()).1
+    }
+
+    /// Each byte that the ELF loads is bound, and each other byte is bound to
+    /// zero: loading a byte there gives another root.
+    #[rstest]
+    #[case::null_page(0)]
+    #[case::code(0x400)]
+    #[case::last_code_byte(0x7ff)]
+    #[case::after_the_code(0x800)]
+    #[case::before_the_data(0xfff)]
+    #[case::first_data_byte(0x1000)]
+    #[case::inside_a_data_word(0x1002)]
+    #[case::last_data_byte(0x1104)]
+    #[case::rest_of_the_last_data_word(0x1105)]
+    #[case::after_the_data(0x1108)]
+    #[case::halt_flag(0x200c)]
+    #[case::output(0x2014)]
+    #[case::stack(0x3000)]
+    #[case::after_the_stack(0x4000)]
+    #[case::last_leaf(TREE_ADDRESS_LIMIT - 1)]
+    fn the_initial_root_binds_every_byte(mut loaded: LoadedElf, #[case] addr: u32) {
+        loaded.data_end = 0x1105;
+        let before = initial_root(&loaded);
+        loaded.memory.write_u8(addr, 1);
+        assert_ne!(initial_root(&loaded), before);
+    }
+
+    /// Zero-filled memory has the leaves of memory that is not loaded.
+    #[rstest]
+    fn zeroed_data_keeps_the_initial_root(mut loaded: LoadedElf) {
+        let before = initial_root(&loaded);
+        loaded.memory.write_u32(0x1000, 0);
+        assert_eq!(initial_root(&loaded), before);
+    }
+
+    #[rstest]
+    fn memory_above_the_leaves_is_refused(mut loaded: LoadedElf) {
+        loaded.memory.write_u8(TREE_ADDRESS_LIMIT, 0);
+        assert!(matches!(
+            check_committed_memory(&loaded.memory),
+            Err(ProgramCommitmentError::UncommittedMemory {
+                addr: TREE_ADDRESS_LIMIT
+            })
+        ));
+    }
+
     const LOOP_PC: u32 = 0x400;
 
     /// Commitment of a program that holds `word` at `LOOP_PC`.
@@ -343,7 +405,7 @@ mod tests {
         let program = program_with(0x0000_006f);
         let flag = program.io.halt_flag_addr;
         let mut leaves = FxHashMap::default();
-        insert_word_leaves(&mut leaves, flag, value);
+        insert_word_leaves(&mut leaves, flag, value, 1);
         let (nodes, root) = build_partial_merkle_tree(&leaves, &mut Poseidon2Table::new());
         let opening = WordOpening::from_nodes(&nodes, flag, value).expect("the tree has the word");
         assert_eq!(program.halt_flag_is_raised(&root, &opening), expected);

@@ -47,6 +47,11 @@ pub const fn word_base(address: u32) -> u32 {
 pub const PROGRAM_ADDRESS_LIMIT: u32 = WORD_BYTES
     << <preprocessed::range_check_20::Table as preprocessed::PreprocessedTable>::LOG_SIZE;
 
+/// First address past the ones a load or a store can use, as the base register
+/// and as the accessed address: `range_check_20` looks up both word indices.
+pub const MEMORY_ADDRESS_LIMIT: u32 = WORD_BYTES
+    << <preprocessed::range_check_20::Table as preprocessed::PreprocessedTable>::LOG_SIZE;
+
 /// Bound on a jump base and on the final program counter. Below it, adding a
 /// 12-bit offset gives the same address in the field as in 32-bit arithmetic,
 /// or a negative one, which the field places above this bound.

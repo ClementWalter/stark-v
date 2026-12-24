@@ -109,3 +109,21 @@ fn test_full_proof_rejects_a_zero_word_emitted_by_its_final_row() {
 
     assert_eq!(verdict, Verdict::ConstraintsNotSatisfied);
 }
+
+/// The input guest is accepted with its three trees rebuilt by the fixture.
+#[test]
+fn test_full_proof_accepts_the_input_guest_with_rebuilt_trees() {
+    let mut run = input_run();
+    let program = program_leaves(&run.tracer);
+    let initial = memory_leaves(&run.tracer, INITIAL);
+    let finals = memory_leaves(&run.tracer, FINAL);
+    run.tracer.merkle = MerkleTable::new();
+    run.tracer.poseidon2 = Poseidon2Table::new();
+    push_tree(&mut run.tracer, &program, PROGRAM);
+    push_tree(&mut run.tracer, &initial, INITIAL);
+    push_tree(&mut run.tracer, &finals, FINAL);
+
+    let verdict = prove_and_verify(run);
+
+    assert_eq!(verdict, Verdict::Accepted);
+}
