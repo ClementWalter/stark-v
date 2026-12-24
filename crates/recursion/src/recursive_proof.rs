@@ -60,6 +60,21 @@ impl RecursionPreprocessing {
             .map(RecursionPreprocessedRoot::from)
             .map_err(|_| RecursionProofError::Geometry("non-canonical preprocessing root"))
     }
+
+    /// The frozen geometry over an empty tree, whose root no proof can match.
+    #[cfg(test)]
+    pub(crate) fn without_fixed_columns(profile: &FrozenProtocolProfile) -> Self {
+        Self {
+            protocol: profile.manifest().protocol_id(),
+            component_log_sizes: *profile.recursion_program().component_log_sizes(),
+            column_log_sizes: profile.recursion_program().column_log_sizes().clone(),
+            ids: recursion_preprocessed_column_ids(),
+            committed: commit_fixed_tree(
+                profile.manifest().recursion_pcs().config(),
+                UniversalTrace::new(),
+            ),
+        }
+    }
 }
 
 /// Public component geometry selecting one universal predicate branch.

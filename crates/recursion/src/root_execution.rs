@@ -127,7 +127,7 @@ fn digest(words: Poseidon2Digest) -> Result<Digest8, RootExecutionError> {
 
 #[cfg(test)]
 mod tests {
-    use air::digest::RecursionPreprocessedRoot;
+    use air::digest::{ProtocolId, RecursionPreprocessedRoot};
     use prover::PublicData;
     use prover::e2e::{ensure_guest_built, guest_bin_dir};
     use prover::program_binding::HaltState;
@@ -257,6 +257,25 @@ mod tests {
     ) {
         change(&mut honest);
         assert_eq!(honest.check(), Err(expected.to_owned()));
+    }
+
+    #[rstest]
+    fn a_root_of_another_protocol_is_rejected(mut honest: Received) {
+        let actual = honest.execution;
+        honest.execution = CompleteExecutionStatement::new(
+            ProtocolId::from(crate::test_fixtures::digest(50)),
+            actual.program(),
+            actual.initial_state(),
+            actual.final_state(),
+            actual.public_input(),
+            actual.public_output(),
+            actual.total_cycles(),
+        )
+        .expect("the protocol does not change the run");
+        assert_eq!(
+            honest.check(),
+            Err("root protocol does not match the expected execution".to_owned())
+        );
     }
 
     /// A root whose statement commits to the received public words themselves.

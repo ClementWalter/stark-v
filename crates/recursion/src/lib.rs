@@ -106,6 +106,8 @@ mod private_wires;
 #[cfg(test)]
 mod recursion_root_tests;
 #[cfg(test)]
+mod root_refusal_tests;
+#[cfg(test)]
 mod schedule_padding_tests;
 #[cfg(test)]
 pub(crate) mod test_fixtures;
