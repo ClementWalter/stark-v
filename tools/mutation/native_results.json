@@ -700,8 +700,9 @@
     "measured": "sources of the commit `f9077ef63`"
   },
   "native.recursive_proof.stark": {
-    "outcome": "not run",
-    "test": "recursive_proof::tests::an_opened_value_outside_its_commitment_is_refused$"
+    "outcome": "own assertion",
+    "test": "recursive_proof::tests::an_opened_value_outside_its_commitment_is_refused$",
+    "measured": "sources of the commit `2915a0155`"
   },
   "native.program.late_input": {
     "outcome": "caught",

@@ -697,7 +697,8 @@ def revisions(results: dict[str, dict]) -> list[str]:
         if record.get("measured"):
             measured.setdefault(record["measured"], []).append(family(rule))
     return [""] * bool(measured) + [
-        f"- {where}: {len(names)} checks ({', '.join(dict.fromkeys(names))})"
+        f"- {where}: {len(names)} check{'s' * (len(names) > 1)}"
+        f" ({', '.join(dict.fromkeys(names))})"
         for where, names in measured.items()
     ]
 

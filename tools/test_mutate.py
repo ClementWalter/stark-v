@@ -849,7 +849,7 @@ def test_the_table_counts_the_calibration_rules_apart(native_table):
 
 
 def test_the_table_names_the_commit_an_outcome_was_measured_at(native_table):
-    line = "- sources of the commit `abc123`: 1 checks (air (calibration))"
+    line = "- sources of the commit `abc123`: 1 check (air (calibration))"
     assert line in native_table
 
 
