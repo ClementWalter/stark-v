@@ -53,7 +53,6 @@ use crate::pcs_deep_circuit::{
     build_pcs_deep_reference,
 };
 use crate::pcs_deep_input_air::PcsDeepInputPreprocessed;
-use crate::pow::PowKind;
 use crate::profile::{
     FrozenProtocolProfile, POSEIDON2_COMPONENT_LOG_SIZE, RECURSION_MAX_MERKLE_DEPTH, RootProofWire,
     recursion_component_log_sizes, recursion_preprocessed_column_ids,
@@ -1436,18 +1435,15 @@ fn last_layer_positions(
         .collect()
 }
 
-fn push_pow_checks(
+pub(crate) fn push_pow_checks(
     table: &mut crate::pow::PowCheckTable,
     verifier_id: u32,
     plan: &VerifierControlPlan,
     trace: &TranscriptTrace,
 ) -> Result<(), UniversalWitnessError> {
-    let kinds = plan.steps().iter().filter_map(|step| match step {
-        VerifierStep::VerifyAndAbsorbInteractionPow { .. } => Some(PowKind::Interaction),
-        VerifierStep::VerifyAndAbsorbPcsPow { .. } => Some(PowKind::Pcs),
-        _ => None,
-    });
-    let kinds = kinds.collect::<Vec<_>>();
+    let kinds = crate::pow::pow_steps(plan)
+        .map(|(_, kind, _)| kind)
+        .collect::<Vec<_>>();
     if kinds.len() != trace.pow_checks.len() {
         return Err(stage(
             "PoW checks",

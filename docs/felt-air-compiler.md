@@ -355,6 +355,11 @@ checks the shared names. `hash_domain_values_are_written_once` checks the draw
 and public claim domain literals. The manifest hash test uses an independent
 literal as a conformance check.
 
+Both PoW witness tables read the same verifier steps. The frame AIR derives
+its affine map from the two step encodings in `kernel.rs`. The test
+`pow_tables_follow_the_encoded_step` checks both kinds and the transcript
+lookup tag against the control plan.
+
 ## Open questions
 
 - **Materialization vs masks**: stwo also allows referencing neighboring rows
