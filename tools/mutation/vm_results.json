@@ -1688,12 +1688,12 @@
       "fingerprint": "5a267355b3a80e1b",
       "status": "joint",
       "evidence": {
-        "unit": "add#4/2",
+        "unit": "max_div#108/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
-      "with": ["base_alu_reg.c002"],
+      "with": ["base_alu_reg.c002", "base_alu_reg.c027"],
       "reads": [
         "opcode_add_flag",
         "rd_value_0",
@@ -1711,12 +1711,12 @@
       "fingerprint": "61d52f8480ee8a78",
       "status": "joint",
       "evidence": {
-        "unit": "max_mul#27/1",
+        "unit": "sub#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
-      "with": ["base_alu_reg.c006"],
+      "with": ["base_alu_reg.c002", "base_alu_reg.c028"],
       "reads": [
         "opcode_sub_flag",
         "rd_value_0",
@@ -3425,10 +3425,10 @@
       "fingerprint": "7085e80a146c2264",
       "status": "joint",
       "evidence": {
-        "unit": "max_mul#74/1",
+        "unit": "memory#15/2",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": ["branch_eq.l05.memory_access.m"]
     },
@@ -3524,10 +3524,10 @@
       "fingerprint": "ba5606d70857d894",
       "status": "joint",
       "evidence": {
-        "unit": "max_mul#74/1",
+        "unit": "memory#15/2",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": ["branch_eq.l04.memory_access.m"]
     },
@@ -6994,12 +6994,12 @@
     },
     "div.c068": {
       "fingerprint": "0b05595e31999754",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "rem#8/1",
+        "unit": "div#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -7025,12 +7025,12 @@
     },
     "div.c070": {
       "fingerprint": "8cca59d694fa3406",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "rem#8/1",
+        "unit": "div#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -7060,12 +7060,12 @@
     },
     "div.c072": {
       "fingerprint": "b9168ba3481d4c2c",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "rem#8/1",
+        "unit": "div#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -7097,12 +7097,12 @@
     },
     "div.c074": {
       "fingerprint": "c96ec7a3d5baad28",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "rem#8/1",
+        "unit": "div#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -9308,12 +9308,12 @@
     },
     "jal.c001": {
       "fingerprint": "2bfb3fcd69837e6b",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_div#95/1",
+        "unit": "jal#6/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["enabler", "link_0", "link_1", "link_2", "link_3", "pc"]
@@ -9344,48 +9344,48 @@
     },
     "jal.c004": {
       "fingerprint": "c346bbce4c0b14c4",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_div#0/0",
+        "unit": "jal#6/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["jal_t0", "link_0", "rd_next_0"]
     },
     "jal.c005": {
       "fingerprint": "21b7a3278445c806",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_div#0/0",
+        "unit": "jal#6/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["jal_t0", "link_1", "rd_next_1"]
     },
     "jal.c006": {
       "fingerprint": "5df36d5fb836c8de",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_div#0/0",
+        "unit": "jal#6/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["link_2", "rd_next_2"]
     },
     "jal.c007": {
       "fingerprint": "6f6009805e207686",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_div#0/0",
+        "unit": "jal#6/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["link_3", "rd_next_3"]
@@ -9404,12 +9404,12 @@
     },
     "jal.l01.range_check_m31": {
       "fingerprint": "ee10999aa2aa88e2",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_div#95/1",
+        "unit": "jal#6/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["enabler", "link_0", "link_3"]
@@ -9671,45 +9671,45 @@
     },
     "jal.l06.memory_access.f03": {
       "fingerprint": "f62201f20a3761fb",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_div#0/0",
-        "free": 1,
-        "restated": false,
-        "claim": null
+        "unit": "jal#6/1",
+        "free": 29,
+        "restated": true,
+        "claim": "false"
       },
       "with": []
     },
     "jal.l06.memory_access.f04": {
       "fingerprint": "f62201f20a3761fb",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_div#0/0",
-        "free": 1,
-        "restated": false,
-        "claim": null
+        "unit": "jal#6/1",
+        "free": 5,
+        "restated": true,
+        "claim": "false"
       },
       "with": []
     },
     "jal.l06.memory_access.f05": {
       "fingerprint": "f62201f20a3761fb",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_div#0/0",
+        "unit": "jal#6/1",
         "free": 1,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": []
     },
     "jal.l06.memory_access.f06": {
       "fingerprint": "f62201f20a3761fb",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_div#0/0",
+        "unit": "jal#6/1",
         "free": 1,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": []
     },
@@ -10685,12 +10685,12 @@
     },
     "load_store.c017": {
       "fingerprint": "d0846616e882bc3c",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "load_merge#0/0",
+        "unit": "sb#4/2",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -10786,12 +10786,12 @@
     },
     "load_store.c023": {
       "fingerprint": "7fd57fe92f5b77c3",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "sb#8/1",
+        "unit": "lbu#15/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["load_store_t2", "offset_high_mask", "offset_low"]
@@ -11104,12 +11104,12 @@
     },
     "load_store.c042": {
       "fingerprint": "8b3793dccee7d9de",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "commit_twice#17/1",
+        "unit": "lw#17/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -11122,12 +11122,12 @@
     },
     "load_store.c043": {
       "fingerprint": "68eab514e2711816",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "lhu#9/2",
+        "unit": "max_div#55/2",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -11149,24 +11149,24 @@
     },
     "load_store.c044": {
       "fingerprint": "dab9041d4da5c0e0",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "lhu#9/2",
+        "unit": "max_div#55/2",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["destination_next_0", "load_store_t19", "load_store_t20"]
     },
     "load_store.c045": {
       "fingerprint": "da5dd64bcaa2ce26",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "lhu#9/2",
+        "unit": "lbu#15/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -11188,24 +11188,24 @@
     },
     "load_store.c046": {
       "fingerprint": "fd273c66cfeaf59a",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "lhu#9/2",
+        "unit": "max_div#55/2",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["destination_next_1", "load_store_t19", "load_store_t21"]
     },
     "load_store.c047": {
       "fingerprint": "4b2e9efa40e4529c",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "lhu#9/2",
+        "unit": "max_div#55/2",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -11226,24 +11226,24 @@
     },
     "load_store.c048": {
       "fingerprint": "27f989673746779d",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "lhu#9/2",
+        "unit": "max_div#55/2",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["destination_next_2", "load_store_t19", "load_store_t22"]
     },
     "load_store.c049": {
       "fingerprint": "8f90edd647507fc4",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "lhu#9/2",
+        "unit": "max_div#55/2",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -11264,12 +11264,12 @@
     },
     "load_store.c050": {
       "fingerprint": "51814728d8f90be9",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "lhu#9/2",
+        "unit": "max_div#55/2",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["destination_next_3", "load_store_t19", "load_store_t23"]
@@ -11330,10 +11330,10 @@
       "fingerprint": "21509fd28c55a6af",
       "status": "undecided",
       "evidence": {
-        "unit": "max_mul#5/2",
+        "unit": "max_div#0/0",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": ["load_store.l02.memory_access.m"]
     },
@@ -11435,10 +11435,10 @@
       "fingerprint": "99f8c83a034d5675",
       "status": "undecided",
       "evidence": {
-        "unit": "max_mul#5/2",
+        "unit": "max_div#0/0",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": ["load_store.l01.memory_access.m"]
     },
@@ -11674,12 +11674,12 @@
     },
     "load_store.l10.bitwise": {
       "fingerprint": "3c4c049277bf43f3",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "sb#8/1",
+        "unit": "lb#15/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -11697,12 +11697,12 @@
     },
     "load_store.l11.bitwise": {
       "fingerprint": "f6e402dbad2ce733",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "sb#8/1",
+        "unit": "lb#15/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -11928,23 +11928,23 @@
     },
     "load_store.l14.memory_access.f02": {
       "fingerprint": "13408133dc5ac817",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_div#55/2",
+        "unit": "lw#9/1",
         "free": 6,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": []
     },
     "load_store.l14.memory_access.f03": {
       "fingerprint": "13408133dc5ac817",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "lbu#4/2",
-        "free": 129,
-        "restated": false,
-        "claim": null
+        "unit": "lw#9/1",
+        "free": 121,
+        "restated": true,
+        "claim": "false"
       },
       "with": []
     },
@@ -12206,12 +12206,12 @@
     },
     "load_store.l19.memory_access.f02": {
       "fingerprint": "97fcb8867f1a0654",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "lw#9/1",
+        "unit": "max_div#55/2",
         "free": 7,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": []
     },
@@ -13517,12 +13517,12 @@
     },
     "lt_reg.c020": {
       "fingerprint": "0dd123958d64f4ab",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "sltu#8/1",
+        "unit": "slt#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["lt_reg_t0"]
@@ -13760,56 +13760,56 @@
     },
     "lt_reg.l02.memory_access.f02": {
       "fingerprint": "2a3c9e6863e8f045",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_mul#28/1",
+        "unit": "sltu#8/1",
         "free": 5,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": []
     },
     "lt_reg.l02.memory_access.f03": {
       "fingerprint": "2a3c9e6863e8f045",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_mul#28/1",
+        "unit": "sltu#8/1",
         "free": 1,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": []
     },
     "lt_reg.l02.memory_access.f04": {
       "fingerprint": "2a3c9e6863e8f045",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_mul#28/1",
-        "free": 241,
-        "restated": false,
-        "claim": null
+        "unit": "sltu#8/1",
+        "free": 1,
+        "restated": true,
+        "claim": "false"
       },
       "with": []
     },
     "lt_reg.l02.memory_access.f05": {
       "fingerprint": "2a3c9e6863e8f045",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_mul#28/1",
-        "free": 31,
-        "restated": false,
-        "claim": null
+        "unit": "sltu#8/1",
+        "free": 1,
+        "restated": true,
+        "claim": "false"
       },
       "with": []
     },
     "lt_reg.l02.memory_access.f06": {
       "fingerprint": "2a3c9e6863e8f045",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "max_mul#28/1",
+        "unit": "sltu#8/1",
         "free": 1,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": []
     },
@@ -15076,12 +15076,12 @@
     },
     "mul.c018": {
       "fingerprint": "5ab62f534ab29cf0",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "mul#8/1",
+        "unit": "max_mul#14/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["mul_t0"]
@@ -17666,12 +17666,12 @@
     },
     "shifts_imm.c012": {
       "fingerprint": "678f28f740a92d27",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "load_merge#89/1",
+        "unit": "srli#7/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["shift_mask_0", "shift_mask_1", "shifts_imm_t3"]
@@ -17716,12 +17716,12 @@
     },
     "shifts_imm.c015": {
       "fingerprint": "92325022f1bcb873",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "srai#7/1",
+        "unit": "slti#33/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -17754,12 +17754,12 @@
     },
     "shifts_imm.c017": {
       "fingerprint": "0ccc694c1bdfb2e3",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "load_merge#47/1",
+        "unit": "slti#33/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -17772,12 +17772,12 @@
     },
     "shifts_imm.c018": {
       "fingerprint": "08684da1ecbe750f",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "load_merge#47/1",
+        "unit": "slti#33/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -17803,12 +17803,12 @@
     },
     "shifts_imm.c020": {
       "fingerprint": "f31f38980a98b011",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "load_merge#47/1",
+        "unit": "slti#33/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -17853,12 +17853,12 @@
     },
     "shifts_imm.c023": {
       "fingerprint": "d6b260474d258c87",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "load_merge#47/1",
+        "unit": "slti#33/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["shift_mask_3", "shift_mask_4", "shifts_imm_t14"]
@@ -17906,24 +17906,24 @@
     },
     "shifts_imm.c026": {
       "fingerprint": "d0c0c9f256988465",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "slti#33/1",
+        "unit": "load_merge#47/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["opcode_sra_flag", "shifts_imm_t17", "sign_mask"]
     },
     "shifts_imm.c027": {
       "fingerprint": "afa3bf877b6a3d90",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "slti#33/1",
+        "unit": "srai#7/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -17940,12 +17940,12 @@
     },
     "shifts_imm.c028": {
       "fingerprint": "dc1ac7063c72d4b6",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "slti#33/1",
+        "unit": "load_merge#47/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -17958,12 +17958,12 @@
     },
     "shifts_imm.c029": {
       "fingerprint": "0094ec5e78cd675b",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "slti#33/1",
+        "unit": "load_merge#47/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -17976,12 +17976,12 @@
     },
     "shifts_imm.c030": {
       "fingerprint": "658da1bb8ff25350",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "slti#33/1",
+        "unit": "load_merge#47/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -17994,12 +17994,12 @@
     },
     "shifts_imm.c031": {
       "fingerprint": "8f9be69bc72c832e",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "slti#33/1",
+        "unit": "load_merge#47/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -18025,12 +18025,12 @@
     },
     "shifts_imm.c033": {
       "fingerprint": "77dbca0d245d9e8c",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "slti#33/1",
+        "unit": "srai#7/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["shift_mask_4", "shifts_imm_t24"]
@@ -18049,24 +18049,24 @@
     },
     "shifts_imm.c035": {
       "fingerprint": "30e9b1593ef53b16",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "srai#7/1",
+        "unit": "slti#33/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["shifts_imm_t26", "shifts_imm_t7", "shifts_imm_t8"]
     },
     "shifts_imm.c036": {
       "fingerprint": "b30b8d9aa9381953",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "slti#33/1",
+        "unit": "srai#7/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -18082,12 +18082,12 @@
     },
     "shifts_imm.c037": {
       "fingerprint": "8d1c244e4df6dab1",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "srai#7/1",
+        "unit": "slti#33/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -18100,12 +18100,12 @@
     },
     "shifts_imm.c038": {
       "fingerprint": "2f088878a8f7f11c",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "slti#33/1",
+        "unit": "srai#7/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -18121,12 +18121,12 @@
     },
     "shifts_imm.c039": {
       "fingerprint": "03061fe92af223ac",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "srai#7/1",
+        "unit": "slti#33/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -18141,12 +18141,12 @@
     },
     "shifts_imm.c040": {
       "fingerprint": "130a0abc5d4b14ac",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "slti#33/1",
+        "unit": "srai#7/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -18161,12 +18161,12 @@
     },
     "shifts_imm.c041": {
       "fingerprint": "3ae9e25d5d0462cf",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "srai#7/1",
+        "unit": "slti#33/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -18182,12 +18182,12 @@
     },
     "shifts_imm.c042": {
       "fingerprint": "16edfa146791dfea",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "slti#33/1",
+        "unit": "srai#7/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -18288,12 +18288,12 @@
     },
     "shifts_imm.c048": {
       "fingerprint": "853f39bd4385903a",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "load_merge#89/1",
+        "unit": "slti#33/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["shifts_imm_t38"]
@@ -18399,10 +18399,10 @@
       "fingerprint": "ad35eb7cbb28c44e",
       "status": "joint",
       "evidence": {
-        "unit": "slti#33/1",
+        "unit": "srai#3/2",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": ["shifts_imm.l02.memory_access.m"]
     },
@@ -18499,10 +18499,10 @@
       "fingerprint": "8220f25c7c7ee367",
       "status": "joint",
       "evidence": {
-        "unit": "slti#33/1",
+        "unit": "srai#3/2",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": ["shifts_imm.l01.memory_access.m"]
     },
@@ -18534,12 +18534,12 @@
     },
     "shifts_imm.l02.memory_access.f02": {
       "fingerprint": "8220f25c7c7ee367",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "slti#33/1",
-        "free": 3,
-        "restated": false,
-        "claim": null
+        "unit": "srai#7/1",
+        "free": 5,
+        "restated": true,
+        "claim": "false"
       },
       "with": []
     },
@@ -18708,12 +18708,12 @@
     },
     "shifts_imm.l12.bitwise": {
       "fingerprint": "8819cb07d237a77b",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "load_merge#45/2",
+        "unit": "slti#33/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["left_high_2", "opcode_sll_flag", "rs1_next_2", "shifts_imm_t4"]
@@ -18950,10 +18950,10 @@
       "fingerprint": "1fe75dc0f60d803f",
       "status": "joint",
       "evidence": {
-        "unit": "memory#0/0",
+        "unit": "slti#33/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": ["shifts_imm.l23.memory_access.m"]
     },
@@ -19050,10 +19050,10 @@
       "fingerprint": "14ea78fa4ebdc3fa",
       "status": "joint",
       "evidence": {
-        "unit": "memory#0/0",
+        "unit": "slti#33/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": ["shifts_imm.l22.memory_access.m"]
     },
@@ -19382,12 +19382,12 @@
     },
     "shifts_reg.c019": {
       "fingerprint": "a873c3b553ffe14d",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "srl#8/1",
+        "unit": "sll#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -19557,12 +19557,12 @@
     },
     "shifts_reg.c031": {
       "fingerprint": "1b3ff6763d505347",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "sll#8/1",
+        "unit": "sra#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -19661,12 +19661,12 @@
     },
     "shifts_reg.c037": {
       "fingerprint": "869e4d265b293729",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "sll#8/1",
+        "unit": "sra#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["shift_mask_4", "shifts_reg_t24"]
@@ -19685,24 +19685,24 @@
     },
     "shifts_reg.c039": {
       "fingerprint": "4ae62d53c803859e",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "srl#8/1",
+        "unit": "sll#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["shifts_reg_t26", "shifts_reg_t7", "shifts_reg_t8"]
     },
     "shifts_reg.c040": {
       "fingerprint": "3533ce1bc8bd5f17",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "sll#8/1",
+        "unit": "srl#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -19714,24 +19714,24 @@
     },
     "shifts_reg.c041": {
       "fingerprint": "d14a5a43a0458faf",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "srl#8/1",
+        "unit": "sll#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["shifts_reg_t10", "shifts_reg_t28", "shifts_reg_t9"]
     },
     "shifts_reg.c042": {
       "fingerprint": "2c3d5602b37c0373",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "sll#8/1",
+        "unit": "srl#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -19743,24 +19743,24 @@
     },
     "shifts_reg.c043": {
       "fingerprint": "4e80416c4213c296",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "srl#8/1",
+        "unit": "sll#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": ["shifts_reg_t11", "shifts_reg_t12", "shifts_reg_t30"]
     },
     "shifts_reg.c044": {
       "fingerprint": "00d2992741392469",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "sll#8/1",
+        "unit": "srl#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -19772,12 +19772,12 @@
     },
     "shifts_reg.c045": {
       "fingerprint": "5104ee88b7c033d1",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "srl#8/1",
+        "unit": "sll#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [
@@ -19789,12 +19789,12 @@
     },
     "shifts_reg.c046": {
       "fingerprint": "864724c67f7e15a4",
-      "status": "caught",
+      "status": "caught, false claim",
       "evidence": {
-        "unit": "sll#8/1",
+        "unit": "srl#8/1",
         "free": null,
-        "restated": false,
-        "claim": null
+        "restated": true,
+        "claim": "false"
       },
       "with": [],
       "reads": [

@@ -67,10 +67,10 @@ Measured on x86-64, 4 cores, 16 GB; the longer search on an arm64 Apple laptop,
 
 | kind of rule       | rules | caught | caught, false claim | caught, other claim | caught by parts | caught locally | joint | honest only | void | undecided | survived | not run |
 | ------------------ | ----: | -----: | ------------------: | ------------------: | --------------: | -------------: | ----: | ----------: | ---: | --------: | -------: | ------: |
-| constraints        |   998 |    168 |                  99 |                 247 |               0 |              1 |    90 |           0 |    6 |       316 |       71 |       0 |
-| lookup entries     |   351 |     38 |                  27 |                  25 |               1 |             48 |     0 |          84 |    0 |        14 |      114 |       0 |
+| constraints        |   998 |    113 |                 154 |                 247 |               0 |              1 |    90 |           0 |    6 |       316 |       71 |       0 |
+| lookup entries     |   351 |     34 |                  31 |                  25 |               1 |             48 |     0 |          84 |    0 |        14 |      114 |       0 |
 | counts of an entry |   134 |      3 |                   0 |                   0 |               0 |              0 |    62 |           0 |    0 |        24 |       45 |       0 |
-| values of an entry |   905 |    116 |                 244 |                 221 |               0 |             97 |     2 |           0 |    0 |       157 |       68 |       0 |
+| values of an entry |   905 |    103 |                 257 |                 221 |               0 |             97 |     2 |           0 |    0 |       157 |       68 |       0 |
 
 | component               | rules | caught | caught, false claim | caught, other claim | caught by parts | caught locally | joint | honest only | void | undecided | survived | not run |
 | ----------------------- | ----: | -----: | ------------------: | ------------------: | --------------: | -------------: | ----: | ----------: | ---: | --------: | -------: | ------: |
@@ -80,17 +80,17 @@ Measured on x86-64, 4 cores, 16 GB; the longer search on an arm64 Apple laptop,
 | branch_eq               |    82 |     12 |                  16 |                  19 |               0 |              5 |    12 |           5 |    0 |         0 |       13 |       0 |
 | branch_lt               |    75 |      4 |                  16 |                  24 |               0 |              7 |     7 |           3 |    0 |         0 |       14 |       0 |
 | commit                  |   124 |     12 |                  42 |                  37 |               0 |              7 |     9 |           6 |    0 |         0 |       11 |       0 |
-| div                     |   230 |     40 |                  25 |                  28 |               0 |              7 |    58 |           7 |    0 |         0 |       65 |       0 |
-| jal                     |    38 |     18 |                   4 |                   3 |               0 |              3 |     0 |           3 |    0 |         0 |        7 |       0 |
+| div                     |   230 |     36 |                  29 |                  28 |               0 |              7 |    58 |           7 |    0 |         0 |       65 |       0 |
+| jal                     |    38 |      8 |                  14 |                   3 |               0 |              3 |     0 |           3 |    0 |         0 |        7 |       0 |
 | jalr                    |    66 |     16 |                  15 |                  13 |               0 |              6 |     4 |           4 |    0 |         0 |        8 |       0 |
-| load_store (search cut) |   128 |     52 |                  15 |                  14 |               0 |              9 |     0 |           5 |    0 |        33 |        0 |       0 |
+| load_store (search cut) |   128 |     36 |                  31 |                  14 |               0 |              9 |     0 |           5 |    0 |        33 |        0 |       0 |
 | lt_imm                  |    74 |      5 |                  17 |                  20 |               0 |              6 |     6 |           4 |    0 |         0 |       16 |       0 |
-| lt_reg                  |    95 |     15 |                  17 |                  24 |               0 |              9 |    10 |           5 |    0 |         0 |       15 |       0 |
+| lt_reg                  |    95 |      9 |                  23 |                  24 |               0 |              9 |    10 |           5 |    0 |         0 |       15 |       0 |
 | lui                     |    36 |      4 |                  11 |                   7 |               0 |              3 |     0 |           3 |    0 |         0 |        8 |       0 |
-| mul                     |    97 |      7 |                  25 |                  23 |               0 |             10 |    10 |           5 |    0 |         0 |       17 |       0 |
+| mul                     |    97 |      6 |                  26 |                  23 |               0 |             10 |    10 |           5 |    0 |         0 |       17 |       0 |
 | mulh                    |   118 |     14 |                  26 |                  24 |               0 |              9 |    14 |           5 |    0 |         0 |       26 |       0 |
-| shifts_imm              |   116 |     43 |                  29 |                   9 |               0 |              7 |     4 |           4 |    0 |         0 |       20 |       0 |
-| shifts_reg              |   140 |     26 |                  34 |                  34 |               0 |              9 |     2 |           5 |    0 |         0 |       30 |       0 |
+| shifts_imm              |   116 |     19 |                  53 |                   9 |               0 |              7 |     4 |           4 |    0 |         0 |       20 |       0 |
+| shifts_reg              |   140 |     15 |                  45 |                  34 |               0 |              9 |     2 |           5 |    0 |         0 |       30 |       0 |
 | program (search cut)    |    56 |      0 |                   0 |                   0 |               0 |              0 |     0 |           4 |    0 |        52 |        0 |       0 |
 | memory (search cut)     |    71 |      1 |                   0 |                   0 |               0 |              9 |     0 |           1 |    0 |        60 |        0 |       0 |
 | merkle (search cut)     |   103 |     10 |                   8 |                  24 |               0 |             13 |     0 |           2 |    0 |        46 |        0 |       0 |
@@ -102,7 +102,7 @@ Measured on x86-64, 4 cores, 16 GB; the longer search on an arm64 Apple laptop,
 | range_check_8_8         |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
 | range_check_m31         |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
 | poseidon2 (search cut)  |   495 |     20 |                  16 |                 138 |               1 |              0 |     0 |           0 |    0 |       320 |        0 |       0 |
-| all                     |  2388 |    325 |                 370 |                 493 |               1 |            146 |   154 |          84 |    6 |       511 |      298 |       0 |
+| all                     |  2388 |    253 |                 442 |                 493 |               1 |            146 |   154 |          84 |    6 |       511 |      298 |       0 |
 
 - `load_store`: the search was stopped by its time limit, so nothing is known
   from it about its 33 undecided rules, 14 of them constraints. Other tests of
@@ -345,12 +345,12 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
 - `base_alu_reg.c024`: joint with base_alu_reg.c005, base_alu_reg.c028; moved by
   opcode_sub_flag, rd_value_0, rd_value_1, rs1_next_0, rs1_next_1, rs2_next_0,
   rs2_next_1
-- `base_alu_reg.c025`: joint with base_alu_reg.c002; moved by opcode_add_flag,
-  rd_value_0, rd_value_1, rd_value_2, rs1_next_0, rs1_next_1, rs1_next_2,
-  rs2_next_0, rs2_next_1, rs2_next_2
-- `base_alu_reg.c026`: joint with base_alu_reg.c006; moved by opcode_sub_flag,
-  rd_value_0, rd_value_1, rd_value_2, rs1_next_0, rs1_next_1, rs1_next_2,
-  rs2_next_0, rs2_next_1, rs2_next_2
+- `base_alu_reg.c025`: joint with base_alu_reg.c002, base_alu_reg.c027; moved by
+  opcode_add_flag, rd_value_0, rd_value_1, rd_value_2, rs1_next_0, rs1_next_1,
+  rs1_next_2, rs2_next_0, rs2_next_1, rs2_next_2
+- `base_alu_reg.c026`: joint with base_alu_reg.c002, base_alu_reg.c028; moved by
+  opcode_sub_flag, rd_value_0, rd_value_1, rd_value_2, rs1_next_0, rs1_next_1,
+  rs1_next_2, rs2_next_0, rs2_next_1, rs2_next_2
 - `base_alu_reg.l01.memory_access.m`: joint with
   base_alu_reg.l02.memory_access.m; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs1_addr, rs1_clock_prev,
@@ -7530,22 +7530,23 @@ times.
 | own assertion | every owner failed on its own assertion, which pins the error of this check: it shows which check refuses, not that a forgery would be accepted without it. |
 | other verdict | an owner passed, or failed outside its assertion.                                                                                                           |
 | survived      | owners are named and every test passed.                                                                                                                     |
+| not run       | no report holds the check.                                                                                                                                  |
 
-| verifier          | checks | caught | own assertion | other verdict | survived |
-| ----------------- | -----: | -----: | ------------: | ------------: | -------: |
-| public            |     32 |     15 |            17 |             0 |        0 |
-| verifier          |     20 |      7 |            13 |             0 |        0 |
-| shape             |     32 |      3 |            21 |             7 |        1 |
-| security          |      5 |      0 |             3 |             2 |        0 |
-| poseidon2         |      6 |      0 |             5 |             0 |        1 |
-| continuation      |      9 |      2 |             7 |             0 |        0 |
-| root              |      9 |      0 |             9 |             0 |        0 |
-| root_execution    |      8 |      7 |             1 |             0 |        0 |
-| tree              |      3 |      0 |             3 |             0 |        0 |
-| recursive_proof   |     16 |      0 |            14 |             2 |        0 |
-| program           |     19 |     17 |             1 |             0 |        1 |
-| air (calibration) |     13 |     12 |             1 |             0 |        0 |
-| all               |    172 |     63 |            95 |            11 |        3 |
+| verifier          | checks | caught | own assertion | other verdict | survived | not run |
+| ----------------- | -----: | -----: | ------------: | ------------: | -------: | ------: |
+| public            |     32 |     15 |            17 |             0 |        0 |       0 |
+| verifier          |     20 |      7 |            13 |             0 |        0 |       0 |
+| shape             |     32 |      3 |            21 |             7 |        1 |       0 |
+| security          |      5 |      0 |             3 |             2 |        0 |       0 |
+| poseidon2         |      6 |      0 |             5 |             0 |        1 |       0 |
+| continuation      |      9 |      2 |             7 |             0 |        0 |       0 |
+| root              |      9 |      0 |             9 |             0 |        0 |       0 |
+| root_execution    |      8 |      7 |             1 |             0 |        0 |       0 |
+| tree              |      3 |      0 |             3 |             0 |        0 |       0 |
+| recursive_proof   |     17 |      0 |            14 |             2 |        0 |       1 |
+| program           |     19 |     17 |             1 |             0 |        1 |       0 |
+| air (calibration) |     13 |     12 |             1 |             0 |        0 |       0 |
+| all               |    173 |     63 |            95 |            11 |        3 |       1 |
 
 - an earlier revision of the sources, based on the commit `a6fc9d724`; since
   then `public_checks.rs`, the file of these checks, changed only in where it
@@ -7599,9 +7600,11 @@ times.
   noticed: without the check of the verifier the channel still stops the nonce,
   by a panic (`InvalidProofOfWork`) instead of a refusal. The check is what
   makes it an error and not a panic
+- `native.recursive_proof.stark`: not run; owned by
+  `recursive_proof::tests::an_opened_value_outside_its_commitment_is_refused`
 - `native.program.output.capacity`: survived; owned by
-  `a_changed_output_field_is_rejected::case_\d+_(?:length_beyond_buffer)`; the
-  case of its owner is refused by the next check
+  `an_output_fits_in_its_buffer::case_\d+_(?:one_word_more)`; the case of its
+  owner is refused by the next check
 
 ### Notes on native checks that a test notices
 

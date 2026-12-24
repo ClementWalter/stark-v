@@ -699,6 +699,10 @@
     "test": "preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\\d+_(?:protocol_of_the_statement)$",
     "measured": "sources of the commit `f9077ef63`"
   },
+  "native.recursive_proof.stark": {
+    "outcome": "not run",
+    "test": "recursive_proof::tests::an_opened_value_outside_its_commitment_is_refused$"
+  },
   "native.program.late_input": {
     "outcome": "caught",
     "test": "a_partial_execution_is_rejected::case_\\d+_(?:late_input)$",
@@ -776,7 +780,7 @@
   },
   "native.program.output.capacity": {
     "outcome": "survived",
-    "test": "a_changed_output_field_is_rejected::case_\\d+_(?:length_beyond_buffer)$",
+    "test": "an_output_fits_in_its_buffer::case_\\d+_(?:one_word_more)$",
     "measured": "sources of the commit `f9077ef63`"
   },
   "native.program.output.length_word_address": {
