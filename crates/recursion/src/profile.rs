@@ -49,8 +49,9 @@ const VM_PREPROCESSING_HASH_DOMAIN: u16 = 0x5056;
 const RECURSION_PREPROCESSING_HASH_DOMAIN: u16 = 0x5052;
 const HASH_SUITE_HASH_DOMAIN: u16 = 0x4853;
 
-/// Version of the currently supported recursive protocol.
-pub const PROTOCOL_VERSION: u16 = 1;
+/// Raised whenever the meaning of a proof changes while the shapes stay the
+/// same: the digests below cover counts and shapes, not constraint coefficients.
+pub const PROTOCOL_VERSION: u16 = 2;
 /// Interaction proof-of-work emitted by the generated VM AIR roster.
 pub const INTERACTION_POW_BITS: u32 = prover::relations::INTERACTION_POW_BITS;
 
@@ -154,7 +155,7 @@ pub const RECURSION_TRACE_PATH_COUNT: usize = COMMITMENT_TREE_COUNT * FRI_QUERY_
 
 /// Canonical protocol identifier limbs for cross-language conformance.
 pub const PROTOCOL_ID_WORDS: [u32; 8] = [
-    2084125580, 1739143721, 1152426939, 1997876763, 1236017055, 1564939845, 1021318366, 1057493861,
+    850612315, 900854048, 109227453, 510490993, 555171254, 2098720190, 1502334334, 374885692,
 ];
 /// Commitment to the VM lookup tables under the VM PCS parameters.
 ///

@@ -96,6 +96,8 @@ pub use qm31_inv::Qm31InvTable;
 pub use qm31_mul::Qm31MulTable;
 
 #[cfg(test)]
+mod air_content_tests;
+#[cfg(test)]
 mod fri_verifier_binding_tests;
 #[cfg(test)]
 mod padding_analysis;
