@@ -407,7 +407,12 @@ def test_without_native_results_no_removed_air_rule_ran():
 
 
 def test_the_table_counts_the_removed_air_rules_that_ran(native_table):
-    assert "real proof: 1 of 1 ran." in native_table
+    assert "real proof: 1 of 1 ran, 0 caught." in native_table
+
+
+def test_the_removed_air_rules_that_a_real_proof_caught_are_counted():
+    native = {"air.a": {"outcome": "caught"}, "air.b": {"outcome": "own assertion"}}
+    assert mutate.calibrated(native) == "2 of 2 ran, 1 caught"
 
 
 def test_the_table_does_not_name_the_unbound_columns(merged, tmp_path: Path):

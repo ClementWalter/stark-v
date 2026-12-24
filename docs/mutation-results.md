@@ -12,7 +12,8 @@ calibrated on whole runs with every rule in place: on the runs of
 `calibration::` in `crates/prover/tests/rule_campaign.rs`, the honest one and
 forged ones, its verdict is the verdict of the stock prover and verifier. Its
 acceptances are calibrated by the `air.*` rules of `tools/mutate_native.py`,
-which remove an AIR rule in the source and run a real proof: 6 of 13 ran.
+which remove an AIR rule in the source and run a real proof: 13 of 13 ran, 12
+caught.
 
 ## Outcomes
 
@@ -7565,31 +7566,30 @@ times.
 | own assertion | every owner failed on its own assertion, which pins the error of this check: it shows which check refuses, not that a forgery would be accepted without it. |
 | other verdict | an owner passed, or failed outside its assertion.                                                                                                           |
 | survived      | owners are named and every test passed.                                                                                                                     |
-| not run       | no report holds the check.                                                                                                                                  |
 
-| verifier          | checks | caught | own assertion | other verdict | survived | not run |
-| ----------------- | -----: | -----: | ------------: | ------------: | -------: | ------: |
-| public            |     32 |     15 |            17 |             0 |        0 |       0 |
-| verifier          |     20 |      7 |            13 |             0 |        0 |       0 |
-| shape             |     32 |      3 |            21 |             7 |        1 |       0 |
-| security          |      5 |      0 |             3 |             2 |        0 |       0 |
-| poseidon2         |      6 |      0 |             5 |             0 |        1 |       0 |
-| continuation      |      9 |      2 |             7 |             0 |        0 |       0 |
-| root              |      9 |      0 |             9 |             0 |        0 |       0 |
-| root_execution    |      8 |      7 |             1 |             0 |        0 |       0 |
-| tree              |      3 |      0 |             3 |             0 |        0 |       0 |
-| recursive_proof   |     16 |      0 |            14 |             2 |        0 |       0 |
-| program           |     19 |     17 |             1 |             0 |        1 |       0 |
-| air (calibration) |     13 |      6 |             0 |             0 |        0 |       7 |
-| all               |    172 |     57 |            94 |            11 |        3 |       7 |
+| verifier          | checks | caught | own assertion | other verdict | survived |
+| ----------------- | -----: | -----: | ------------: | ------------: | -------: |
+| public            |     32 |     15 |            17 |             0 |        0 |
+| verifier          |     20 |      7 |            13 |             0 |        0 |
+| shape             |     32 |      3 |            21 |             7 |        1 |
+| security          |      5 |      0 |             3 |             2 |        0 |
+| poseidon2         |      6 |      0 |             5 |             0 |        1 |
+| continuation      |      9 |      2 |             7 |             0 |        0 |
+| root              |      9 |      0 |             9 |             0 |        0 |
+| root_execution    |      8 |      7 |             1 |             0 |        0 |
+| tree              |      3 |      0 |             3 |             0 |        0 |
+| recursive_proof   |     16 |      0 |            14 |             2 |        0 |
+| program           |     19 |     17 |             1 |             0 |        1 |
+| air (calibration) |     13 |     12 |             1 |             0 |        0 |
+| all               |    172 |     63 |            95 |            11 |        3 |
 
 - an earlier revision of the sources, based on the commit `a6fc9d724`; since
   then `public_checks.rs`, the file of these checks, changed only in where it
   takes the constant `WORD_BYTES` from: 32 checks (public)
 - sources of the commit `b8ad4f472`: 90 checks (verifier, shape, security,
   poseidon2, continuation, root, root_execution, tree, air (calibration))
-- sources of the commit `f9077ef63`: 34 checks (shape, security,
-  recursive_proof, program)
+- sources of the commit `f9077ef63`: 41 checks (shape, security,
+  recursive_proof, program, air (calibration))
 - sources of the commit `c0d399296`: 9 checks (recursive_proof)
 
 ### Native checks that no test catches on an assertion
@@ -7638,17 +7638,9 @@ times.
 - `native.program.output.capacity`: survived; owned by
   `a_changed_output_field_is_rejected::case_\d+_(?:length_beyond_buffer)`; the
   case of its owner is refused by the next check
-- `air.commit.selector_clock_gap`: not run; owned by
-  `test_full_proof_rejects_a_commit_selector_linked_to_itself`
-- `air.program.instruction_boundary`: not run; owned by
-  `test_full_proof_rejects_a_program_row_between_two_instructions`
-- `air.memory.role_enables`: not run; owned by
-  `test_full_proof_rejects_(?:a_final_word_consumed_by_a_disabled_row|a_second_word_under_a_public_input_word_closed_by_a_disabled_row)`
-- `air.memory.public_word_leaf_0`: not run; owned by
-  `test_full_proof_rejects_a_nonzero_leaf_under_a_public_(?:output|input)_word`
-- `air.clock_update.start_high_bound`: not run; owned by
-  `test_full_proof_rejects_a_register_read_closed_by_wrapping_clock_gaps`
-- `air.base_alu_imm.rs1_clock_gap`: not run; owned by
-  `test_full_proof_rejects_a_register_read_linked_to_itself`
-- `air.load_store.source_clock_gap`: not run; owned by
-  `test_full_proof_rejects_a_load_linked_to_itself`
+
+### Notes on native checks that a test notices
+
+- `air.memory.role_enables`: own assertion; of its two forged proofs the
+  verifier accepts one without the rule; the other is still refused, by lookups
+  that do not cancel

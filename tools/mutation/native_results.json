@@ -795,8 +795,9 @@
     "measured": "sources of the commit `f9077ef63`"
   },
   "air.commit.selector_clock_gap": {
-    "outcome": "not run",
-    "test": "test_full_proof_rejects_a_commit_selector_linked_to_itself$"
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_commit_selector_linked_to_itself$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "air.commit.argument_clock_gap": {
     "outcome": "caught",
@@ -804,8 +805,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "air.program.instruction_boundary": {
-    "outcome": "not run",
-    "test": "test_full_proof_rejects_a_program_row_between_two_instructions$"
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_program_row_between_two_instructions$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "air.program.multiplicity_needs_enabler": {
     "outcome": "caught",
@@ -813,8 +815,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "air.memory.role_enables": {
-    "outcome": "not run",
-    "test": "test_full_proof_rejects_(?:a_final_word_consumed_by_a_disabled_row|a_second_word_under_a_public_input_word_closed_by_a_disabled_row)$"
+    "outcome": "own assertion",
+    "test": "test_full_proof_rejects_(?:a_final_word_consumed_by_a_disabled_row|a_second_word_under_a_public_input_word_closed_by_a_disabled_row)$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "air.memory.multiplicity_follows_role": {
     "outcome": "caught",
@@ -822,8 +825,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "air.memory.public_word_leaf_0": {
-    "outcome": "not run",
-    "test": "test_full_proof_rejects_a_nonzero_leaf_under_a_public_(?:output|input)_word$"
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_nonzero_leaf_under_a_public_(?:output|input)_word$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "air.memory.initial_clock_zero": {
     "outcome": "caught",
@@ -831,8 +835,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "air.clock_update.start_high_bound": {
-    "outcome": "not run",
-    "test": "test_full_proof_rejects_a_register_read_closed_by_wrapping_clock_gaps$"
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_register_read_closed_by_wrapping_clock_gaps$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "air.binary_u32.add_carry_is_a_bit": {
     "outcome": "caught",
@@ -840,8 +845,9 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "air.base_alu_imm.rs1_clock_gap": {
-    "outcome": "not run",
-    "test": "test_full_proof_rejects_a_register_read_linked_to_itself$"
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_register_read_linked_to_itself$",
+    "measured": "sources of the commit `f9077ef63`"
   },
   "air.base_alu_imm.rd_clock_gap": {
     "outcome": "caught",
@@ -849,7 +855,8 @@
     "measured": "sources of the commit `b8ad4f472`"
   },
   "air.load_store.source_clock_gap": {
-    "outcome": "not run",
-    "test": "test_full_proof_rejects_a_load_linked_to_itself$"
+    "outcome": "caught",
+    "test": "test_full_proof_rejects_a_load_linked_to_itself$",
+    "measured": "sources of the commit `f9077ef63`"
   }
 }

@@ -539,7 +539,8 @@ def calibrated(native: dict[str, dict]) -> str:
     """How many of the AIR rules removed in the source have run."""
     removed = [record for rule, record in native.items() if rule.startswith("air.")]
     ran = sum(record["outcome"] != NOT_RUN for record in removed)
-    return f"{ran} of {len(removed)} ran" if removed else "none ran"
+    caught = sum(record["outcome"] == "caught" for record in removed)
+    return f"{ran} of {len(removed)} ran, {caught} caught" if removed else "none ran"
 
 
 def family(rule: str) -> str:

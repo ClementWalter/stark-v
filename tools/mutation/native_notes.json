@@ -1,4 +1,5 @@
 {
+  "air.memory.role_enables": "of its two forged proofs the verifier accepts one without the rule; the other is still refused, by lookups that do not cancel",
   "native.poseidon2.standalone_joint_pow": "its two tests only ask for any error, and a changed nonce also breaks the transcript that follows. This is the standalone entry point: the check of the segment verifier, `native.verifier.joint_pow`, is noticed",
   "native.program.output.capacity": "the case of its owner is refused by the next check",
   "native.recursive_proof.interaction_pow": "noticed: without the check of the verifier the channel still stops the nonce, by a panic (`InvalidProofOfWork`) instead of a refusal. The check is what makes it an error and not a panic",
