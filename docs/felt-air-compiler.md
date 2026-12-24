@@ -219,14 +219,18 @@ AIR checks against the instruction's committed program row.
 
 Opcode compiler capabilities, in dependency order:
 
-1. **External relation statements.** ✅ _Implemented._ A system declares
-   `relation name(arity);` at the top and function bodies use `emit name(args)`
-   / `consume name(args)`. The generated `evaluation()` produces the entries.
-   Standalone functions draw an `AirFnRelations` bundle. Embedded components use
-   the relation bundle named by their host. In
+1. **External relation statements.** ✅ _Implemented._ VM and recursion
+   components import a registered relation with `relation name;`. Bodies use
+   `emit name(args)` or `consume name(args)`. The compiler counts flattened
+   values in the first entry, including entries from built-ins. It rejects
+   inconsistent calls, unused imports and explicit widths. A constant assertion
+   compares the inferred width with the registry. Standalone functions and
+   custom bundles without a registry use `relation name(arity);`. The generated
+   `evaluation()` produces the entries. In
    `crates/stwo-macros/tests/air_fns.rs`, the test
    `test_external_relation_balances_across_functions` pairs a `source` that
-   emits `pass(x)` with a `sink` that consumes it. LUI uses the same syntax.
+   emits `pass(x)` with a `sink` that consumes it. LUI imports the program
+   relation from the VM registry.
 
    ```text
    fn lui(clock, pc, rd_addr, imm_0, imm_1, imm_2) {
@@ -331,6 +335,25 @@ on. Opcode-specific `define_air!` tables and handwritten runner semantics are
 gone. `runner/src/ops/` remains as the decode-to-generated-fill adapter layer;
 deleting it would require moving instruction dispatch, not removing duplicate
 AIR semantics.
+
+## Relation names and domain tags
+
+The VM schema names each relation once. Recursion's `universal_relations!`
+declaration pairs a field name with a Rust relation type. Both registries
+generate descriptor names with `stringify!`. Components refer to fields by name
+in imports and lookups. The statement boundary resolves
+`descriptor("statement_word")` at compile time. The independent name lists in
+`vm_registry_matches_the_relation_draw_order` and the word-flow tests pin
+transcript order and identify which reads to inspect.
+
+Hash domains belong to the encoding they distinguish. The channel owns the leaf,
+draw and native PoW tags, `instructions.rs` the COMMIT domain and
+`vm_public_claim.rs` the public claim and I/O domains. The manifest, profile,
+plan and operation encoders own their tags in `protocol.rs`, `profile.rs`,
+`kernel.rs` and `transcript_program.rs`. `shared_constants_are_defined_once`
+checks the shared names. `hash_domain_values_are_written_once` checks the draw
+and public claim domain literals. The manifest hash test uses an independent
+literal as a conformance check.
 
 ## Open questions
 

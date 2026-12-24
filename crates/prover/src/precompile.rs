@@ -537,9 +537,8 @@ mod hash_binding_dsl {
         max_degree: 3,
         embedded: [],
         embedded_component: true,
-        embedded_relations: crate::relations::Relations,
 
-        relation poseidon2_io(32);
+        relation poseidon2_io;
 
         fn hash_binding(
             in_0, in_1, in_2, in_3, in_4, in_5, in_6, in_7,
