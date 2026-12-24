@@ -197,7 +197,8 @@ impl Channel for Poseidon2M31Channel {
 }
 
 /// Incremental leaf hasher: the sponge state plus the fill position.
-#[derive(Clone, Debug)]
+/// STWO's proof types are serde only for a hasher that is.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Poseidon2M31MerkleHasher {
     state: [u32; T],
     filled: usize,
