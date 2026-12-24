@@ -20,9 +20,16 @@ Usage::
     uv run tools/mutate.py --list --only '^jalr\.'
     uv run tools/mutate.py --shard 0-3/8 --report night    # four processes, resumable
     uv run tools/mutate.py --merge night-*.json            # results and their table
+    uv run tools/mutate.py --merge night-*.json --longer long-*of6.json --guests a,b,c
     uv run tools/mutate.py --check                         # every rule has a verdict, no build
 
-`--machine recursion` does the same for the recursion components.
+`--machine recursion` does the same for the recursion components. `--longer`
+takes the reports of a second search of some components with a larger budget:
+every forgery of both searches counts. The second search alone says which of
+its components the time limit stopped, when its reports are every shard
+`-IofN.json` of one run and each holds all the guests of its shard, read from
+`--guests`; and for a component only when `--guests` holds every guest of each
+first report that cut it. Anything else adds its forgeries and lifts no limit.
 """
 
 from __future__ import annotations
@@ -37,6 +44,7 @@ import subprocess
 import sys
 import time
 import tomllib
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -341,7 +349,37 @@ def outcome(record: dict | None, attacked: bool, cut: bool) -> str:
     return "undecided" if cut and status in ("joint", "survived") else status
 
 
-def merge(machine: Machine, reports: list[Path]) -> int:
+def partial(machine: Machine, longer: Sequence[Path], guests: str) -> str:
+    """Why the reports are not every ended shard of one run; empty when they are."""
+    if machine.name != "vm":
+        return (
+            f"a {machine.name} shard keeps components, which its report does not list"
+        )
+    if not guests:
+        return "without --guests the guests of a shard are not known"
+    names = [re.fullmatch(r"(.+)-(\d+)of(\d+)\.json", path.name) for path in longer]
+    if not all(names):
+        return "a report does not name its shard as -IofN.json"
+    if len({(name[1], name[3]) for name in names}) != 1:
+        return "the reports are of several runs"
+    count = int(names[0][3])
+    held = {int(name[2]): path for name, path in zip(names, longer, strict=True)}
+    for index in range(count):
+        if index not in held:
+            return f"shard {index} of {count} is missing"
+        done = json.loads(held[index].read_text())["done"]
+        left = [guest for guest in guests.split(",")[index::count] if guest not in done]
+        if left:
+            return f"shard {index} of {count} did not end: {', '.join(left)} left"
+    return ""
+
+
+def merge(
+    machine: Machine,
+    reports: list[Path],
+    longer: Sequence[Path] = (),
+    guests: str = "",
+) -> int:
     """Write the outcome of every listed rule and the table of the outcomes."""
     rules = read_rules(machine)
     found: dict[str, dict] = {}
@@ -350,10 +388,24 @@ def merge(machine: Machine, reports: list[Path]) -> int:
     reads: dict[str, set[str]] = {}
     attacked: set[str] = set()
     cut: set[str] = set()
-    for path in reports:
+    searched_longer: set[str] = set()
+    cut_longer: set[str] = set()
+    # Guests of the first reports that cut a component: its search on them
+    # was stopped, and only a longer search of the same guests ends it.
+    owed: dict[str, set[str]] = {}
+    reason = partial(machine, longer, guests) if longer else ""
+    if reason:
+        LOGGER.warning("the longer reports lift no time limit: %s", reason)
+    for path in [*reports, *longer]:
         report = json.loads(path.read_text())
         attacked |= set(report["attacked"])
-        cut |= set(report["cut"])
+        if path in longer and not reason:
+            searched_longer |= set(report["attacked"])
+            cut_longer |= set(report["cut"])
+        else:
+            cut |= set(report["cut"])
+            for name in report["cut"]:
+                owed.setdefault(name, set()).update(report["done"])
         for rule, record in report["ledger"]["rules"].items():
             found[rule] = better(found[rule], record) if rule in found else record
         for rule, evidence in report["ledger"].get("local", {}).items():
@@ -365,6 +417,18 @@ def merge(machine: Machine, reports: list[Path]) -> int:
             chosen[column] = chosen.get(column) or choice
         for rule, columns in report["ledger"].get("reads", {}).items():
             reads.setdefault(rule, set()).update(columns)
+    # A longer search of a component replaces the time limit of the shorter
+    # one on the guests it repeats: all of them, or the limit stands.
+    for name in sorted(searched_longer):
+        left = sorted(owed.get(name, set()) - set(guests.split(",")))
+        if left:
+            LOGGER.warning(
+                "the longer search of %s leaves out %s: its time limit stands",
+                name,
+                ", ".join(left),
+            )
+            searched_longer.discard(name)
+    cut = (cut - searched_longer) | cut_longer
     unknown = sorted(set(found) - set(rules))
     for rule in unknown:
         LOGGER.error("a report names %s, which the rule list does not hold", rule)
@@ -877,6 +941,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--rules", action="store_true", help="rewrite the rule list")
     parser.add_argument("--merge", nargs="+", type=Path, metavar="REPORT")
     parser.add_argument(
+        "--longer",
+        nargs="+",
+        type=Path,
+        default=[],
+        metavar="REPORT",
+        help="with --merge and --guests: every ended shard of a longer search",
+    )
+    parser.add_argument(
         "--native",
         nargs="*",
         type=Path,
@@ -905,7 +977,7 @@ def main() -> int:
     if args.check:
         return check()
     if args.merge:
-        return merge(machine, args.merge)
+        return merge(machine, args.merge, args.longer, args.guests)
     if args.native is not None:
         return merge_native(args.native)
     if not args.report:

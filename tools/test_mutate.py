@@ -134,6 +134,107 @@ def merged(vm, tmp_path: Path) -> dict:
     return json.loads(vm.results.read_text())
 
 
+def longer(
+    vm,
+    tmp_path: Path,
+    cut: list[str],
+    shards: int = 1,
+    guests: str = "sub",
+    first: tuple[str, ...] = ("sub",),
+    other: tuple[str, ...] = ("add",),
+) -> dict:
+    """The stored results of the two reports and of shard 0 of a longer search of
+    `add`, which finished the guest `sub`. The first report that cut `add` did the
+    guests `first`; the one that cut nothing did the guests `other`."""
+    paths = []
+    for index, report in enumerate(REPORTS):
+        done = list(first if "add" in report["cut"] else other)
+        paths.append(tmp_path / f"night-{index}of2.json")
+        paths[-1].write_text(json.dumps(report | {"done": done}))
+    found = {"sub.c001": record("caught")}
+    again = {
+        "done": ["sub"],
+        "attacked": ["add"],
+        "cut": cut,
+        "ledger": {"rules": found},
+    }
+    path = tmp_path / f"long-0of{shards}.json"
+    path.write_text(json.dumps(again))
+    mutate.merge(vm, paths, [path], guests)
+    return json.loads(vm.results.read_text())
+
+
+def test_a_longer_search_that_ended_lifts_the_time_limit_of_the_first(vm, tmp_path):
+    assert longer(vm, tmp_path, [])["rules"]["add.c001"]["status"] == "joint"
+
+
+def test_a_longer_search_that_was_cut_leaves_the_rule_undecided(vm, tmp_path):
+    assert longer(vm, tmp_path, ["add"])["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_longer_search_keeps_the_forgeries_of_the_first(vm, tmp_path):
+    assert longer(vm, tmp_path, [])["rules"]["add.c000"]["status"] == "caught"
+
+
+def test_a_longer_search_that_ended_takes_its_component_off_the_cut_list(vm, tmp_path):
+    assert longer(vm, tmp_path, [])["cut"] == []
+
+
+def test_a_longer_search_with_a_shard_missing_lifts_no_time_limit(vm, tmp_path):
+    results = longer(vm, tmp_path, [], shards=2)
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_longer_search_with_a_shard_missing_still_adds_its_forgeries(vm, tmp_path):
+    results = longer(vm, tmp_path, [], shards=2)
+    assert results["rules"]["sub.c001"]["status"] == "caught"
+
+
+def test_a_longer_search_without_a_guest_of_the_cut_report_lifts_nothing(vm, tmp_path):
+    results = longer(vm, tmp_path, [], first=("sub", "h"))
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_first_report_that_cut_nothing_asks_for_none_of_its_guests(vm, tmp_path):
+    results = longer(vm, tmp_path, [], other=("add", "long_run"))
+    assert results["rules"]["add.c001"]["status"] == "joint"
+
+
+def test_a_longer_shard_that_left_a_guest_lifts_no_time_limit(vm, tmp_path):
+    results = longer(vm, tmp_path, [], guests="sub,h")
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_longer_search_without_its_guests_lifts_no_time_limit(vm, tmp_path):
+    results = longer(vm, tmp_path, [], guests="")
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_the_reason_names_the_shard_of_a_longer_search_that_is_missing(vm, tmp_path):
+    longer(vm, tmp_path, [], shards=2)
+    reason = mutate.partial(vm, [tmp_path / "long-0of2.json"], "sub")
+    assert reason == "shard 1 of 2 is missing"
+
+
+def test_the_reason_names_the_guests_a_longer_shard_left(vm, tmp_path):
+    longer(vm, tmp_path, [])
+    reason = mutate.partial(vm, [tmp_path / "long-0of1.json"], "sub,h")
+    assert reason == "shard 0 of 1 did not end: h left"
+
+
+def test_the_longer_reports_of_the_recursion_lift_no_time_limit(tmp_path):
+    reason = mutate.partial(
+        mutate.MACHINES["recursion"], [tmp_path / "l-0of1.json"], "g"
+    )
+    assert (
+        reason == "a recursion shard keeps components, which its report does not list"
+    )
+
+
+def test_without_a_longer_search_the_time_limit_stands(merged):
+    assert merged["rules"]["add.c001"]["status"] == "undecided"
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [("0-3/8", ([0, 1, 2, 3], 8)), ("2/4", ([2], 4)), ("0/1", ([0], 1))],
