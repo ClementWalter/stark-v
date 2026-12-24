@@ -107,20 +107,24 @@ macro_rules! universal_roster {
         }
 
         /// Generates every interaction trace and claimed sum from the
-        /// committed `original` and trusted `fixed` columns, releasing the
-        /// columns of each component once its interactions exist.
+        /// committed and fixed columns, returning each pair to the caller
+        /// as soon as its interaction trace is complete.
         pub(crate) fn gen_universal_interactions(
             original: PerComponent<UniversalTrace>,
             fixed: PerComponent<UniversalTrace>,
             proof_kind: ProofKind,
             relations: &UniversalRelations,
+            mut finish_component: impl FnMut(UniversalTrace, UniversalTrace),
         ) -> (PerComponent<UniversalTrace>, PerComponent<SecureField>) {
             $(let $name = {
-                let columns = (original.$name, fixed.$name);
-                component_interaction!(
+                let original_columns = original.$name;
+                let fixed_columns = fixed.$name;
+                let interaction = component_interaction!(
                     [$($kind)?] $($module)::+,
-                    &columns.0, &columns.1, proof_kind, relations
-                )
+                    &original_columns, &fixed_columns, proof_kind, relations
+                );
+                finish_component(original_columns, fixed_columns);
+                interaction
             };)+
             (
                 PerComponent { $($name: $name.0),+ },

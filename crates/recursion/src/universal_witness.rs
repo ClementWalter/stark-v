@@ -1560,14 +1560,13 @@ pub(crate) fn finish_prepared_witness(
     let proof_kind = main.proof_kind;
     let component_log_sizes = main.component_log_sizes;
     let preprocessing_ids = universal_preprocessed_column_ids(&component_log_sizes);
-    let preprocessed_trace = main
-        .preprocessed_components
-        .iter()
-        .flatten()
-        .cloned()
-        .collect();
-    let original_trace = main.original_trace_cloned();
-    let interactions = into_interactions(preprocessing, main, relations)?;
+    // Full AIR checks need all three trees in the same roster order.
+    let mut preprocessed_trace = UniversalTrace::new();
+    let mut original_trace = UniversalTrace::new();
+    let interactions = finish_components(preprocessing, main, relations, |original, fixed| {
+        original_trace.extend(original);
+        preprocessed_trace.extend(fixed);
+    })?;
     Ok(UniversalWitness {
         proof_kind,
         traces: TreeVec::new(vec![preprocessed_trace, original_trace, interactions.trace]),
@@ -1605,6 +1604,15 @@ pub(crate) fn into_interactions(
     main: UniversalMainWitness,
     relations: &UniversalRelations,
 ) -> Result<UniversalInteractions, UniversalWitnessError> {
+    finish_components(preprocessing, main, relations, |_, _| {})
+}
+
+fn finish_components(
+    preprocessing: &UniversalPreprocessing,
+    main: UniversalMainWitness,
+    relations: &UniversalRelations,
+    finish_component: impl FnMut(UniversalTrace, UniversalTrace),
+) -> Result<UniversalInteractions, UniversalWitnessError> {
     let public_relation_sum =
         universal_public_relation_sum(preprocessing, &main.statement, main.proof_kind, relations)?;
     let expected = &main.expected_column_log_sizes;
@@ -1615,6 +1623,7 @@ pub(crate) fn into_interactions(
         main.preprocessed_components,
         main.proof_kind,
         relations,
+        finish_component,
     );
     let global_relation_sum =
         claimed_sums.iter().copied().sum::<SecureField>() + public_relation_sum;
