@@ -788,9 +788,7 @@ def shape() -> Iterator[Mutation]:
                 SHAPE, "!channel.verify_pow_nonce(config.pow_bits, proof.proof_of_work)"
             ),
             "a_stark_nonce_without_work_is_refused$",
-            (
-                "stwo's own verify repeats the check, with the same error"
-            ),
+            ("stwo's own verify repeats the check, with the same error"),
         ),
         (
             "queried_values.count",
@@ -1591,8 +1589,10 @@ def declared_in(root: Path, suite: Suite) -> list[str]:
                 parts.pop()
             names += declared(path, "".join(f"{part}::" for part in parts))
     for flag_, target in zip(suite.targets, suite.targets[1:], strict=False):
-        if flag_ == "--test":
-            names += declared(package / "tests" / f"{target}.rs", "")
+        path = package / "tests" / f"{target}.rs"
+        # A target that the tree does not hold declares no test.
+        if flag_ == "--test" and path.is_file():
+            names += declared(path, "")
     return [name for name in names if kept(suite, name)]
 
 
@@ -1603,7 +1603,8 @@ def kept(suite: Suite, name: str) -> bool:
 def unnamed(selected: list[Mutation], root: Path) -> dict[str, str]:
     """Why each mutation names no declared test, for those that do not."""
     broken = {}
-    tests = {name: declared_in(root, suite) for name, suite in SUITES.items()}
+    suites = {mutation.suite for mutation in selected}
+    tests = {name: declared_in(root, SUITES[name]) for name in suites}
     for mutation in selected:
         names = tests[mutation.suite]
         if not names:
