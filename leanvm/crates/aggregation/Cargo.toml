@@ -2,6 +2,7 @@
 name = "aggregation"
 version = "0.1.0"
 edition.workspace = true
+license.workspace = true
 publish = false
 
 [lints]
@@ -31,6 +32,7 @@ tracing.workspace = true
 signers-cache = ["dep:rand"]
 
 [dev-dependencies]
+rstest.workspace = true
 rand.workspace = true
 
 [build-dependencies]

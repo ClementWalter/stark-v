@@ -1,7 +1,6 @@
-//! The numbers the aggregation guest spells out where the machine's declaration already states them.
+//! Independently check the pinned guest against the declaration.
 //!
-//! The guest is the reference's source, compiled unmodified. Its layout constants are placeholders the aggregation
-//! crate fills from `verifier::layout`, but for these few, written as literals: each is compared with the declaration.
+//! Aggregation renders these tokens before parsing. The pinned text must remain an exact compatibility target.
 
 use rstest::rstest;
 use verifier::layout::{self, machine};

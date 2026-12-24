@@ -1,4 +1,8 @@
 //! Compiling the guest to a fixed point on its own size, and what every prover and verifier derives from it once.
+//!
+//! Guest compilation from leanVM's crates/aggregation/src/guest.rs at commit 9c35d83.
+//! Copyright (c) 2026 leanEthereum (its LICENSE-MIT).
+//! Copyright 2026 Succinct Labs, Benedikt Bunz, and William Wang (its LICENSE-APACHE).
 
 use super::placeholders::placeholder_map;
 use fiat_shamir_prover::merkle::hash_to_scalars;
@@ -8,8 +12,7 @@ use std::sync::OnceLock;
 use zkdsl_compiler::{compile, parse_with_replacements};
 
 /// The aggregation guest's zkDSL source.
-pub(super) const GUEST_SOURCE: &str =
-    include_str!(concat!(env!("OUT_DIR"), "/lean_ethereum.py"));
+pub(super) const GUEST_SOURCE: &str = include_str!(concat!(env!("OUT_DIR"), "/lean_ethereum.py"));
 
 /// The aggregation bytecode, compiled to a fixed point on its own size: the one fixed program every node proves, and
 /// whose stacked bytecode every node's bytecode claims are about.
