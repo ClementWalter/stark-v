@@ -1,11 +1,12 @@
-//! Forged results of shifts and divisions, with every cell that depends on them
-//! recomputed the way a dishonest prover would.
+//! Forged results of shifts, divisions and comparisons, with every cell that
+//! depends on them recomputed the way a dishonest prover would.
 
+use air::opcodes::branch_eq::branch_eq_fill;
 use air::opcodes::div::div_fill;
 use air::opcodes::shifts_imm::shifts_imm_fill;
 use air::opcodes::shifts_reg::shifts_reg_fill;
 use air::trace::Tracer;
-use air::trace::prover_columns::{DivColumns, ShiftsImmColumns, ShiftsRegColumns};
+use air::trace::prover_columns::{BranchEqColumns, DivColumns, ShiftsImmColumns, ShiftsRegColumns};
 use air::vm::MachineState;
 use num_traits::Zero;
 use rstest::rstest;
@@ -166,6 +167,45 @@ impl Row {
             self.set(&output, limb);
             self.set(&carry, M31::from(carried));
         }
+    }
+
+    /// Recomputes each cell the compiler added whose first constraint, the one
+    /// that defines it, no longer holds, in the order the AIR creates them:
+    /// the cells that follow from a forged one.
+    fn follow(&mut self) {
+        for cell in 0..self.names.len() {
+            if !is_materialized(self.names[cell]) {
+                continue;
+            }
+            let mut moved = self.cells.clone();
+            moved[cell] += M31::from(1);
+            let (before, after) = ((self.evaluate)(&self.cells).0, (self.evaluate)(&moved).0);
+            let reading = before
+                .iter()
+                .zip(&after)
+                .find(|(before, after)| before != after);
+            if let Some((&before, &after)) = reading.filter(|(before, _)| !before.is_zero()) {
+                // The constraint is affine in the cell it defines.
+                self.cells[cell] -= before * (after - before).inverse();
+            }
+        }
+    }
+
+    /// Positions of the constraints the row breaks.
+    fn broken(&self) -> Vec<usize> {
+        let constraints = (self.evaluate)(&self.cells).0;
+        (0..constraints.len())
+            .filter(|&position| !constraints[position].is_zero())
+            .collect()
+    }
+
+    /// Whether the row states `tuple` in a relation.
+    fn states(&self, tuple: [u32; 2]) -> bool {
+        let tuple = tuple.map(M31::from);
+        let entries = (self.evaluate)(&self.cells).1;
+        entries
+            .iter()
+            .any(|(multiplicity, values)| !multiplicity.is_zero() && values[..] == tuple)
     }
 
     fn refusal(&self) -> Option<Refusal> {
@@ -356,4 +396,62 @@ fn a_remainder_out_of_range_is_refused(
 ) {
     let row = division(signed, dividend, divisor, quotient, remainder);
     assert_eq!(row.refusal(), Some(Refusal::Constraint));
+}
+
+const BRANCH_PC: u32 = 0x400;
+const BRANCH_OFFSET: u32 = 16;
+/// The next state of a taken branch and of one that falls through, at clock 2.
+const TAKEN: [u32; 2] = [BRANCH_PC + BRANCH_OFFSET, 2];
+const NOT_TAKEN: [u32; 2] = [BRANCH_PC + 4, 2];
+/// The checks that the last borrow of each subtraction is a bit.
+const LAST_BORROW_BITS: [usize; 2] = [18, 26];
+
+/// A `beq` on two registers that hold `value`.
+fn branch_on_equal(value: u32) -> Row {
+    let mut tracer = tracer();
+    let args = [1, BRANCH_PC, RS1, RS2, BRANCH_OFFSET, 1, 0].map(M31::from);
+    branch_eq_fill(&mut registers(value, value), &mut tracer, args, []);
+    let columns = tracer.branch_eq.into_columns();
+    Row::new(
+        BranchEqColumns::<()>::NAMES,
+        columns.iter().map(|column| column[0]),
+        |cells| BranchEqColumns::from_iter(cells.iter().copied()).evaluation(),
+    )
+}
+
+/// The same row with top limbs that differ by 100 in both directions. Each
+/// subtraction still holds limb by limb, with a last borrow of 100/256 one way
+/// and of 1 - 100/256 the other: their sum is 1, so the words pass for unequal.
+fn branch_on_equal_with_borrows_that_are_no_bits(value: u32) -> Row {
+    let mut row = branch_on_equal(value);
+    let part = M31::from(100) * M31::from(256).inverse();
+    row.set("forward_difference_3", M31::from(100));
+    row.set("forward_difference_chain_3", part);
+    row.set("reverse_difference_3", M31::from(156));
+    row.set("reverse_difference_chain_3", M31::from(1) - part);
+    row.follow();
+    row
+}
+
+#[test]
+fn a_branch_on_equal_words_keeps_every_constraint() {
+    assert_eq!(branch_on_equal(0x1234_5678).broken(), Vec::<usize>::new());
+}
+
+#[test]
+fn a_branch_on_equal_words_is_taken() {
+    assert!(branch_on_equal(0x1234_5678).states(TAKEN));
+}
+
+/// Without those two checks no constraint of the row refuses the forgery.
+#[test]
+fn borrows_that_are_no_bits_break_only_their_two_bit_checks() {
+    let row = branch_on_equal_with_borrows_that_are_no_bits(0x1234_5678);
+    assert_eq!(row.broken(), LAST_BORROW_BITS);
+}
+
+#[test]
+fn borrows_that_are_no_bits_turn_a_taken_branch_into_a_fall_through() {
+    let row = branch_on_equal_with_borrows_that_are_no_bits(0x1234_5678);
+    assert!(row.states(NOT_TAKEN));
 }
