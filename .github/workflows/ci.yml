@@ -91,17 +91,21 @@ jobs:
       run:
         working-directory: leanvm
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout code
+        uses: actions/checkout@v4
         with:
           submodules: recursive
 
-      - uses: astral-sh/setup-uv@v6
+      - name: Install uv
+        uses: astral-sh/setup-uv@v6
 
       # Rustup reads the nested rust-toolchain.toml here.
-      - run: rustup show active-toolchain
+      - name: Select the leanVM toolchain
+        run: rustup show active-toolchain
 
       # Native kernels depend on the runner CPU. Only downloads are portable.
-      - uses: actions/cache@v4
+      - name: Cache Cargo downloads
+        uses: actions/cache@v4
         with:
           path: |
             ~/.cargo/registry/index
@@ -112,19 +116,26 @@ jobs:
             'leanvm/reference/Cargo.lock', 'leanvm/two_carriers/Cargo.lock',
             'leanvm/rust-toolchain.toml') }}
 
-      - run: cargo test --release --locked --workspace
-      - run:
-          cargo clippy --release --locked --workspace --all-targets -- -D
-          warnings
-      # Each workspace selects a different verifier for the same ISA dependency.
-      - working-directory: leanvm/two_carriers
+      - name: Run leanVM tests (release)
         run: cargo test --release --locked --workspace
-      - working-directory: leanvm/two_carriers
+      - name: Run leanVM Clippy (release)
         run:
           cargo clippy --release --locked --workspace --all-targets -- -D
           warnings
-      - run: cargo build --release --locked -p leanvm-conformance
-      - run: uv run --script conformance/compare.py build-reference
-      - run:
+      # Each workspace selects a different verifier for the same ISA dependency.
+      - name: Run two-carrier tests (release)
+        working-directory: leanvm/two_carriers
+        run: cargo test --release --locked --workspace
+      - name: Run two-carrier Clippy (release)
+        working-directory: leanvm/two_carriers
+        run:
+          cargo clippy --release --locked --workspace --all-targets -- -D
+          warnings
+      - name: Build the candidate driver
+        run: cargo build --release --locked -p leanvm-conformance
+      - name: Build the reference driver
+        run: uv run --script conformance/compare.py build-reference
+      - name: Compare proof bytes and cross-verify
+        run:
           uv run --script conformance/compare.py run target/small --candidate
           target/release/leanvm-conformance
