@@ -7555,6 +7555,10 @@ the stored recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
   `uv run tools/mutate_native.py --only REGEX`: the checks whose owner this
   commit adds or names
 
+The 43 checks measured on the laptop meet an earlier outcome of the same check
+25 times, in the first table or on x86-64: the two outcomes are equal all 25
+times.
+
 | outcome       | meaning                                                                                                                                                     |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | caught        | every test that owns the check failed, and its output shows that the verifier accepted the forgery.                                                         |
@@ -7595,7 +7599,9 @@ the stored recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
 - `native.shape.count.sampled_trees`: other verdict; owned by
   `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_sampled_tree_missing)`
 - `native.shape.count.queried_trees`: other verdict; owned by
-  `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_queried_tree_missing)`
+  `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_queried_tree_missing)`;
+  noticed: without the check `proof_shape.rs` indexes past the end of the
+  queried trees (length 3, index 3), a panic instead of a refusal
 - `native.shape.count.decommitments`: other verdict; owned by
   `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_decommitment_missing)`
 - `native.shape.sampled_columns`: other verdict; owned by
@@ -7606,9 +7612,15 @@ the stored recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
   `a_stark_nonce_without_work_is_refused`; STWO's own verification repeats the
   check, with the same error
 - `native.shape.queried_values.count`: other verdict; owned by
-  `an_opening_of_another_length_is_refused::case_\d+_(?:one_query_value_missing|one_query_value_more)`
+  `an_opening_of_another_length_is_refused::case_\d+_(?:one_query_value_missing|one_query_value_more)`;
+  noticed by both cases, by a panic instead of a refusal: with one value missing
+  `proof_shape.rs` indexes past the end, with one value more an assertion of
+  STWO's Merkle verifier fails (4 against 3)
 - `native.security.fold_step`: other verdict; owned by
-  `tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)`
+  `tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)`;
+  one owner passed: `test_secure_pcs_config_matches_expected_parameters` fails
+  on its assertion (1 against 4), `test_secure_pcs_config_security_bits` passes
+  with the changed fold step
 - `native.security.last_layer`: other verdict; owned by
   `tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)`
 - `native.poseidon2.standalone_joint_pow`: survived; owned by

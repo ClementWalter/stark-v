@@ -755,6 +755,8 @@ def runs(measured: dict) -> list[str]:
             f" {run['result']}"
             for run in measured["runs"]
         ),
+        # What the runs show together, as the measurement file words it.
+        *(line for remark in measured.get("remarks", []) for line in ("", remark)),
     ]
 
 

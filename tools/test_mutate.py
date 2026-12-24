@@ -437,6 +437,11 @@ def test_the_table_says_how_the_results_were_measured(vm, tmp_path: Path):
     assert "- sources of the commit `test: a probe`, `cargo test`: ok in 3 s" in lines
 
 
+def test_the_table_repeats_a_remark_of_the_measurement_file():
+    measured = {"hardware": "4 cores", "runs": [], "remarks": ["Two runs agree."]}
+    assert mutate.runs(measured)[-2:] == ["", "Two runs agree."]
+
+
 @pytest.fixture
 def with_a_fixed_forgery(vm, tmp_path: Path) -> dict:
     """The stored results when a test holds a forgery that `add.c001` and

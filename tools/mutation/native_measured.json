@@ -16,5 +16,8 @@
       "command": "uv run tools/mutate_native.py --only REGEX",
       "result": "the checks whose owner this commit adds or names"
     }
+  ],
+  "remarks": [
+    "The 43 checks measured on the laptop meet an earlier outcome of the same check 25 times, in the first table or on x86-64: the two outcomes are equal all 25 times."
   ]
 }
