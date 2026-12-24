@@ -12,7 +12,8 @@ calibrated on whole runs with every rule in place: on the runs of
 `calibration::` in `crates/prover/tests/rule_campaign.rs`, the honest one and
 forged ones, its verdict is the verdict of the stock prover and verifier. Its
 acceptances are calibrated by the `air.*` rules of `tools/mutate_native.py`,
-which remove an AIR rule in the source and run a real proof: 6 of 13 ran.
+which remove an AIR rule in the source and run a real proof: 13 of 13 ran, 12
+caught.
 
 ## Outcomes
 
@@ -47,7 +48,8 @@ honest run of as many cycles: the driver compares it with that run. A forgery
 accepted for the claim of the honest shorter run is no evidence and is not
 recorded.
 
-Measured on x86-64, 4 cores, 16 GB:
+Measured on x86-64, 4 cores, 16 GB; the longer searches on an arm64 Apple
+laptop, 12 cores, 64 GB:
 
 - sources of the commit `b8ad4f472`,
   `uv run tools/mutate.py --shard 0-2/3 --report vm --budget 120 --guests auipc,addi,xori,ori,andi,add,sub,xor,or,and,beq,bne,blt,bge,bltu,bgeu,div,divu,rem,remu,jal,jalr,lb,lh,lw,lbu,lhu,sb,sh,sw,slti,sltiu,slt,sltu,lui,mul,mulh,mulhsu,mulhu,slli,srli,srai,sll,srl,sra,commit_once,commit_twice,memory,max_div,max_mul,load_merge`:
@@ -58,67 +60,54 @@ Measured on x86-64, 4 cores, 16 GB:
   `RULE_REPORT=long.json RULE_GUESTS=long_run RULE_BUDGET=240 cargo test --release -p prover --test rule_campaign -- --ignored --exact campaign`:
   ok in 26.63 s, 2,675,760 kB resident at most: the clock component, which only
   a long run fills
+- sources of the commit `fed0e9820`,
+  `uv run tools/mutate.py --only '^(auipc|base_alu_imm|base_alu_reg|commit|div|jalr|load_store|shifts_imm)\.' --shard 0-5/6 --report long-vm --budget 180 --guests auipc,addi,xori,ori,andi,add,sub,xor,or,and,beq,bne,blt,bge,bltu,bgeu,div,divu,rem,remu,jal,jalr,lb,lh,lw,lbu,lhu,sb,sh,sw,slti,sltiu,slt,sltu,lui,mul,mulh,mulhsu,mulhu,slli,srli,srai,sll,srl,sra,commit_once,commit_twice,memory,max_div,max_mul,load_merge`:
+  the six campaign tests ended `ok` after 7.8, 12.5, 14.0, 15.0, 15.7 and 20.4
+  min; four shards stopped the search of `load_store` at the budget again
+- sources of the commit `fed0e9820`,
+  `uv run tools/mutate.py --only '^load_store\.' --shard 0-4/5 --report load-store --budget 900 --guests auipc,addi,xori,ori,andi,add,sub,xor,or,and,beq,bne,blt,bge,bltu,bgeu,div,divu,rem,remu,jal,jalr,lb,lh,lw,lbu,lhu,sb,sh,sw,slti,sltiu,slt,sltu,lui,mul,mulh,mulhsu,mulhu,slli,srli,srai,sll,srl,sra,commit_once,commit_twice,memory,max_div,max_mul,load_merge`:
+  the five campaign tests ended `ok` after 7.9, 9.2, 12.7, 13.3 and 15.9 min; no
+  shard stopped the search of `load_store`
 
 | kind of rule       | rules | caught | caught, false claim | caught, other claim | caught by parts | caught locally | joint | honest only | void | undecided | survived | not run |
 | ------------------ | ----: | -----: | ------------------: | ------------------: | --------------: | -------------: | ----: | ----------: | ---: | --------: | -------: | ------: |
-| constraints        |   998 |    161 |                 102 |                 251 |               0 |              1 |    31 |           0 |    6 |       420 |       26 |       0 |
-| lookup entries     |   351 |     34 |                  23 |                  26 |               1 |             50 |     0 |          84 |    0 |        75 |       58 |       0 |
-| counts of an entry |   134 |      3 |                   0 |                   0 |               0 |              0 |    32 |           0 |    0 |        71 |       28 |       0 |
-| values of an entry |   905 |    110 |                 237 |                 231 |               0 |            100 |     0 |           0 |    0 |       187 |       40 |       0 |
+| constraints        |   998 |    113 |                 154 |                 247 |               0 |              1 |    91 |           0 |    6 |       302 |       84 |       0 |
+| lookup entries     |   351 |     34 |                  31 |                  25 |               1 |             48 |     0 |          84 |    0 |         9 |      119 |       0 |
+| counts of an entry |   134 |      3 |                   0 |                   0 |               0 |              0 |    68 |           0 |    0 |        16 |       47 |       0 |
+| values of an entry |   905 |    103 |                 257 |                 221 |               0 |             97 |     3 |           0 |    0 |       151 |       73 |       0 |
 
-| component                 | rules | caught | caught, false claim | caught, other claim | caught by parts | caught locally | joint | honest only | void | undecided | survived | not run |
-| ------------------------- | ----: | -----: | ------------------: | ------------------: | --------------: | -------------: | ----: | ----------: | ---: | --------: | -------: | ------: |
-| auipc (search cut)        |    37 |      3 |                  11 |                   8 |               0 |              3 |     0 |           3 |    0 |         9 |        0 |       0 |
-| base_alu_imm (search cut) |    79 |     14 |                  16 |                  11 |               0 |              7 |     0 |           4 |    5 |        22 |        0 |       0 |
-| base_alu_reg (search cut) |   101 |      6 |                  21 |                  30 |               0 |             10 |     0 |           5 |    1 |        28 |        0 |       0 |
-| branch_eq                 |    82 |     12 |                  16 |                  19 |               0 |              5 |    12 |           5 |    0 |         0 |       13 |       0 |
-| branch_lt                 |    75 |      4 |                  16 |                  24 |               0 |              7 |     7 |           3 |    0 |         0 |       14 |       0 |
-| commit (search cut)       |   124 |     12 |                  42 |                  37 |               0 |              7 |     0 |           6 |    0 |        20 |        0 |       0 |
-| div (search cut)          |   230 |     39 |                  25 |                  28 |               0 |              7 |     0 |           7 |    0 |       124 |        0 |       0 |
-| jal                       |    38 |     18 |                   4 |                   3 |               0 |              3 |     0 |           3 |    0 |         0 |        7 |       0 |
-| jalr (search cut)         |    66 |     15 |                  15 |                  13 |               0 |              6 |     0 |           4 |    0 |        13 |        0 |       0 |
-| load_store (search cut)   |   128 |     47 |                   7 |                  20 |               0 |             14 |     0 |           5 |    0 |        35 |        0 |       0 |
-| lt_imm                    |    74 |      5 |                  17 |                  20 |               0 |              6 |     6 |           4 |    0 |         0 |       16 |       0 |
-| lt_reg                    |    95 |     15 |                  17 |                  24 |               0 |              9 |    10 |           5 |    0 |         0 |       15 |       0 |
-| lui                       |    36 |      4 |                  11 |                   7 |               0 |              3 |     0 |           3 |    0 |         0 |        8 |       0 |
-| mul                       |    97 |      7 |                  25 |                  23 |               0 |             10 |    10 |           5 |    0 |         0 |       17 |       0 |
-| mulh                      |   118 |     14 |                  26 |                  24 |               0 |              9 |    14 |           5 |    0 |         0 |       26 |       0 |
-| shifts_imm (search cut)   |   116 |     33 |                  35 |                  13 |               0 |              7 |     0 |           4 |    0 |        24 |        0 |       0 |
-| shifts_reg                |   140 |     26 |                  34 |                  34 |               0 |              9 |     2 |           5 |    0 |         0 |       30 |       0 |
-| program (search cut)      |    56 |      0 |                   0 |                   0 |               0 |              0 |     0 |           4 |    0 |        52 |        0 |       0 |
-| memory (search cut)       |    71 |      1 |                   0 |                   0 |               0 |              9 |     0 |           1 |    0 |        60 |        0 |       0 |
-| merkle (search cut)       |   103 |     10 |                   8 |                  24 |               0 |             13 |     0 |           2 |    0 |        46 |        0 |       0 |
-| clock_update              |    21 |      3 |                   0 |                   8 |               0 |              7 |     2 |           1 |    0 |         0 |        0 |       0 |
-| bitwise                   |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_20            |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_8_11          |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_8_8_4         |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_8_8           |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_m31           |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| poseidon2 (search cut)    |   495 |     20 |                  16 |                 138 |               1 |              0 |     0 |           0 |    0 |       320 |        0 |       0 |
-| all                       |  2388 |    308 |                 362 |                 508 |               1 |            151 |    63 |          84 |    6 |       753 |      152 |       0 |
+| component              | rules | caught | caught, false claim | caught, other claim | caught by parts | caught locally | joint | honest only | void | undecided | survived | not run |
+| ---------------------- | ----: | -----: | ------------------: | ------------------: | --------------: | -------------: | ----: | ----------: | ---: | --------: | -------: | ------: |
+| auipc                  |    37 |      3 |                  11 |                   8 |               0 |              3 |     0 |           3 |    0 |         0 |        9 |       0 |
+| base_alu_imm           |    79 |     14 |                  16 |                  11 |               0 |              7 |     6 |           4 |    5 |         0 |       16 |       0 |
+| base_alu_reg           |   101 |      6 |                  27 |                  25 |               0 |             10 |    10 |           5 |    1 |         0 |       17 |       0 |
+| branch_eq              |    82 |     12 |                  16 |                  19 |               0 |              5 |    12 |           5 |    0 |         0 |       13 |       0 |
+| branch_lt              |    75 |      4 |                  16 |                  24 |               0 |              7 |     7 |           3 |    0 |         0 |       14 |       0 |
+| commit                 |   124 |     12 |                  42 |                  37 |               0 |              7 |     9 |           6 |    0 |         0 |       11 |       0 |
+| div                    |   230 |     36 |                  29 |                  28 |               0 |              7 |    58 |           7 |    0 |         0 |       65 |       0 |
+| jal                    |    38 |      8 |                  14 |                   3 |               0 |              3 |     0 |           3 |    0 |         0 |        7 |       0 |
+| jalr                   |    66 |     16 |                  15 |                  13 |               0 |              6 |     4 |           4 |    0 |         0 |        8 |       0 |
+| load_store             |   128 |     36 |                  31 |                  14 |               0 |              9 |     8 |           5 |    0 |         0 |       25 |       0 |
+| lt_imm                 |    74 |      5 |                  17 |                  20 |               0 |              6 |     6 |           4 |    0 |         0 |       16 |       0 |
+| lt_reg                 |    95 |      9 |                  23 |                  24 |               0 |              9 |    10 |           5 |    0 |         0 |       15 |       0 |
+| lui                    |    36 |      4 |                  11 |                   7 |               0 |              3 |     0 |           3 |    0 |         0 |        8 |       0 |
+| mul                    |    97 |      6 |                  26 |                  23 |               0 |             10 |    10 |           5 |    0 |         0 |       17 |       0 |
+| mulh                   |   118 |     14 |                  26 |                  24 |               0 |              9 |    14 |           5 |    0 |         0 |       26 |       0 |
+| shifts_imm             |   116 |     19 |                  53 |                   9 |               0 |              7 |     4 |           4 |    0 |         0 |       20 |       0 |
+| shifts_reg             |   140 |     15 |                  45 |                  34 |               0 |              9 |     2 |           5 |    0 |         0 |       30 |       0 |
+| program (search cut)   |    56 |      0 |                   0 |                   0 |               0 |              0 |     0 |           4 |    0 |        52 |        0 |       0 |
+| memory (search cut)    |    71 |      1 |                   0 |                   0 |               0 |              9 |     0 |           1 |    0 |        60 |        0 |       0 |
+| merkle (search cut)    |   103 |     10 |                   8 |                  24 |               0 |             13 |     0 |           2 |    0 |        46 |        0 |       0 |
+| clock_update           |    21 |      3 |                   0 |                   8 |               0 |              7 |     2 |           1 |    0 |         0 |        0 |       0 |
+| bitwise                |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_20         |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_8_11       |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_8_8_4      |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_8_8        |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_m31        |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| poseidon2 (search cut) |   495 |     20 |                  16 |                 138 |               1 |              0 |     0 |           0 |    0 |       320 |        0 |       0 |
+| all                    |  2388 |    253 |                 442 |                 493 |               1 |            146 |   162 |          84 |    6 |       478 |      323 |       0 |
 
-- `auipc`: the search was stopped by its time limit, so nothing is known from it
-  about its 9 undecided rules, 0 of them constraints. Other tests of the
-  component are not listed here.
-- `base_alu_imm`: the search was stopped by its time limit, so nothing is known
-  from it about its 22 undecided rules, 9 of them constraints. Other tests of
-  the component are not listed here.
-- `base_alu_reg`: the search was stopped by its time limit, so nothing is known
-  from it about its 28 undecided rules, 12 of them constraints. Other tests of
-  the component are not listed here.
-- `commit`: the search was stopped by its time limit, so nothing is known from
-  it about its 20 undecided rules, 1 of them constraints. Other tests of the
-  component are not listed here.
-- `div`: the search was stopped by its time limit, so nothing is known from it
-  about its 124 undecided rules, 77 of them constraints. Other tests of the
-  component are not listed here.
-- `jalr`: the search was stopped by its time limit, so nothing is known from it
-  about its 13 undecided rules, 0 of them constraints. Other tests of the
-  component are not listed here.
-- `load_store`: the search was stopped by its time limit, so nothing is known
-  from it about its 35 undecided rules, 14 of them constraints. Other tests of
-  the component are not listed here.
 - `memory`: the search was stopped by its time limit, so nothing is known from
   it about its 60 undecided rules, 7 of them constraints. Other tests of the
   component are not listed here.
@@ -131,9 +120,6 @@ Measured on x86-64, 4 cores, 16 GB:
 - `program`: the search was stopped by its time limit, so nothing is known from
   it about its 52 undecided rules, 2 of them constraints. Other tests of the
   component are not listed here.
-- `shifts_imm`: the search was stopped by its time limit, so nothing is known
-  from it about its 24 undecided rules, 5 of them constraints. Other tests of
-  the component are not listed here.
 
 ### Constraints of the vm that are the zero polynomial
 
@@ -176,13 +162,13 @@ Measured on x86-64, 4 cores, 16 GB:
   row. The row takes one `registers_state` tuple and gives one, each as many
   times as that sum, and the chain of the run holds one state per clock: a row
   with two flags set takes a state twice that is given once
-- `div.c000`: undecided; implied by div.c001, div.c002, div.c003, div.c004,
+- `div.c000`: survived; implied by div.c001, div.c002, div.c003, div.c004,
   div.l42.registers_state, div.l43.registers_state; the bit check of the flag
   sum, which is the enabler of the row. With every flag a bit, the sum counts
   the flags set on the row. The row takes one `registers_state` tuple and gives
   one, each as many times as that sum, and the chain of the run holds one state
   per clock: a row with two flags set takes a state twice that is given once
-- `load_store.c000`: undecided; implied by load_store.c001, load_store.c002,
+- `load_store.c000`: survived; implied by load_store.c001, load_store.c002,
   load_store.c003, load_store.c004, load_store.c005, load_store.c006,
   load_store.c007, load_store.c008, load_store.l21.registers_state,
   load_store.l22.registers_state; the bit check of the flag sum, which is the
@@ -210,7 +196,7 @@ Measured on x86-64, 4 cores, 16 GB:
   the flags set on the row. The row takes one `registers_state` tuple and gives
   one, each as many times as that sum, and the chain of the run holds one state
   per clock: a row with two flags set takes a state twice that is given once
-- `shifts_imm.c000`: undecided; implied by shifts_imm.c001, shifts_imm.c002,
+- `shifts_imm.c000`: survived; implied by shifts_imm.c001, shifts_imm.c002,
   shifts_imm.c003, shifts_imm.l20.registers_state,
   shifts_imm.l21.registers_state; the bit check of the flag sum, which is the
   enabler of the row. With every flag a bit, the sum counts the flags set on the
@@ -277,146 +263,143 @@ rules named, `survived`, `undecided` when the search of its component was cut,
 rule when one of them alone is changed. A rule that no cell moves was not
 exercised: on those rows a factor of it is zero, or it reads fixed columns only.
 
-- `auipc.l01.range_check_8_8`: undecided; moved by enabler, value_0, value_1
-- `auipc.l02.range_check_8_8`: undecided; moved by enabler, value_2, value_3
-- `auipc.l03.registers_state.m`: undecided; moved by clock, enabler, pc
-- `auipc.l04.registers_state.m`: undecided; moved by clock, enabler, pc
-- `auipc.l05.memory_access.m`: undecided; moved by enabler, rd_addr,
+- `auipc.l01.range_check_8_8`: survived; moved by enabler, value_0, value_1
+- `auipc.l02.range_check_8_8`: survived; moved by enabler, value_2, value_3
+- `auipc.l03.registers_state.m`: survived; moved by clock, enabler, pc
+- `auipc.l04.registers_state.m`: survived; moved by clock, enabler, pc
+- `auipc.l05.memory_access.m`: survived; moved by enabler, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `auipc.l05.memory_access.f00`: undecided; moved by enabler, rd_addr,
+- `auipc.l05.memory_access.f00`: survived; moved by enabler, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `auipc.l05.memory_access.f01`: undecided; moved by enabler, rd_addr,
+- `auipc.l05.memory_access.f01`: survived; moved by enabler, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `auipc.l06.memory_access.m`: undecided; moved by clock, enabler, rd_addr,
+- `auipc.l06.memory_access.m`: survived; moved by clock, enabler, rd_addr,
   rd_next_0, rd_next_1, rd_next_2, rd_next_3
-- `auipc.l07.range_check_20`: undecided; moved by clock, enabler, rd_clock_prev
-- `base_alu_imm.c000`: undecided; moved by imm_msb
-- `base_alu_imm.c011`: undecided; moved by opcode_add_flag, opcode_and_flag,
+- `auipc.l07.range_check_20`: survived; moved by clock, enabler, rd_clock_prev
+- `base_alu_imm.c000`: survived; moved by imm_msb
+- `base_alu_imm.c011`: survived; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_xor_flag
-- `base_alu_imm.c012`: undecided; moved by opcode_add_flag
-- `base_alu_imm.c013`: undecided; moved by opcode_and_flag
-- `base_alu_imm.c014`: undecided; moved by opcode_or_flag
-- `base_alu_imm.c015`: undecided; moved by opcode_xor_flag
-- `base_alu_imm.c017`: undecided; moved by imm_0, opcode_add_flag, rd_value_0,
+- `base_alu_imm.c012`: survived; moved by opcode_add_flag
+- `base_alu_imm.c013`: survived; moved by opcode_and_flag
+- `base_alu_imm.c014`: survived; moved by opcode_or_flag
+- `base_alu_imm.c015`: survived; moved by opcode_xor_flag
+- `base_alu_imm.c017`: survived; moved by imm_0, opcode_add_flag, rd_value_0,
   rs1_next_0
-- `base_alu_imm.c019`: undecided with base_alu_imm.c002, base_alu_imm.c023;
-  moved by imm_0, imm_1, imm_msb, opcode_add_flag, rd_value_0, rd_value_1,
-  rs1_next_0, rs1_next_1
-- `base_alu_imm.c021`: undecided with base_alu_imm.c003; moved by imm_0, imm_1,
+- `base_alu_imm.c019`: joint with base_alu_imm.c002, base_alu_imm.c023; moved by
+  imm_0, imm_1, imm_msb, opcode_add_flag, rd_value_0, rd_value_1, rs1_next_0,
+  rs1_next_1
+- `base_alu_imm.c021`: joint with base_alu_imm.c003; moved by imm_0, imm_1,
   imm_msb, opcode_add_flag, rd_value_0, rd_value_1, rd_value_2, rs1_next_0,
   rs1_next_1, rs1_next_2
-- `base_alu_imm.l01.range_check_8_11`: undecided; moved by imm_0, imm_1,
+- `base_alu_imm.l01.range_check_8_11`: survived; moved by imm_0, imm_1,
   opcode_add_flag, opcode_and_flag, opcode_or_flag, opcode_xor_flag
-- `base_alu_imm.l02.memory_access.m`: undecided with
+- `base_alu_imm.l02.memory_access.m`: joint with
   base_alu_imm.l03.memory_access.m; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_xor_flag, rs1_addr, rs1_clock_prev, rs1_prev_0,
   rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `base_alu_imm.l02.memory_access.f00`: undecided; moved by opcode_add_flag,
+- `base_alu_imm.l02.memory_access.f00`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `base_alu_imm.l02.memory_access.f01`: undecided; moved by opcode_add_flag,
+- `base_alu_imm.l02.memory_access.f01`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `base_alu_imm.l03.memory_access.m`: undecided with
+- `base_alu_imm.l03.memory_access.m`: joint with
   base_alu_imm.l02.memory_access.m; moved by clock, opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rs1_addr, rs1_next_0,
   rs1_next_1, rs1_next_2, rs1_next_3
-- `base_alu_imm.l05.range_check_8_8`: undecided; moved by opcode_add_flag,
+- `base_alu_imm.l05.range_check_8_8`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rd_value_0, rd_value_1
-- `base_alu_imm.l11.registers_state.m`: undecided; moved by clock,
+- `base_alu_imm.l11.registers_state.m`: survived; moved by clock,
   opcode_add_flag, opcode_and_flag, opcode_or_flag, opcode_xor_flag, pc
-- `base_alu_imm.l12.registers_state.m`: undecided; moved by clock,
+- `base_alu_imm.l12.registers_state.m`: survived; moved by clock,
   opcode_add_flag, opcode_and_flag, opcode_or_flag, opcode_xor_flag, pc
-- `base_alu_imm.l13.memory_access.m`: undecided with
+- `base_alu_imm.l13.memory_access.m`: joint with
   base_alu_imm.l14.memory_access.m; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_xor_flag, rd_addr, rd_clock_prev, rd_prev_0, rd_prev_1,
   rd_prev_2, rd_prev_3
-- `base_alu_imm.l13.memory_access.f00`: undecided; moved by opcode_add_flag,
+- `base_alu_imm.l13.memory_access.f00`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rd_addr, rd_clock_prev,
   rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `base_alu_imm.l13.memory_access.f01`: undecided; moved by opcode_add_flag,
+- `base_alu_imm.l13.memory_access.f01`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rd_addr, rd_clock_prev,
   rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `base_alu_imm.l14.memory_access.m`: undecided with
+- `base_alu_imm.l14.memory_access.m`: joint with
   base_alu_imm.l13.memory_access.m; moved by clock, opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rd_addr, rd_next_0,
   rd_next_1, rd_next_2, rd_next_3
-- `base_alu_imm.l15.range_check_20`: undecided; moved by clock, opcode_add_flag,
+- `base_alu_imm.l15.range_check_20`: survived; moved by clock, opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_xor_flag, rd_clock_prev
-- `base_alu_reg.c014`: undecided; moved by opcode_add_flag, opcode_and_flag,
+- `base_alu_reg.c014`: survived; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_sub_flag, opcode_xor_flag
-- `base_alu_reg.c015`: undecided; moved by opcode_add_flag
-- `base_alu_reg.c016`: undecided; moved by opcode_sub_flag
-- `base_alu_reg.c017`: undecided; moved by opcode_and_flag
-- `base_alu_reg.c018`: undecided; moved by opcode_or_flag
-- `base_alu_reg.c019`: undecided; moved by opcode_xor_flag
-- `base_alu_reg.c021`: undecided; moved by opcode_add_flag, rd_value_0,
+- `base_alu_reg.c015`: survived; moved by opcode_add_flag
+- `base_alu_reg.c016`: survived; moved by opcode_sub_flag
+- `base_alu_reg.c017`: survived; moved by opcode_and_flag
+- `base_alu_reg.c018`: survived; moved by opcode_or_flag
+- `base_alu_reg.c019`: survived; moved by opcode_xor_flag
+- `base_alu_reg.c021`: survived; moved by opcode_add_flag, rd_value_0,
   rs1_next_0, rs2_next_0
-- `base_alu_reg.c022`: undecided; moved by opcode_sub_flag, rd_value_0,
+- `base_alu_reg.c022`: survived; moved by opcode_sub_flag, rd_value_0,
   rs1_next_0, rs2_next_0
-- `base_alu_reg.c023`: undecided with base_alu_reg.c001, base_alu_reg.c027;
-  moved by opcode_add_flag, rd_value_0, rd_value_1, rs1_next_0, rs1_next_1,
-  rs2_next_0, rs2_next_1
-- `base_alu_reg.c024`: undecided with base_alu_reg.c005, base_alu_reg.c028;
-  moved by opcode_sub_flag, rd_value_0, rd_value_1, rs1_next_0, rs1_next_1,
-  rs2_next_0, rs2_next_1
-- `base_alu_reg.c025`: undecided with base_alu_reg.c002; moved by
+- `base_alu_reg.c023`: joint with base_alu_reg.c001, base_alu_reg.c027; moved by
+  opcode_add_flag, rd_value_0, rd_value_1, rs1_next_0, rs1_next_1, rs2_next_0,
+  rs2_next_1
+- `base_alu_reg.c024`: joint with base_alu_reg.c005, base_alu_reg.c028; moved by
+  opcode_sub_flag, rd_value_0, rd_value_1, rs1_next_0, rs1_next_1, rs2_next_0,
+  rs2_next_1
+- `base_alu_reg.c025`: joint with base_alu_reg.c002, base_alu_reg.c027; moved by
   opcode_add_flag, rd_value_0, rd_value_1, rd_value_2, rs1_next_0, rs1_next_1,
   rs1_next_2, rs2_next_0, rs2_next_1, rs2_next_2
-- `base_alu_reg.c026`: undecided with base_alu_reg.c006; moved by
+- `base_alu_reg.c026`: joint with base_alu_reg.c002, base_alu_reg.c028; moved by
   opcode_sub_flag, rd_value_0, rd_value_1, rd_value_2, rs1_next_0, rs1_next_1,
   rs1_next_2, rs2_next_0, rs2_next_1, rs2_next_2
-- `base_alu_reg.l01.memory_access.m`: undecided with
+- `base_alu_reg.l01.memory_access.m`: joint with
   base_alu_reg.l02.memory_access.m; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `base_alu_reg.l01.memory_access.f00`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l01.memory_access.f00`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs1_addr,
   rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `base_alu_reg.l01.memory_access.f01`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l01.memory_access.f01`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs1_addr,
   rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `base_alu_reg.l02.memory_access.m`: undecided with
+- `base_alu_reg.l02.memory_access.m`: joint with
   base_alu_reg.l01.memory_access.m; moved by clock, opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs1_addr,
   rs1_next_0, rs1_next_1, rs1_next_2, rs1_next_3
-- `base_alu_reg.l03.range_check_20`: undecided; moved by clock, opcode_add_flag,
-  opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag,
-  rs1_clock_prev
-- `base_alu_reg.l04.memory_access.m`: undecided with
+- `base_alu_reg.l04.memory_access.m`: joint with
   base_alu_reg.l05.memory_access.m; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs2_addr, rs2_clock_prev,
   rs2_prev_0, rs2_prev_1, rs2_prev_2, rs2_prev_3
-- `base_alu_reg.l04.memory_access.f00`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l04.memory_access.f00`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs2_addr,
   rs2_clock_prev, rs2_prev_0, rs2_prev_1, rs2_prev_2, rs2_prev_3
-- `base_alu_reg.l04.memory_access.f01`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l04.memory_access.f01`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs2_addr,
   rs2_clock_prev, rs2_prev_0, rs2_prev_1, rs2_prev_2, rs2_prev_3
-- `base_alu_reg.l05.memory_access.m`: undecided with
+- `base_alu_reg.l05.memory_access.m`: joint with
   base_alu_reg.l04.memory_access.m; moved by clock, opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rs2_addr,
   rs2_next_0, rs2_next_1, rs2_next_2, rs2_next_3
-- `base_alu_reg.l07.range_check_8_8`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l07.range_check_8_8`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rd_value_0,
   rd_value_1
-- `base_alu_reg.l13.registers_state.m`: undecided; moved by clock,
+- `base_alu_reg.l13.registers_state.m`: survived; moved by clock,
   opcode_add_flag, opcode_and_flag, opcode_or_flag, opcode_sub_flag,
   opcode_xor_flag, pc
-- `base_alu_reg.l14.registers_state.m`: undecided; moved by clock,
+- `base_alu_reg.l14.registers_state.m`: survived; moved by clock,
   opcode_add_flag, opcode_and_flag, opcode_or_flag, opcode_sub_flag,
   opcode_xor_flag, pc
-- `base_alu_reg.l15.memory_access.m`: undecided with
+- `base_alu_reg.l15.memory_access.m`: joint with
   base_alu_reg.l16.memory_access.m; moved by opcode_add_flag, opcode_and_flag,
   opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rd_addr, rd_clock_prev,
   rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `base_alu_reg.l15.memory_access.f00`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l15.memory_access.f00`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `base_alu_reg.l15.memory_access.f01`: undecided; moved by opcode_add_flag,
+- `base_alu_reg.l15.memory_access.f01`: survived; moved by opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `base_alu_reg.l16.memory_access.m`: undecided with
+- `base_alu_reg.l16.memory_access.m`: joint with
   base_alu_reg.l15.memory_access.m; moved by clock, opcode_add_flag,
   opcode_and_flag, opcode_or_flag, opcode_sub_flag, opcode_xor_flag, rd_addr,
   rd_next_0, rd_next_1, rd_next_2, rd_next_3
@@ -520,45 +503,45 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   opcode_bgeu_flag, opcode_blt_flag, opcode_bltu_flag, pc
 - `branch_lt.l12.registers_state.m`: survived; moved by branch_lt_t1, clock,
   opcode_bge_flag, opcode_bgeu_flag, opcode_blt_flag, opcode_bltu_flag
-- `commit.c001`: undecided with commit.l03.memory_access.f01,
+- `commit.c001`: joint with commit.l03.memory_access.f01,
   commit.l04.memory_access.f01; moved by enabler, selector_addr
-- `commit.l01.registers_state.m`: undecided; moved by clock, enabler, pc
-- `commit.l02.registers_state.m`: undecided; moved by clock, enabler, pc
-- `commit.l03.memory_access.m`: undecided with commit.l04.memory_access.m; moved
-  by enabler, selector_addr, selector_clock_prev, selector_prev_0,
-  selector_prev_1, selector_prev_2, selector_prev_3
-- `commit.l03.memory_access.f00`: undecided; moved by enabler, selector_addr,
+- `commit.l01.registers_state.m`: survived; moved by clock, enabler, pc
+- `commit.l02.registers_state.m`: survived; moved by clock, enabler, pc
+- `commit.l03.memory_access.m`: joint with commit.l04.memory_access.m; moved by
+  enabler, selector_addr, selector_clock_prev, selector_prev_0, selector_prev_1,
+  selector_prev_2, selector_prev_3
+- `commit.l03.memory_access.f00`: survived; moved by enabler, selector_addr,
   selector_clock_prev, selector_prev_0, selector_prev_1, selector_prev_2,
   selector_prev_3
-- `commit.l03.memory_access.f01`: undecided with commit.c001,
+- `commit.l03.memory_access.f01`: joint with commit.c001,
   commit.l04.memory_access.f01; moved by enabler, selector_addr,
   selector_clock_prev, selector_prev_0, selector_prev_1, selector_prev_2,
   selector_prev_3
-- `commit.l04.memory_access.m`: undecided with commit.l03.memory_access.m; moved
-  by clock, enabler, selector_addr, selector_next_0, selector_next_1,
+- `commit.l04.memory_access.m`: joint with commit.l03.memory_access.m; moved by
+  clock, enabler, selector_addr, selector_next_0, selector_next_1,
   selector_next_2, selector_next_3
-- `commit.l05.range_check_20`: undecided; moved by clock, enabler,
+- `commit.l05.range_check_20`: survived; moved by clock, enabler,
   selector_clock_prev
-- `commit.l06.memory_access.m`: undecided with commit.l07.memory_access.m; moved
-  by argument_addr, argument_clock_prev, argument_prev_0, argument_prev_1,
+- `commit.l06.memory_access.m`: joint with commit.l07.memory_access.m; moved by
+  argument_addr, argument_clock_prev, argument_prev_0, argument_prev_1,
   argument_prev_2, argument_prev_3, enabler
-- `commit.l06.memory_access.f00`: undecided; moved by argument_addr,
+- `commit.l06.memory_access.f00`: survived; moved by argument_addr,
   argument_clock_prev, argument_prev_0, argument_prev_1, argument_prev_2,
   argument_prev_3, enabler
-- `commit.l06.memory_access.f01`: undecided with commit.c010,
+- `commit.l06.memory_access.f01`: joint with commit.c010,
   commit.l07.memory_access.f01; moved by argument_addr, argument_clock_prev,
   argument_prev_0, argument_prev_1, argument_prev_2, argument_prev_3, enabler
-- `commit.l07.memory_access.m`: undecided with commit.l06.memory_access.m; moved
-  by argument_addr, argument_next_0, argument_next_1, argument_next_2,
+- `commit.l07.memory_access.m`: joint with commit.l06.memory_access.m; moved by
+  argument_addr, argument_next_0, argument_next_1, argument_next_2,
   argument_next_3, clock, enabler
-- `commit.l08.range_check_20`: undecided; moved by argument_clock_prev, clock,
+- `commit.l08.range_check_20`: survived; moved by argument_clock_prev, clock,
   enabler
-- `commit.l09.range_check_20`: undecided; moved by enabler, journal_step
-- `commit.l10.range_check_20`: undecided; moved by enabler, journal_prev_clock
-- `commit.l11.range_check_20`: undecided; moved by clock, enabler
-- `commit.l12.range_check_20`: undecided; moved by clock, enabler,
+- `commit.l09.range_check_20`: survived; moved by enabler, journal_step
+- `commit.l10.range_check_20`: survived; moved by enabler, journal_prev_clock
+- `commit.l11.range_check_20`: survived; moved by clock, enabler
+- `commit.l12.range_check_20`: survived; moved by clock, enabler,
   journal_prev_clock
-- `commit.l13.poseidon2_io.m`: undecided; moved by argument_next_0,
+- `commit.l13.poseidon2_io.m`: survived; moved by argument_next_0,
   argument_next_1, argument_next_2, argument_next_3, enabler, journal_next_0,
   journal_next_1, journal_next_10, journal_next_11, journal_next_12,
   journal_next_13, journal_next_14, journal_next_15, journal_next_2,
@@ -566,224 +549,216 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   journal_next_7, journal_next_8, journal_next_9, journal_prev_0,
   journal_prev_1, journal_prev_2, journal_prev_3, journal_prev_4,
   journal_prev_5, journal_prev_6, journal_prev_7
-- `commit.l14.journal.m`: undecided; moved by enabler, journal_prev_0,
-  journal_prev_1, journal_prev_2, journal_prev_3, journal_prev_4,
-  journal_prev_5, journal_prev_6, journal_prev_7, journal_prev_clock,
-  journal_step
-- `commit.l15.journal.m`: undecided; moved by clock, enabler, journal_next_0,
-  journal_next_1, journal_next_2, journal_next_3, journal_next_4,
-  journal_next_5, journal_next_6, journal_next_7, journal_step
-- `div.c001`: undecided; moved by opcode_div_flag
-- `div.c002`: undecided; moved by opcode_divu_flag
-- `div.c003`: undecided; moved by opcode_rem_flag
-- `div.c004`: undecided; moved by opcode_remu_flag
-- `div.c013`: undecided; moved by zero_divisor
-- `div.c014`: undecided; moved by zero_divisor
-- `div.c015`: undecided; moved by zero_divisor
-- `div.c016`: undecided; moved by zero_divisor
-- `div.c017`: undecided; moved by zero_divisor
-- `div.c018`: undecided; moved by zero_divisor
-- `div.c019`: undecided; moved by zero_divisor
-- `div.c020`: undecided; moved by zero_divisor
-- `div.c021`: undecided; moved by zero_divisor
-- `div.c022`: undecided with div.c023, div.c027; moved by zero_remainder
-- `div.c024`: undecided; moved by zero_remainder
-- `div.c025`: undecided; moved by zero_remainder
-- `div.c027`: undecided with div.c022, div.c023; moved by zero_divisor,
+- `commit.l14.journal.m`: joint with commit.l15.journal.m; moved by enabler,
+  journal_prev_0, journal_prev_1, journal_prev_2, journal_prev_3,
+  journal_prev_4, journal_prev_5, journal_prev_6, journal_prev_7,
+  journal_prev_clock, journal_step
+- `commit.l15.journal.m`: joint with commit.l14.journal.m; moved by clock,
+  enabler, journal_next_0, journal_next_1, journal_next_2, journal_next_3,
+  journal_next_4, journal_next_5, journal_next_6, journal_next_7, journal_step
+- `div.c001`: survived; moved by opcode_div_flag
+- `div.c002`: survived; moved by opcode_divu_flag
+- `div.c003`: survived; moved by opcode_rem_flag
+- `div.c004`: survived; moved by opcode_remu_flag
+- `div.c013`: survived; moved by zero_divisor
+- `div.c014`: survived; moved by zero_divisor
+- `div.c015`: survived; moved by zero_divisor
+- `div.c016`: survived; moved by zero_divisor
+- `div.c017`: survived; moved by zero_divisor
+- `div.c018`: survived; moved by zero_divisor
+- `div.c019`: survived; moved by zero_divisor
+- `div.c020`: survived; moved by zero_divisor
+- `div.c021`: survived; moved by zero_divisor
+- `div.c022`: joint with div.c023, div.c027; moved by zero_remainder
+- `div.c024`: survived; moved by zero_remainder
+- `div.c025`: survived; moved by zero_remainder
+- `div.c027`: joint with div.c022, div.c023; moved by zero_divisor,
   zero_remainder
-- `div.c028`: undecided with div.c034; moved by overflow
-- `div.c030`: undecided; moved by overflow
-- `div.c031`: undecided; moved by no cell
-- `div.c032`: undecided; moved by no cell
-- `div.c033`: undecided; moved by overflow
-- `div.c035`: undecided; moved by overflow
-- `div.c036`: undecided; moved by overflow
-- `div.c037`: undecided; moved by overflow
-- `div.c038`: undecided with div.c039; moved by div_t0, q_sign_mask
-- `div.c039`: undecided with div.c038; moved by div_t0, q_fill
-- `div.c040`: undecided; moved by b_sign_mask, div_t1, opcode_div_flag,
+- `div.c028`: joint with div.c034; moved by overflow
+- `div.c030`: survived; moved by overflow
+- `div.c031`: survived; moved by no cell
+- `div.c032`: survived; moved by no cell
+- `div.c033`: survived; moved by overflow
+- `div.c035`: survived; moved by overflow
+- `div.c036`: survived; moved by overflow
+- `div.c037`: survived; moved by overflow
+- `div.c038`: joint with div.c039; moved by div_t0, q_sign_mask
+- `div.c039`: joint with div.c038; moved by div_t0, q_fill
+- `div.c040`: survived; moved by b_sign_mask, div_t1, opcode_div_flag,
   opcode_rem_flag
-- `div.c042`: undecided with div.c041, div.c043; moved by
-  negated_divisor_chain_0
-- `div.c044`: undecided with div.c043, div.c045; moved by
-  negated_divisor_chain_1
-- `div.c046`: undecided with div.c045, div.c047; moved by
-  negated_divisor_chain_2
-- `div.c048`: undecided with div.c047; moved by negated_divisor_chain_3
-- `div.c049`: undecided; moved by c_sign_mask, div_t2, opcode_div_flag,
+- `div.c042`: joint with div.c041, div.c043; moved by negated_divisor_chain_0
+- `div.c044`: joint with div.c043, div.c045; moved by negated_divisor_chain_1
+- `div.c046`: joint with div.c045, div.c047; moved by negated_divisor_chain_2
+- `div.c048`: joint with div.c047; moved by negated_divisor_chain_3
+- `div.c049`: survived; moved by c_sign_mask, div_t2, opcode_div_flag,
   opcode_rem_flag
-- `div.c051`: undecided with div.c050, div.c052; moved by
-  negated_remainder_chain_0
-- `div.c053`: undecided with div.c052, div.c054; moved by
-  negated_remainder_chain_1
-- `div.c055`: undecided with div.c054, div.c056; moved by
-  negated_remainder_chain_2
-- `div.c057`: undecided with div.c056; moved by negated_remainder_chain_3
-- `div.c060`: undecided with div.c059, div.c061; moved by \_comparison_chain_0
-- `div.c062`: undecided with div.c061, div.c063; moved by \_comparison_chain_1
-- `div.c064`: undecided with div.c063, div.c065; moved by \_comparison_chain_2
-- `div.c066`: undecided with div.c065, div.c067; moved by \_comparison_chain_3
-- `div.c067`: undecided with div.c065; moved by \_comparison_chain_3,
+- `div.c051`: joint with div.c050, div.c052; moved by negated_remainder_chain_0
+- `div.c053`: joint with div.c052, div.c054; moved by negated_remainder_chain_1
+- `div.c055`: joint with div.c054, div.c056; moved by negated_remainder_chain_2
+- `div.c057`: joint with div.c056; moved by negated_remainder_chain_3
+- `div.c060`: joint with div.c059, div.c061; moved by \_comparison_chain_0
+- `div.c062`: joint with div.c061, div.c063; moved by \_comparison_chain_1
+- `div.c064`: joint with div.c063, div.c065; moved by \_comparison_chain_2
+- `div.c066`: joint with div.c065, div.c067; moved by \_comparison_chain_3
+- `div.c067`: joint with div.c065; moved by \_comparison_chain_3,
   opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag
-- `div.c069`: undecided with div.c068; moved by step_0_3
-- `div.c071`: undecided with div.c070; moved by step_1_3
-- `div.c073`: undecided with div.c072; moved by step_2_3
-- `div.c075`: undecided with div.c074; moved by step_3_3
-- `div.c077`: undecided with div.c074; moved by div_t4, q_fill, quotient_0,
+- `div.c069`: joint with div.c068; moved by step_0_3
+- `div.c071`: joint with div.c070; moved by step_1_3
+- `div.c073`: joint with div.c072; moved by step_2_3
+- `div.c075`: joint with div.c074; moved by step_3_3
+- `div.c077`: joint with div.c074; moved by div_t4, q_fill, quotient_0,
   quotient_1, quotient_2, quotient_3, rs2_next_1, rs2_next_2, rs2_next_3,
   step_3_1, step_3_2, step_4_0, step_4_1, step_4_2, step_4_3
-- `div.c078`: undecided with div.c077; moved by step_4_3
-- `div.c079`: undecided with div.c077; moved by div_t4, q_fill, quotient_0,
+- `div.c078`: joint with div.c077; moved by step_4_3
+- `div.c079`: joint with div.c077; moved by div_t4, q_fill, quotient_0,
   quotient_1, quotient_2, quotient_3, rs2_next_2, rs2_next_3, step_4_1,
   step_4_2, step_5_0, step_5_1, step_5_2, step_5_3
-- `div.c080`: undecided with div.c079; moved by step_5_3
-- `div.c081`: undecided with div.c079; moved by div_t4, q_fill, quotient_0,
+- `div.c080`: joint with div.c079; moved by step_5_3
+- `div.c081`: joint with div.c079; moved by div_t4, q_fill, quotient_0,
   quotient_1, quotient_2, quotient_3, rs2_next_3, step_5_1, step_5_2, step_6_0,
   step_6_1, step_6_2, step_6_3
-- `div.c082`: undecided with div.c081; moved by step_6_3
-- `div.c084`: undecided with div.c083; moved by step_7_3
-- `div.c086`: undecided with div.c085, div.c087; moved by sum_low_chain_0
-- `div.c088`: undecided with div.c087, div.c089; moved by sum_low_chain_1
-- `div.c090`: undecided with div.c089, div.c091; moved by sum_low_chain_2
-- `div.c091`: undecided with div.c074; moved by remainder_3, step_3_0,
-  sum_low_3, sum_low_chain_2, sum_low_chain_3
-- `div.c092`: undecided with div.c091, div.c101; moved by sum_low_chain_3
-- `div.c093`: undecided with div.c077; moved by div_t1, step_4_0,
-  sum_high_base_0, sum_high_base_chain_0, zero_remainder
-- `div.c094`: undecided with div.c093, div.c095; moved by sum_high_base_chain_0
-- `div.c095`: undecided with div.c079; moved by div_t1, step_5_0,
-  sum_high_base_1, sum_high_base_chain_0, sum_high_base_chain_1, zero_remainder
-- `div.c096`: undecided with div.c095, div.c097; moved by sum_high_base_chain_1
-- `div.c097`: undecided with div.c081; moved by div_t1, step_6_0,
-  sum_high_base_2, sum_high_base_chain_1, sum_high_base_chain_2, zero_remainder
-- `div.c098`: undecided with div.c097, div.c099; moved by sum_high_base_chain_2
-- `div.c100`: undecided with div.c099; moved by sum_high_base_chain_3
-- `div.c101`: undecided with div.c091; moved by sum_high_0, sum_high_base_0,
+- `div.c082`: joint with div.c081; moved by step_6_3
+- `div.c084`: joint with div.c083; moved by step_7_3
+- `div.c086`: joint with div.c085, div.c087; moved by sum_low_chain_0
+- `div.c088`: joint with div.c087, div.c089; moved by sum_low_chain_1
+- `div.c090`: joint with div.c089, div.c091; moved by sum_low_chain_2
+- `div.c091`: joint with div.c074; moved by remainder_3, step_3_0, sum_low_3,
+  sum_low_chain_2, sum_low_chain_3
+- `div.c092`: joint with div.c091, div.c101; moved by sum_low_chain_3
+- `div.c093`: joint with div.c077; moved by div_t1, step_4_0, sum_high_base_0,
+  sum_high_base_chain_0, zero_remainder
+- `div.c094`: joint with div.c093, div.c095; moved by sum_high_base_chain_0
+- `div.c095`: joint with div.c079; moved by div_t1, step_5_0, sum_high_base_1,
+  sum_high_base_chain_0, sum_high_base_chain_1, zero_remainder
+- `div.c096`: joint with div.c095, div.c097; moved by sum_high_base_chain_1
+- `div.c097`: joint with div.c081; moved by div_t1, step_6_0, sum_high_base_2,
+  sum_high_base_chain_1, sum_high_base_chain_2, zero_remainder
+- `div.c098`: joint with div.c097, div.c099; moved by sum_high_base_chain_2
+- `div.c100`: joint with div.c099; moved by sum_high_base_chain_3
+- `div.c101`: joint with div.c091; moved by sum_high_0, sum_high_base_0,
   sum_high_chain_0, sum_low_chain_3
-- `div.c102`: undecided with div.c101, div.c103; moved by sum_high_chain_0
-- `div.c103`: undecided with div.c095; moved by sum_high_1, sum_high_base_1,
+- `div.c102`: joint with div.c101, div.c103; moved by sum_high_chain_0
+- `div.c103`: joint with div.c095; moved by sum_high_1, sum_high_base_1,
   sum_high_chain_0, sum_high_chain_1
-- `div.c104`: undecided with div.c103, div.c105; moved by sum_high_chain_1
-- `div.c105`: undecided with div.c097; moved by sum_high_2, sum_high_base_2,
+- `div.c104`: joint with div.c103, div.c105; moved by sum_high_chain_1
+- `div.c105`: joint with div.c097; moved by sum_high_2, sum_high_base_2,
   sum_high_chain_1, sum_high_chain_2
-- `div.c106`: undecided with div.c105, div.c107; moved by sum_high_chain_2
-- `div.c108`: undecided with div.c107; moved by sum_high_chain_3
-- `div.c113`: undecided with div.c101; moved by b_sign_mask, opcode_div_flag,
+- `div.c106`: joint with div.c105, div.c107; moved by sum_high_chain_2
+- `div.c108`: joint with div.c107; moved by sum_high_chain_3
+- `div.c113`: joint with div.c101; moved by b_sign_mask, opcode_div_flag,
   opcode_rem_flag, sum_high_0
-- `div.c114`: undecided with div.c103; moved by b_sign_mask, opcode_div_flag,
+- `div.c114`: joint with div.c103; moved by b_sign_mask, opcode_div_flag,
   opcode_rem_flag, sum_high_1
-- `div.c115`: undecided with div.c105; moved by b_sign_mask, opcode_div_flag,
+- `div.c115`: joint with div.c105; moved by b_sign_mask, opcode_div_flag,
   opcode_rem_flag, sum_high_2
-- `div.c116`: undecided with div.c107; moved by b_sign_mask, opcode_div_flag,
+- `div.c116`: joint with div.c107; moved by b_sign_mask, opcode_div_flag,
   opcode_rem_flag, sum_high_3
-- `div.l01.memory_access.m`: undecided with div.l02.memory_access.m; moved by
+- `div.l01.memory_access.m`: joint with div.l02.memory_access.m; moved by
   opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
   rs1_addr, rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `div.l01.memory_access.f00`: undecided; moved by opcode_div_flag,
+- `div.l01.memory_access.f00`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `div.l01.memory_access.f01`: undecided; moved by opcode_div_flag,
+- `div.l01.memory_access.f01`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `div.l02.memory_access.m`: undecided with div.l01.memory_access.m; moved by
-  clock, opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
+- `div.l02.memory_access.m`: joint with div.l01.memory_access.m; moved by clock,
+  opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
   rs1_addr, rs1_next_0, rs1_next_1, rs1_next_2, rs1_next_3
-- `div.l03.range_check_20`: undecided; moved by clock, opcode_div_flag,
-  opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rs1_clock_prev
-- `div.l04.memory_access.m`: undecided with div.l05.memory_access.m; moved by
+- `div.l04.memory_access.m`: joint with div.l05.memory_access.m; moved by
   opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
   rs2_addr, rs2_clock_prev, rs2_prev_0, rs2_prev_1, rs2_prev_2, rs2_prev_3
-- `div.l04.memory_access.f00`: undecided; moved by opcode_div_flag,
+- `div.l04.memory_access.f00`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rs2_addr, rs2_clock_prev,
   rs2_prev_0, rs2_prev_1, rs2_prev_2, rs2_prev_3
-- `div.l04.memory_access.f01`: undecided; moved by opcode_div_flag,
+- `div.l04.memory_access.f01`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rs2_addr, rs2_clock_prev,
   rs2_prev_0, rs2_prev_1, rs2_prev_2, rs2_prev_3
-- `div.l05.memory_access.m`: undecided with div.l04.memory_access.m; moved by
-  clock, opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
+- `div.l05.memory_access.m`: joint with div.l04.memory_access.m; moved by clock,
+  opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
   rs2_addr, rs2_next_0, rs2_next_1, rs2_next_2, rs2_next_3
-- `div.l06.range_check_20`: undecided; moved by clock, opcode_div_flag,
+- `div.l06.range_check_20`: survived; moved by clock, opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rs2_clock_prev
-- `div.l08.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l08.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, quotient_2, quotient_3
-- `div.l09.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l09.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, remainder_0, remainder_1
-- `div.l10.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l10.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, remainder_2, remainder_3
-- `div.l11.bitwise`: undecided; moved by b_sign_mask, opcode_div_flag,
+- `div.l11.bitwise`: survived; moved by b_sign_mask, opcode_div_flag,
   opcode_rem_flag, rs1_next_3
-- `div.l12.bitwise`: undecided; moved by c_sign_mask, opcode_div_flag,
+- `div.l12.bitwise`: survived; moved by c_sign_mask, opcode_div_flag,
   opcode_rem_flag, rs2_next_3
-- `div.l13.bitwise`: undecided; moved by opcode_div_flag, opcode_rem_flag,
+- `div.l13.bitwise`: survived; moved by opcode_div_flag, opcode_rem_flag,
   q_sign_mask, quotient_3
-- `div.l14.range_check_8_8`: undecided; moved by negated_divisor_0,
+- `div.l14.range_check_8_8`: survived; moved by negated_divisor_0,
   negated_divisor_1, opcode_div_flag, opcode_divu_flag, opcode_rem_flag,
   opcode_remu_flag
-- `div.l16.range_check_8_8`: undecided; moved by negated_remainder_0,
+- `div.l16.range_check_8_8`: survived; moved by negated_remainder_0,
   negated_remainder_1, opcode_div_flag, opcode_divu_flag, opcode_rem_flag,
   opcode_remu_flag
-- `div.l18.range_check_8_8`: undecided; moved by \_comparison_0, \_comparison_1,
+- `div.l18.range_check_8_8`: survived; moved by \_comparison_0, \_comparison_1,
   opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag
-- `div.l19.range_check_8_8`: undecided; moved by \_comparison_2, \_comparison_3,
+- `div.l19.range_check_8_8`: survived; moved by \_comparison_2, \_comparison_3,
   opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag
-- `div.l20.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l20.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_0_1, step_0_2
-- `div.l21.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l21.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_0_0, step_0_3
-- `div.l22.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l22.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_1_1, step_1_2
-- `div.l23.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l23.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_1_0, step_1_3
-- `div.l24.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l24.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_2_1, step_2_2
-- `div.l25.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l25.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_2_0, step_2_3
-- `div.l26.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l26.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_3_1, step_3_2
-- `div.l27.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l27.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_3_0, step_3_3
-- `div.l28.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l28.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_4_1, step_4_2
-- `div.l29.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l29.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_4_0, step_4_3
-- `div.l30.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l30.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_5_1, step_5_2
-- `div.l31.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l31.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_5_0, step_5_3
-- `div.l32.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l32.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_6_1, step_6_2
-- `div.l33.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l33.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_6_0, step_6_3
-- `div.l35.range_check_m31`: undecided; moved by opcode_div_flag,
+- `div.l35.range_check_m31`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, step_7_0, step_7_3
-- `div.l36.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l36.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, sum_low_0, sum_low_1
-- `div.l37.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l37.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, sum_low_2, sum_low_3
-- `div.l38.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l38.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, sum_high_base_0,
   sum_high_base_1
-- `div.l40.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l40.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, sum_high_0, sum_high_1
-- `div.l41.range_check_8_8`: undecided; moved by opcode_div_flag,
+- `div.l41.range_check_8_8`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, sum_high_2, sum_high_3
-- `div.l42.registers_state.m`: undecided; moved by clock, opcode_div_flag,
+- `div.l42.registers_state.m`: survived; moved by clock, opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, pc
-- `div.l43.registers_state.m`: undecided; moved by clock, opcode_div_flag,
+- `div.l43.registers_state.m`: survived; moved by clock, opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, pc
-- `div.l44.memory_access.m`: undecided with div.l45.memory_access.m; moved by
+- `div.l44.memory_access.m`: joint with div.l45.memory_access.m; moved by
   opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `div.l44.memory_access.f00`: undecided; moved by opcode_div_flag,
+- `div.l44.memory_access.f00`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rd_addr, rd_clock_prev,
   rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `div.l44.memory_access.f01`: undecided; moved by opcode_div_flag,
+- `div.l44.memory_access.f01`: survived; moved by opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rd_addr, rd_clock_prev,
   rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `div.l45.memory_access.m`: undecided with div.l44.memory_access.m; moved by
-  clock, opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag,
-  rd_addr, rd_next_0, rd_next_1, rd_next_2, rd_next_3
-- `div.l46.range_check_20`: undecided; moved by clock, opcode_div_flag,
+- `div.l45.memory_access.m`: joint with div.l44.memory_access.m; moved by clock,
+  opcode_div_flag, opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rd_addr,
+  rd_next_0, rd_next_1, rd_next_2, rd_next_3
+- `div.l46.range_check_20`: survived; moved by clock, opcode_div_flag,
   opcode_divu_flag, opcode_rem_flag, opcode_remu_flag, rd_clock_prev
 - `jal.l03.registers_state.m`: survived; moved by clock, enabler, pc
 - `jal.l04.registers_state.m`: survived; moved by clock, enabler, imm_felt, pc
@@ -796,134 +771,126 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
 - `jal.l06.memory_access.m`: survived; moved by clock, enabler, rd_addr,
   rd_next_0, rd_next_1, rd_next_2, rd_next_3
 - `jal.l07.range_check_20`: survived; moved by clock, enabler, rd_clock_prev
-- `jalr.l01.memory_access.m`: undecided with jalr.l02.memory_access.m; moved by
+- `jalr.l01.memory_access.m`: joint with jalr.l02.memory_access.m; moved by
   enabler, rs1_addr, rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2,
   rs1_prev_3
-- `jalr.l01.memory_access.f00`: undecided; moved by enabler, rs1_addr,
+- `jalr.l01.memory_access.f00`: survived; moved by enabler, rs1_addr,
   rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `jalr.l01.memory_access.f01`: undecided; moved by enabler, rs1_addr,
+- `jalr.l01.memory_access.f01`: survived; moved by enabler, rs1_addr,
   rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `jalr.l02.memory_access.m`: undecided with jalr.l01.memory_access.m; moved by
+- `jalr.l02.memory_access.m`: joint with jalr.l01.memory_access.m; moved by
   clock, enabler, rs1_addr, rs1_next_0, rs1_next_1, rs1_next_2, rs1_next_3
-- `jalr.l03.range_check_20`: undecided; moved by clock, enabler, rs1_clock_prev
-- `jalr.l04.range_check_8_8`: undecided; moved by enabler, rs1_next_0,
-  rs1_next_3
-- `jalr.l10.registers_state.m`: undecided; moved by clock, enabler, pc
-- `jalr.l11.registers_state.m`: undecided; moved by clock, enabler, imm_felt,
+- `jalr.l03.range_check_20`: survived; moved by clock, enabler, rs1_clock_prev
+- `jalr.l04.range_check_8_8`: survived; moved by enabler, rs1_next_0, rs1_next_3
+- `jalr.l10.registers_state.m`: survived; moved by clock, enabler, pc
+- `jalr.l11.registers_state.m`: survived; moved by clock, enabler, imm_felt,
   rs1_next_0, rs1_next_1, rs1_next_2, rs1_next_3, target_lsb
-- `jalr.l12.memory_access.m`: undecided with jalr.l13.memory_access.m; moved by
+- `jalr.l12.memory_access.m`: joint with jalr.l13.memory_access.m; moved by
   enabler, rd_addr, rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `jalr.l12.memory_access.f00`: undecided; moved by enabler, rd_addr,
+- `jalr.l12.memory_access.f00`: survived; moved by enabler, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `jalr.l12.memory_access.f01`: undecided; moved by enabler, rd_addr,
+- `jalr.l12.memory_access.f01`: survived; moved by enabler, rd_addr,
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
-- `jalr.l13.memory_access.m`: undecided with jalr.l12.memory_access.m; moved by
+- `jalr.l13.memory_access.m`: joint with jalr.l12.memory_access.m; moved by
   clock, enabler, rd_addr, rd_next_0, rd_next_1, rd_next_2, rd_next_3
-- `jalr.l14.range_check_20`: undecided; moved by clock, enabler, rd_clock_prev
-- `load_store.c001`: undecided; moved by opcode_lb_flag
-- `load_store.c002`: undecided; moved by opcode_lh_flag
-- `load_store.c003`: undecided; moved by opcode_lbu_flag
-- `load_store.c004`: undecided; moved by opcode_lhu_flag
-- `load_store.c005`: undecided; moved by opcode_lw_flag
-- `load_store.c006`: undecided; moved by opcode_sb_flag
-- `load_store.c007`: undecided; moved by opcode_sh_flag
-- `load_store.c008`: undecided; moved by opcode_sw_flag
-- `load_store.c014`: undecided; moved by offset_low, opcode_lh_flag,
+- `load_store.c001`: survived; moved by opcode_lb_flag
+- `load_store.c002`: survived; moved by opcode_lh_flag
+- `load_store.c003`: survived; moved by opcode_lbu_flag
+- `load_store.c004`: survived; moved by opcode_lhu_flag
+- `load_store.c005`: survived; moved by opcode_lw_flag
+- `load_store.c006`: survived; moved by opcode_sb_flag
+- `load_store.c007`: survived; moved by opcode_sh_flag
+- `load_store.c008`: survived; moved by opcode_sw_flag
+- `load_store.c014`: survived; moved by offset_low, opcode_lh_flag,
   opcode_lhu_flag, opcode_lw_flag, opcode_sh_flag, opcode_sw_flag
-- `load_store.c015`: undecided; moved by offset_high_mask, opcode_lw_flag,
+- `load_store.c015`: survived; moved by offset_high_mask, opcode_lw_flag,
   opcode_sw_flag
-- `load_store.c016`: undecided; moved by opcode_lb_flag, opcode_lbu_flag,
+- `load_store.c016`: survived; moved by opcode_lb_flag, opcode_lbu_flag,
   opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag
-- `load_store.c030`: undecided; moved by opcode_sb_flag, opcode_sh_flag,
+- `load_store.c030`: survived; moved by opcode_sb_flag, opcode_sh_flag,
   opcode_sw_flag
-- `load_store.c039`: undecided with load_store.c040, load_store.c041; moved by
+- `load_store.c039`: joint with load_store.c040, load_store.c041; moved by
   byte_offset, imm_felt, load_store_t17, opcode_lb_flag, opcode_lbu_flag,
   opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
   opcode_sh_flag, opcode_sw_flag, r2_addr, rs1_next_0, rs1_next_1, rs1_next_2,
   rs1_next_3
-- `load_store.l01.memory_access.m`: undecided; moved by opcode_lb_flag,
+- `load_store.l01.memory_access.m`: joint with load_store.l02.memory_access.m;
+  moved by opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag,
+  opcode_lw_flag, opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_addr,
+  rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
+- `load_store.l01.memory_access.f00`: survived; moved by opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `load_store.l01.memory_access.f00`: undecided; moved by opcode_lb_flag,
+- `load_store.l01.memory_access.f01`: survived; moved by opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `load_store.l01.memory_access.f01`: undecided; moved by opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_addr, rs1_clock_prev,
-  rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `load_store.l02.memory_access.m`: undecided; moved by clock, opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_addr, rs1_next_0,
-  rs1_next_1, rs1_next_2, rs1_next_3
-- `load_store.l03.range_check_20`: undecided; moved by clock, opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_clock_prev
-- `load_store.l04.range_check_m31`: undecided; moved by opcode_lb_flag,
+- `load_store.l02.memory_access.m`: joint with load_store.l01.memory_access.m;
+  moved by clock, opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag,
+  opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag, opcode_sh_flag,
+  opcode_sw_flag, rs1_addr, rs1_next_0, rs1_next_1, rs1_next_2, rs1_next_3
+- `load_store.l04.range_check_m31`: survived; moved by opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_next_0, rs1_next_3
-- `load_store.l06.range_check_20`: undecided; moved by base_offset,
+- `load_store.l06.range_check_20`: survived; moved by base_offset,
   opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag,
   opcode_lw_flag, opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_next_0,
   rs1_next_1, rs1_next_2, rs1_next_3
-- `load_store.l09.bitwise`: undecided; moved by byte_offset, effective_limbs_0,
+- `load_store.l09.bitwise`: survived; moved by byte_offset, effective_limbs_0,
   opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag,
   opcode_lw_flag, opcode_sb_flag, opcode_sh_flag, opcode_sw_flag
-- `load_store.l12.range_check_20`: undecided; moved by byte_offset, imm_felt,
+- `load_store.l12.range_check_20`: survived; moved by byte_offset, imm_felt,
   opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag,
   opcode_lw_flag, opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_next_0,
   rs1_next_1, rs1_next_2, rs1_next_3
-- `load_store.l13.memory_access.m`: undecided with
-  load_store.l14.memory_access.m; moved by load_store_t0, opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, source_clock_prev,
-  source_prev_0, source_prev_1, source_prev_2, source_prev_3
-- `load_store.l13.memory_access.f00`: undecided; moved by load_store_t0,
+- `load_store.l13.memory_access.m`: joint with load_store.l14.memory_access.m;
+  moved by load_store_t0, opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag,
+  opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag, opcode_sh_flag,
+  opcode_sw_flag, source_clock_prev, source_prev_0, source_prev_1,
+  source_prev_2, source_prev_3
+- `load_store.l13.memory_access.f00`: survived; moved by load_store_t0,
   opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag,
   opcode_lw_flag, opcode_sb_flag, opcode_sh_flag, opcode_sw_flag,
   source_clock_prev, source_prev_0, source_prev_1, source_prev_2, source_prev_3
-- `load_store.l13.memory_access.f01`: undecided with load_store.c017,
+- `load_store.l13.memory_access.f01`: joint with load_store.c017,
   load_store.l14.memory_access.f01; moved by load_store_t0, opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, source_clock_prev,
   source_prev_0, source_prev_1, source_prev_2, source_prev_3
-- `load_store.l14.memory_access.m`: undecided with
-  load_store.l13.memory_access.m; moved by clock, load_store_t0, opcode_lb_flag,
+- `load_store.l14.memory_access.m`: joint with load_store.l13.memory_access.m;
+  moved by clock, load_store_t0, opcode_lb_flag, opcode_lbu_flag,
+  opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
+  opcode_sh_flag, opcode_sw_flag, source_next_0, source_next_1, source_next_2,
+  source_next_3
+- `load_store.l18.memory_access.m`: joint with load_store.l19.memory_access.m;
+  moved by destination_clock_prev, destination_prev_0, destination_prev_1,
+  destination_prev_2, destination_prev_3, load_store_t17, opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, source_next_0, source_next_1,
-  source_next_2, source_next_3
-- `load_store.l15.range_check_20`: undecided; moved by clock, opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, source_clock_prev
-- `load_store.l18.memory_access.m`: undecided; moved by destination_clock_prev,
+  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag
+- `load_store.l18.memory_access.f00`: survived; moved by destination_clock_prev,
   destination_prev_0, destination_prev_1, destination_prev_2,
   destination_prev_3, load_store_t17, opcode_lb_flag, opcode_lbu_flag,
   opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
   opcode_sh_flag, opcode_sw_flag
-- `load_store.l18.memory_access.f00`: undecided; moved by
-  destination_clock_prev, destination_prev_0, destination_prev_1,
-  destination_prev_2, destination_prev_3, load_store_t17, opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag
-- `load_store.l18.memory_access.f01`: undecided; moved by
-  destination_clock_prev, destination_prev_0, destination_prev_1,
-  destination_prev_2, destination_prev_3, load_store_t17, opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag
-- `load_store.l19.memory_access.m`: undecided; moved by clock,
-  destination_next_0, destination_next_1, destination_next_2,
+- `load_store.l18.memory_access.f01`: survived; moved by destination_clock_prev,
+  destination_prev_0, destination_prev_1, destination_prev_2,
+  destination_prev_3, load_store_t17, opcode_lb_flag, opcode_lbu_flag,
+  opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
+  opcode_sh_flag, opcode_sw_flag
+- `load_store.l19.memory_access.m`: joint with load_store.l18.memory_access.m;
+  moved by clock, destination_next_0, destination_next_1, destination_next_2,
   destination_next_3, load_store_t17, opcode_lb_flag, opcode_lbu_flag,
   opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
   opcode_sh_flag, opcode_sw_flag
-- `load_store.l20.range_check_20`: undecided; moved by clock,
+- `load_store.l20.range_check_20`: survived; moved by clock,
   destination_clock_prev, opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag,
   opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag, opcode_sh_flag,
   opcode_sw_flag
-- `load_store.l21.registers_state.m`: undecided; moved by clock, opcode_lb_flag,
+- `load_store.l21.registers_state.m`: survived; moved by clock, opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, pc
-- `load_store.l22.registers_state.m`: undecided; moved by clock, opcode_lb_flag,
+- `load_store.l22.registers_state.m`: survived; moved by clock, opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, pc
 - `lt_imm.c001`: survived; moved by opcode_slti_flag
@@ -1162,60 +1129,56 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   rd_next_0, rd_next_1, rd_next_2, rd_next_3
 - `mulh.l29.range_check_20`: survived; moved by clock, opcode_mulh_flag,
   opcode_mulhsu_flag, opcode_mulhu_flag, rd_clock_prev
-- `shifts_imm.c001`: undecided; moved by opcode_sll_flag
-- `shifts_imm.c002`: undecided; moved by opcode_srl_flag
-- `shifts_imm.c003`: undecided; moved by opcode_sra_flag
-- `shifts_imm.c008`: undecided; moved by shift_amount, shift_mask_0,
+- `shifts_imm.c001`: survived; moved by opcode_sll_flag
+- `shifts_imm.c002`: survived; moved by opcode_srl_flag
+- `shifts_imm.c003`: survived; moved by opcode_sra_flag
+- `shifts_imm.c008`: survived; moved by shift_amount, shift_mask_0,
   shift_mask_1, shift_mask_2, shift_mask_3, shift_mask_4
-- `shifts_imm.l01.memory_access.m`: undecided with
-  shifts_imm.l02.memory_access.m; moved by opcode_sll_flag, opcode_sra_flag,
-  opcode_srl_flag, rs1_addr, rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2,
-  rs1_prev_3
-- `shifts_imm.l01.memory_access.f00`: undecided; moved by opcode_sll_flag,
+- `shifts_imm.l01.memory_access.m`: joint with shifts_imm.l02.memory_access.m;
+  moved by opcode_sll_flag, opcode_sra_flag, opcode_srl_flag, rs1_addr,
+  rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
+- `shifts_imm.l01.memory_access.f00`: survived; moved by opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, rs1_addr, rs1_clock_prev, rs1_prev_0,
   rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `shifts_imm.l01.memory_access.f01`: undecided; moved by opcode_sll_flag,
+- `shifts_imm.l01.memory_access.f01`: survived; moved by opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, rs1_addr, rs1_clock_prev, rs1_prev_0,
   rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `shifts_imm.l02.memory_access.m`: undecided with
-  shifts_imm.l01.memory_access.m; moved by clock, opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, rs1_addr, rs1_next_0, rs1_next_1,
-  rs1_next_2, rs1_next_3
-- `shifts_imm.l05.bitwise`: undecided; moved by opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, shift_amount, shift_mask_0
-- `shifts_imm.l06.bitwise`: undecided; moved by opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, shift_amount, shift_mask_1
-- `shifts_imm.l07.bitwise`: undecided; moved by opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, shift_amount, shift_mask_2
-- `shifts_imm.l08.bitwise`: undecided; moved by opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, shift_amount, shift_mask_3
-- `shifts_imm.l09.bitwise`: undecided; moved by opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, shift_amount, shift_mask_4
-- `shifts_imm.l17.bitwise`: undecided; moved by opcode_sra_flag,
-  opcode_srl_flag, right_carry_3, rs1_next_3, shifts_imm_t15
-- `shifts_imm.l18.range_check_8_8`: undecided; moved by opcode_sll_flag,
+- `shifts_imm.l02.memory_access.m`: joint with shifts_imm.l01.memory_access.m;
+  moved by clock, opcode_sll_flag, opcode_sra_flag, opcode_srl_flag, rs1_addr,
+  rs1_next_0, rs1_next_1, rs1_next_2, rs1_next_3
+- `shifts_imm.l05.bitwise`: survived; moved by opcode_sll_flag, opcode_sra_flag,
+  opcode_srl_flag, shift_amount, shift_mask_0
+- `shifts_imm.l06.bitwise`: survived; moved by opcode_sll_flag, opcode_sra_flag,
+  opcode_srl_flag, shift_amount, shift_mask_1
+- `shifts_imm.l07.bitwise`: survived; moved by opcode_sll_flag, opcode_sra_flag,
+  opcode_srl_flag, shift_amount, shift_mask_2
+- `shifts_imm.l08.bitwise`: survived; moved by opcode_sll_flag, opcode_sra_flag,
+  opcode_srl_flag, shift_amount, shift_mask_3
+- `shifts_imm.l09.bitwise`: survived; moved by opcode_sll_flag, opcode_sra_flag,
+  opcode_srl_flag, shift_amount, shift_mask_4
+- `shifts_imm.l17.bitwise`: survived; moved by opcode_sra_flag, opcode_srl_flag,
+  right_carry_3, rs1_next_3, shifts_imm_t15
+- `shifts_imm.l18.range_check_8_8`: survived; moved by opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, shifts_imm_t34, shifts_imm_t35
-- `shifts_imm.l19.range_check_8_8`: undecided; moved by opcode_sll_flag,
+- `shifts_imm.l19.range_check_8_8`: survived; moved by opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, shifts_imm_t36, shifts_imm_t37
-- `shifts_imm.l20.registers_state.m`: undecided; moved by clock,
-  opcode_sll_flag, opcode_sra_flag, opcode_srl_flag, pc
-- `shifts_imm.l21.registers_state.m`: undecided; moved by clock,
-  opcode_sll_flag, opcode_sra_flag, opcode_srl_flag, pc
-- `shifts_imm.l22.memory_access.m`: undecided with
-  shifts_imm.l23.memory_access.m; moved by opcode_sll_flag, opcode_sra_flag,
-  opcode_srl_flag, rd_addr, rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2,
-  rd_prev_3
-- `shifts_imm.l22.memory_access.f00`: undecided; moved by opcode_sll_flag,
+- `shifts_imm.l20.registers_state.m`: survived; moved by clock, opcode_sll_flag,
+  opcode_sra_flag, opcode_srl_flag, pc
+- `shifts_imm.l21.registers_state.m`: survived; moved by clock, opcode_sll_flag,
+  opcode_sra_flag, opcode_srl_flag, pc
+- `shifts_imm.l22.memory_access.m`: joint with shifts_imm.l23.memory_access.m;
+  moved by opcode_sll_flag, opcode_sra_flag, opcode_srl_flag, rd_addr,
+  rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
+- `shifts_imm.l22.memory_access.f00`: survived; moved by opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, rd_addr, rd_clock_prev, rd_prev_0,
   rd_prev_1, rd_prev_2, rd_prev_3
-- `shifts_imm.l22.memory_access.f01`: undecided; moved by opcode_sll_flag,
+- `shifts_imm.l22.memory_access.f01`: survived; moved by opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, rd_addr, rd_clock_prev, rd_prev_0,
   rd_prev_1, rd_prev_2, rd_prev_3
-- `shifts_imm.l23.memory_access.m`: undecided with
-  shifts_imm.l22.memory_access.m; moved by clock, opcode_sll_flag,
-  opcode_sra_flag, opcode_srl_flag, rd_addr, rd_next_0, rd_next_1, rd_next_2,
-  rd_next_3
-- `shifts_imm.l24.range_check_20`: undecided; moved by clock, opcode_sll_flag,
+- `shifts_imm.l23.memory_access.m`: joint with shifts_imm.l22.memory_access.m;
+  moved by clock, opcode_sll_flag, opcode_sra_flag, opcode_srl_flag, rd_addr,
+  rd_next_0, rd_next_1, rd_next_2, rd_next_3
+- `shifts_imm.l24.range_check_20`: survived; moved by clock, opcode_sll_flag,
   opcode_sra_flag, opcode_srl_flag, rd_clock_prev
 - `shifts_reg.c001`: survived; moved by opcode_sll_flag
 - `shifts_reg.c002`: survived; moved by opcode_srl_flag
@@ -2851,8 +2814,8 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   poseidon2_t411, poseidon2_t412, poseidon2_t413, poseidon2_t414,
   poseidon2_t415, poseidon2_t416, poseidon2_t417, wide
 
-The 753 undecided rules are the ones to search again first, with a larger
-`--budget` than the 120 s of this run.
+The 478 undecided rules are the ones to search again first, with a larger
+`--budget`.
 
 ## Rules of the recursion components
 
@@ -2861,7 +2824,8 @@ word that the components accept: the checks that `recursive_proof` makes on the
 statement outside the components are not applied to it, `tools/mutate_native.py`
 removes those. The driver does not decide whether such a claim is false.
 
-Measured on x86-64, 4 cores, 16 GB:
+Measured on x86-64, 4 cores, 16 GB; the two longer searches on an arm64 Apple
+laptop, 12 cores, 64 GB:
 
 - sources of the commit `b8ad4f472`,
   `RULE_REPORT=all.json RULE_BUDGET=60 cargo test --release -p recursion --lib -- --ignored --exact rule_campaign::campaign`:
@@ -2875,13 +2839,21 @@ Measured on x86-64, 4 cores, 16 GB:
 - sources of the commit `b8ad4f472`,
   `cargo test --release -p recursion --lib -- --exact rule_campaign::the_tuples_of_a_real_leaf_cancel`:
   ok in 180.62 s, 5,392,380 kB resident at most
+- sources of the commit `fed0e9820`,
+  `RULE_REPORT=fri_merkle_leaf.json RULE_BUDGET=1500 RULE_ONLY=fri_merkle_leaf cargo test --release -p recursion --lib -- --ignored --exact rule_campaign::campaign`:
+  ok in 236.93 s; the search of `fri_merkle_leaf` ended on both units,
+  `segment_leaf` and `empty_leaf`, within the budget
+- sources of the commit `fed0e9820`,
+  `RULE_REPORT=poseidon2.json RULE_BUDGET=1500 RULE_ONLY=poseidon2 cargo test --release -p recursion --lib -- --ignored --exact rule_campaign::campaign`:
+  ok in 258.73 s; the search of `poseidon2` ended on both units, `segment_leaf`
+  and `empty_leaf`, within the budget
 
 | kind of rule       | rules | caught | caught, false claim | caught, other claim | caught by parts | caught locally | joint | honest only | void | undecided | survived | not run |
 | ------------------ | ----: | -----: | ------------------: | ------------------: | --------------: | -------------: | ----: | ----------: | ---: | --------: | -------: | ------: |
-| constraints        |  1176 |    446 |                   0 |                   0 |               0 |            131 |   232 |           0 |    2 |       345 |       20 |       0 |
-| lookup entries     |   268 |      1 |                   0 |                   0 |               1 |             70 |     0 |         189 |    0 |         4 |        3 |       0 |
-| counts of an entry |   265 |      3 |                   0 |                   0 |               0 |              0 |    15 |           0 |    0 |        17 |      230 |       0 |
-| values of an entry |  1842 |    147 |                   0 |                   2 |               0 |            946 |   223 |           0 |    0 |       112 |      412 |       0 |
+| constraints        |  1176 |    446 |                   0 |                   0 |               0 |            163 |   465 |           0 |    2 |         0 |      100 |       0 |
+| lookup entries     |   268 |      1 |                   0 |                   0 |               1 |             70 |     0 |         189 |    0 |         0 |        7 |       0 |
+| counts of an entry |   265 |      3 |                   0 |                   0 |               0 |              0 |    18 |           0 |    0 |         0 |      244 |       0 |
+| values of an entry |  1842 |    147 |                   0 |                   2 |               0 |            978 |   257 |           0 |    0 |         0 |      458 |       0 |
 
 | component                       | rules | caught | caught, false claim | caught, other claim | caught by parts | caught locally | joint | honest only | void | undecided | survived | not run |
 | ------------------------------- | ----: | -----: | ------------------: | ------------------: | --------------: | -------------: | ----: | ----------: | ---: | --------: | -------: | ------: |
@@ -2910,7 +2882,7 @@ Measured on x86-64, 4 cores, 16 GB:
 | merkle_root                     |    78 |     17 |                   0 |                   0 |               0 |             19 |     0 |           1 |    0 |         0 |       41 |       0 |
 | trace_merkle                    |   230 |     50 |                   0 |                   0 |               0 |             77 |    58 |          13 |    0 |         0 |       32 |       0 |
 | pcs_deep_input                  |    59 |      3 |                   0 |                   0 |               0 |             22 |     0 |           2 |    0 |         0 |       32 |       0 |
-| fri_merkle_leaf (search cut)    |   243 |     51 |                   0 |                   0 |               0 |             86 |     0 |          12 |    0 |        94 |        0 |       0 |
+| fri_merkle_leaf                 |   243 |     51 |                   0 |                   0 |               0 |             86 |    51 |          12 |    0 |         0 |       43 |       0 |
 | fri_merkle_node                 |   120 |     42 |                   0 |                   0 |               0 |             43 |    24 |           2 |    0 |         0 |        9 |       0 |
 | fri_merkle_anchor               |    59 |     10 |                   0 |                   0 |               0 |             24 |     0 |           4 |    0 |         0 |       21 |       0 |
 | fri_verifier_control            |    39 |      5 |                   0 |                   0 |               0 |             15 |     1 |           3 |    0 |         0 |       15 |       0 |
@@ -2919,20 +2891,9 @@ Measured on x86-64, 4 cores, 16 GB:
 | qm31_inv                        |    28 |      1 |                   0 |                   0 |               0 |             13 |    12 |           1 |    0 |         0 |        1 |       0 |
 | linear_ops                      |    43 |      6 |                   0 |                   0 |               0 |             17 |    14 |           1 |    0 |         0 |        5 |       0 |
 | merkle_path                     |    71 |     36 |                   0 |                   0 |               0 |             16 |    18 |           1 |    0 |         0 |        0 |       0 |
-| poseidon2 (search cut)          |   495 |      4 |                   0 |                   0 |               0 |            106 |     0 |           1 |    0 |       384 |        0 |       0 |
+| poseidon2                       |   495 |      4 |                   0 |                   0 |               0 |            170 |   219 |           1 |    0 |         0 |      101 |       0 |
 | range_check_8_8                 |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| all                             |  3551 |    597 |                   0 |                   2 |               1 |           1147 |   470 |         189 |    2 |       478 |      665 |       0 |
-
-- `fri_merkle_leaf`: the search was stopped by its time limit, so nothing is
-  known from it about its 94 undecided rules, 24 of them constraints. The tests
-  of `fri_merkle_air` that tamper with an opening
-  (`changed_fri_opening_cannot_reach_the_committed_root`,
-  `malformed_fri_opening_is_rejected_before_hashing`,
-  `routed_subtree_lookup_rejects_boundary_tampering`) exercise the component
-  through the native checks, not rule by rule.
-- `poseidon2`: the search was stopped by its time limit, so nothing is known
-  from it about its 384 undecided rules, 321 of them constraints. No test that
-  forges a row of this component is named here.
+| all                             |  3551 |    597 |                   0 |                   2 |               1 |           1211 |   740 |         189 |    2 |         0 |      809 |       0 |
 
 ### Constraints of the recursion that are the zero polynomial
 
@@ -5495,62 +5456,62 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
 - `pcs_deep_input.l05.QueryPositionRelation.f05`: survived; moved by column 1
 - `pcs_deep_input.l06.PcsDeepAnswerWordRelation.m`: survived; moved by column 1
 - `pcs_deep_input.l07.WireRelation.m`: survived; moved by column 1
-- `fri_merkle_leaf.c043`: undecided with fri_merkle_leaf.l00.poseidon2_io.f00,
+- `fri_merkle_leaf.c043`: joint with fri_merkle_leaf.l00.poseidon2_io.f00,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f05; moved by column 3
-- `fri_merkle_leaf.c044`: undecided with fri_merkle_leaf.l00.poseidon2_io.f01,
+- `fri_merkle_leaf.c044`: joint with fri_merkle_leaf.l00.poseidon2_io.f01,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f06; moved by column 4
-- `fri_merkle_leaf.c045`: undecided with fri_merkle_leaf.l00.poseidon2_io.f02,
+- `fri_merkle_leaf.c045`: joint with fri_merkle_leaf.l00.poseidon2_io.f02,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f07; moved by column 5
-- `fri_merkle_leaf.c046`: undecided with fri_merkle_leaf.l00.poseidon2_io.f03,
+- `fri_merkle_leaf.c046`: joint with fri_merkle_leaf.l00.poseidon2_io.f03,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f08; moved by column 6
-- `fri_merkle_leaf.c047`: undecided with fri_merkle_leaf.l00.poseidon2_io.f04,
+- `fri_merkle_leaf.c047`: joint with fri_merkle_leaf.l00.poseidon2_io.f04,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f09; moved by column 7
-- `fri_merkle_leaf.c048`: undecided with fri_merkle_leaf.l00.poseidon2_io.f05,
+- `fri_merkle_leaf.c048`: joint with fri_merkle_leaf.l00.poseidon2_io.f05,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f10; moved by column 8
-- `fri_merkle_leaf.c049`: undecided with fri_merkle_leaf.l00.poseidon2_io.f06,
+- `fri_merkle_leaf.c049`: joint with fri_merkle_leaf.l00.poseidon2_io.f06,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f11; moved by column 9
-- `fri_merkle_leaf.c050`: undecided with fri_merkle_leaf.l00.poseidon2_io.f07,
+- `fri_merkle_leaf.c050`: joint with fri_merkle_leaf.l00.poseidon2_io.f07,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f12; moved by column 10
-- `fri_merkle_leaf.c051`: undecided with fri_merkle_leaf.l00.poseidon2_io.f08,
+- `fri_merkle_leaf.c051`: joint with fri_merkle_leaf.l00.poseidon2_io.f08,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f13; moved by column 11
-- `fri_merkle_leaf.c052`: undecided with fri_merkle_leaf.l00.poseidon2_io.f09,
+- `fri_merkle_leaf.c052`: joint with fri_merkle_leaf.l00.poseidon2_io.f09,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f14; moved by column 12
-- `fri_merkle_leaf.c053`: undecided with fri_merkle_leaf.l00.poseidon2_io.f10,
+- `fri_merkle_leaf.c053`: joint with fri_merkle_leaf.l00.poseidon2_io.f10,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f15; moved by column 13
-- `fri_merkle_leaf.c054`: undecided with fri_merkle_leaf.l00.poseidon2_io.f11,
+- `fri_merkle_leaf.c054`: joint with fri_merkle_leaf.l00.poseidon2_io.f11,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f16; moved by column 14
-- `fri_merkle_leaf.c055`: undecided with fri_merkle_leaf.l00.poseidon2_io.f12,
+- `fri_merkle_leaf.c055`: joint with fri_merkle_leaf.l00.poseidon2_io.f12,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f17; moved by column 15
-- `fri_merkle_leaf.c056`: undecided with fri_merkle_leaf.l00.poseidon2_io.f13,
+- `fri_merkle_leaf.c056`: joint with fri_merkle_leaf.l00.poseidon2_io.f13,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f18; moved by column 16
-- `fri_merkle_leaf.c057`: undecided with fri_merkle_leaf.l00.poseidon2_io.f14,
+- `fri_merkle_leaf.c057`: joint with fri_merkle_leaf.l00.poseidon2_io.f14,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f19; moved by column 17
-- `fri_merkle_leaf.c058`: undecided with fri_merkle_leaf.l00.poseidon2_io.f15,
+- `fri_merkle_leaf.c058`: joint with fri_merkle_leaf.l00.poseidon2_io.f15,
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f20; moved by column 18
-- `fri_merkle_leaf.c059`: undecided with fri_merkle_leaf.l00.poseidon2_io.f00,
+- `fri_merkle_leaf.c059`: joint with fri_merkle_leaf.l00.poseidon2_io.f00,
   fri_merkle_leaf.l01.FriMerkleValueWordRelation.f05; moved by column 19
-- `fri_merkle_leaf.c060`: undecided with fri_merkle_leaf.l00.poseidon2_io.f01,
+- `fri_merkle_leaf.c060`: joint with fri_merkle_leaf.l00.poseidon2_io.f01,
   fri_merkle_leaf.l02.FriMerkleValueWordRelation.f05; moved by column 20
-- `fri_merkle_leaf.c061`: undecided with fri_merkle_leaf.l00.poseidon2_io.f02,
+- `fri_merkle_leaf.c061`: joint with fri_merkle_leaf.l00.poseidon2_io.f02,
   fri_merkle_leaf.l03.FriMerkleValueWordRelation.f05; moved by column 21
-- `fri_merkle_leaf.c062`: undecided with fri_merkle_leaf.l00.poseidon2_io.f03,
+- `fri_merkle_leaf.c062`: joint with fri_merkle_leaf.l00.poseidon2_io.f03,
   fri_merkle_leaf.l04.FriMerkleValueWordRelation.f05; moved by column 22
-- `fri_merkle_leaf.c063`: undecided with fri_merkle_leaf.l00.poseidon2_io.f04,
+- `fri_merkle_leaf.c063`: joint with fri_merkle_leaf.l00.poseidon2_io.f04,
   fri_merkle_leaf.l05.FriMerkleValueWordRelation.f05; moved by column 23
-- `fri_merkle_leaf.c064`: undecided with fri_merkle_leaf.l00.poseidon2_io.f05,
+- `fri_merkle_leaf.c064`: joint with fri_merkle_leaf.l00.poseidon2_io.f05,
   fri_merkle_leaf.l06.FriMerkleValueWordRelation.f05; moved by column 24
-- `fri_merkle_leaf.c065`: undecided with fri_merkle_leaf.l00.poseidon2_io.f06,
+- `fri_merkle_leaf.c065`: joint with fri_merkle_leaf.l00.poseidon2_io.f06,
   fri_merkle_leaf.l07.FriMerkleValueWordRelation.f05; moved by column 25
-- `fri_merkle_leaf.c066`: undecided with fri_merkle_leaf.l00.poseidon2_io.f07,
+- `fri_merkle_leaf.c066`: joint with fri_merkle_leaf.l00.poseidon2_io.f07,
   fri_merkle_leaf.l08.FriMerkleValueWordRelation.f05; moved by column 26
-- `fri_merkle_leaf.l00.poseidon2_io.m`: undecided; moved by column 10, column
-  11, column 12, column 13, column 14, column 15, column 16, column 17, column
-  18, column 19, column 20, column 21, column 22, column 23, column 24, column
-  25, column 26, column 27, column 28, column 29, column 3, column 30, column
-  31, column 32, column 33, column 34, column 35, column 36, column 37, column
-  38, column 39, column 4, column 40, column 41, column 42, column 5, column 6,
+- `fri_merkle_leaf.l00.poseidon2_io.m`: survived; moved by column 10, column 11,
+  column 12, column 13, column 14, column 15, column 16, column 17, column 18,
+  column 19, column 20, column 21, column 22, column 23, column 24, column 25,
+  column 26, column 27, column 28, column 29, column 3, column 30, column 31,
+  column 32, column 33, column 34, column 35, column 36, column 37, column 38,
+  column 39, column 4, column 40, column 41, column 42, column 5, column 6,
   column 7, column 8, column 9
-- `fri_merkle_leaf.l00.poseidon2_io.f08`: undecided with
+- `fri_merkle_leaf.l00.poseidon2_io.f08`: joint with
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f13; moved by column 10, column
   11, column 12, column 13, column 14, column 15, column 16, column 17, column
   18, column 19, column 20, column 21, column 22, column 23, column 24, column
@@ -5558,7 +5519,7 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   31, column 32, column 33, column 34, column 35, column 36, column 37, column
   38, column 39, column 4, column 40, column 41, column 42, column 5, column 6,
   column 7, column 8, column 9
-- `fri_merkle_leaf.l00.poseidon2_io.f09`: undecided with
+- `fri_merkle_leaf.l00.poseidon2_io.f09`: joint with
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f14; moved by column 10, column
   11, column 12, column 13, column 14, column 15, column 16, column 17, column
   18, column 19, column 20, column 21, column 22, column 23, column 24, column
@@ -5566,7 +5527,7 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   31, column 32, column 33, column 34, column 35, column 36, column 37, column
   38, column 39, column 4, column 40, column 41, column 42, column 5, column 6,
   column 7, column 8, column 9
-- `fri_merkle_leaf.l00.poseidon2_io.f10`: undecided with
+- `fri_merkle_leaf.l00.poseidon2_io.f10`: joint with
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f15; moved by column 10, column
   11, column 12, column 13, column 14, column 15, column 16, column 17, column
   18, column 19, column 20, column 21, column 22, column 23, column 24, column
@@ -5574,7 +5535,7 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   31, column 32, column 33, column 34, column 35, column 36, column 37, column
   38, column 39, column 4, column 40, column 41, column 42, column 5, column 6,
   column 7, column 8, column 9
-- `fri_merkle_leaf.l00.poseidon2_io.f11`: undecided with
+- `fri_merkle_leaf.l00.poseidon2_io.f11`: joint with
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f16; moved by column 10, column
   11, column 12, column 13, column 14, column 15, column 16, column 17, column
   18, column 19, column 20, column 21, column 22, column 23, column 24, column
@@ -5582,7 +5543,7 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   31, column 32, column 33, column 34, column 35, column 36, column 37, column
   38, column 39, column 4, column 40, column 41, column 42, column 5, column 6,
   column 7, column 8, column 9
-- `fri_merkle_leaf.l00.poseidon2_io.f12`: undecided with
+- `fri_merkle_leaf.l00.poseidon2_io.f12`: joint with
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f17; moved by column 10, column
   11, column 12, column 13, column 14, column 15, column 16, column 17, column
   18, column 19, column 20, column 21, column 22, column 23, column 24, column
@@ -5590,7 +5551,7 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   31, column 32, column 33, column 34, column 35, column 36, column 37, column
   38, column 39, column 4, column 40, column 41, column 42, column 5, column 6,
   column 7, column 8, column 9
-- `fri_merkle_leaf.l00.poseidon2_io.f13`: undecided with
+- `fri_merkle_leaf.l00.poseidon2_io.f13`: joint with
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f18; moved by column 10, column
   11, column 12, column 13, column 14, column 15, column 16, column 17, column
   18, column 19, column 20, column 21, column 22, column 23, column 24, column
@@ -5598,7 +5559,7 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   31, column 32, column 33, column 34, column 35, column 36, column 37, column
   38, column 39, column 4, column 40, column 41, column 42, column 5, column 6,
   column 7, column 8, column 9
-- `fri_merkle_leaf.l00.poseidon2_io.f14`: undecided with
+- `fri_merkle_leaf.l00.poseidon2_io.f14`: joint with
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f19; moved by column 10, column
   11, column 12, column 13, column 14, column 15, column 16, column 17, column
   18, column 19, column 20, column 21, column 22, column 23, column 24, column
@@ -5606,7 +5567,7 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   31, column 32, column 33, column 34, column 35, column 36, column 37, column
   38, column 39, column 4, column 40, column 41, column 42, column 5, column 6,
   column 7, column 8, column 9
-- `fri_merkle_leaf.l00.poseidon2_io.f15`: undecided with
+- `fri_merkle_leaf.l00.poseidon2_io.f15`: joint with
   fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f20; moved by column 10, column
   11, column 12, column 13, column 14, column 15, column 16, column 17, column
   18, column 19, column 20, column 21, column 22, column 23, column 24, column
@@ -5614,196 +5575,196 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   31, column 32, column 33, column 34, column 35, column 36, column 37, column
   38, column 39, column 4, column 40, column 41, column 42, column 5, column 6,
   column 7, column 8, column 9
-- `fri_merkle_leaf.l01.FriMerkleValueWordRelation.m`: undecided; moved by column
+- `fri_merkle_leaf.l01.FriMerkleValueWordRelation.m`: survived; moved by column
   19
-- `fri_merkle_leaf.l02.FriMerkleValueWordRelation.m`: undecided; moved by column
+- `fri_merkle_leaf.l02.FriMerkleValueWordRelation.m`: survived; moved by column
   20
-- `fri_merkle_leaf.l03.FriMerkleValueWordRelation.m`: undecided; moved by column
+- `fri_merkle_leaf.l03.FriMerkleValueWordRelation.m`: survived; moved by column
   21
-- `fri_merkle_leaf.l04.FriMerkleValueWordRelation.m`: undecided; moved by column
+- `fri_merkle_leaf.l04.FriMerkleValueWordRelation.m`: survived; moved by column
   22
-- `fri_merkle_leaf.l05.FriMerkleValueWordRelation.m`: undecided; moved by column
+- `fri_merkle_leaf.l05.FriMerkleValueWordRelation.m`: survived; moved by column
   23
-- `fri_merkle_leaf.l06.FriMerkleValueWordRelation.m`: undecided; moved by column
+- `fri_merkle_leaf.l06.FriMerkleValueWordRelation.m`: survived; moved by column
   24
-- `fri_merkle_leaf.l07.FriMerkleValueWordRelation.m`: undecided; moved by column
+- `fri_merkle_leaf.l07.FriMerkleValueWordRelation.m`: survived; moved by column
   25
-- `fri_merkle_leaf.l08.FriMerkleValueWordRelation.m`: undecided; moved by column
+- `fri_merkle_leaf.l08.FriMerkleValueWordRelation.m`: survived; moved by column
   26
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.m`: undecided; moved by column
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.m`: survived; moved by column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   17, column 18, column 3, column 4, column 5, column 6, column 7, column 8,
   column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f00`: undecided; moved by
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f00`: survived; moved by
   column 10, column 11, column 12, column 13, column 14, column 15, column 16,
   column 17, column 18, column 3, column 4, column 5, column 6, column 7, column
   8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f01`: undecided; moved by
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f01`: survived; moved by
   column 10, column 11, column 12, column 13, column 14, column 15, column 16,
   column 17, column 18, column 3, column 4, column 5, column 6, column 7, column
   8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f02`: undecided; moved by
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f02`: survived; moved by
   column 10, column 11, column 12, column 13, column 14, column 15, column 16,
   column 17, column 18, column 3, column 4, column 5, column 6, column 7, column
   8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f03`: undecided; moved by
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f03`: survived; moved by
   column 10, column 11, column 12, column 13, column 14, column 15, column 16,
   column 17, column 18, column 3, column 4, column 5, column 6, column 7, column
   8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f04`: undecided; moved by
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f04`: survived; moved by
   column 10, column 11, column 12, column 13, column 14, column 15, column 16,
   column 17, column 18, column 3, column 4, column 5, column 6, column 7, column
   8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f05`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f05`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f00; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f06`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f06`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f01; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f07`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f07`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f02; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f08`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f08`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f03; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f09`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f09`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f04; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f10`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f10`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f05; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f11`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f11`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f06; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f12`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f12`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f07; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f13`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f13`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f08; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f14`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f14`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f09; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f15`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f15`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f10; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f16`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f16`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f11; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f17`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f17`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f12; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f18`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f18`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f13; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f19`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f19`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f14; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f20`: undecided with
+- `fri_merkle_leaf.l09.FriMerkleLeafStateRelation.f20`: joint with
   fri_merkle_leaf.l00.poseidon2_io.f15; moved by column 10, column 11, column
   12, column 13, column 14, column 15, column 16, column 17, column 18, column
   3, column 4, column 5, column 6, column 7, column 8, column 9
-- `fri_merkle_leaf.l10.FriMerkleLeafStateRelation.m`: undecided; moved by column
+- `fri_merkle_leaf.l10.FriMerkleLeafStateRelation.m`: survived; moved by column
   27, column 28, column 29, column 30, column 31, column 32, column 33, column
   34, column 35, column 36, column 37, column 38, column 39, column 40, column
   41, column 42
-- `fri_merkle_leaf.l11.FriMerkleRouteRelation.m`: undecided; moved by column 1
-- `fri_merkle_leaf.l11.FriMerkleRouteRelation.f00`: undecided; moved by column 1
-- `fri_merkle_leaf.l11.FriMerkleRouteRelation.f01`: undecided; moved by column 1
-- `fri_merkle_leaf.l11.FriMerkleRouteRelation.f02`: undecided; moved by column 1
-- `fri_merkle_leaf.l11.FriMerkleRouteRelation.f03`: undecided with
+- `fri_merkle_leaf.l11.FriMerkleRouteRelation.m`: survived; moved by column 1
+- `fri_merkle_leaf.l11.FriMerkleRouteRelation.f00`: survived; moved by column 1
+- `fri_merkle_leaf.l11.FriMerkleRouteRelation.f01`: survived; moved by column 1
+- `fri_merkle_leaf.l11.FriMerkleRouteRelation.f02`: survived; moved by column 1
+- `fri_merkle_leaf.l11.FriMerkleRouteRelation.f03`: joint with
   fri_merkle_leaf.c042; moved by column 1
-- `fri_merkle_leaf.l12.MerkleNodeRelation.m`: undecided; moved by column 2,
+- `fri_merkle_leaf.l12.MerkleNodeRelation.m`: survived; moved by column 2,
   column 27, column 28, column 29, column 30, column 31, column 32, column 33,
   column 34
-- `fri_merkle_leaf.l12.MerkleNodeRelation.f00`: undecided; moved by column 2,
+- `fri_merkle_leaf.l12.MerkleNodeRelation.f00`: survived; moved by column 2,
   column 27, column 28, column 29, column 30, column 31, column 32, column 33,
   column 34
-- `fri_merkle_leaf.l12.MerkleNodeRelation.f01`: undecided; moved by column 2,
+- `fri_merkle_leaf.l12.MerkleNodeRelation.f01`: survived; moved by column 2,
   column 27, column 28, column 29, column 30, column 31, column 32, column 33,
   column 34
-- `fri_merkle_leaf.l12.MerkleNodeRelation.f02`: undecided with
+- `fri_merkle_leaf.l12.MerkleNodeRelation.f02`: joint with
   fri_merkle_leaf.l11.FriMerkleRouteRelation.f03,
   fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f02; moved by column 2, column
   27, column 28, column 29, column 30, column 31, column 32, column 33, column
   34
-- `fri_merkle_leaf.l12.MerkleNodeRelation.f03`: undecided; moved by column 2,
+- `fri_merkle_leaf.l12.MerkleNodeRelation.f03`: survived; moved by column 2,
   column 27, column 28, column 29, column 30, column 31, column 32, column 33,
   column 34
-- `fri_merkle_leaf.l12.MerkleNodeRelation.f04`: undecided; moved by column 2,
+- `fri_merkle_leaf.l12.MerkleNodeRelation.f04`: survived; moved by column 2,
   column 27, column 28, column 29, column 30, column 31, column 32, column 33,
   column 34
-- `fri_merkle_leaf.l12.MerkleNodeRelation.f05`: undecided; moved by column 2,
+- `fri_merkle_leaf.l12.MerkleNodeRelation.f05`: survived; moved by column 2,
   column 27, column 28, column 29, column 30, column 31, column 32, column 33,
   column 34
-- `fri_merkle_leaf.l12.MerkleNodeRelation.f06`: undecided; moved by column 2,
+- `fri_merkle_leaf.l12.MerkleNodeRelation.f06`: survived; moved by column 2,
   column 27, column 28, column 29, column 30, column 31, column 32, column 33,
   column 34
-- `fri_merkle_leaf.l12.MerkleNodeRelation.f07`: undecided; moved by column 2,
+- `fri_merkle_leaf.l12.MerkleNodeRelation.f07`: survived; moved by column 2,
   column 27, column 28, column 29, column 30, column 31, column 32, column 33,
   column 34
-- `fri_merkle_leaf.l12.MerkleNodeRelation.f08`: undecided; moved by column 2,
+- `fri_merkle_leaf.l12.MerkleNodeRelation.f08`: survived; moved by column 2,
   column 27, column 28, column 29, column 30, column 31, column 32, column 33,
   column 34
-- `fri_merkle_leaf.l12.MerkleNodeRelation.f09`: undecided; moved by column 2,
+- `fri_merkle_leaf.l12.MerkleNodeRelation.f09`: survived; moved by column 2,
   column 27, column 28, column 29, column 30, column 31, column 32, column 33,
   column 34
-- `fri_merkle_leaf.l12.MerkleNodeRelation.f10`: undecided; moved by column 2,
+- `fri_merkle_leaf.l12.MerkleNodeRelation.f10`: survived; moved by column 2,
   column 27, column 28, column 29, column 30, column 31, column 32, column 33,
   column 34
-- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation`: undecided; moved by column
+- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation`: survived; moved by column 2,
+  column 27, column 28, column 29, column 30, column 31, column 32, column 33,
+  column 34
+- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.m`: survived; moved by column
   2, column 27, column 28, column 29, column 30, column 31, column 32, column
   33, column 34
-- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.m`: undecided; moved by column
-  2, column 27, column 28, column 29, column 30, column 31, column 32, column
-  33, column 34
-- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f00`: undecided; moved by
+- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f00`: survived; moved by
   column 2, column 27, column 28, column 29, column 30, column 31, column 32,
   column 33, column 34
-- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f01`: undecided; moved by
+- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f01`: survived; moved by
   column 2, column 27, column 28, column 29, column 30, column 31, column 32,
   column 33, column 34
-- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f02`: undecided with
+- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f02`: joint with
   fri_merkle_leaf.l11.FriMerkleRouteRelation.f03,
   fri_merkle_leaf.l12.MerkleNodeRelation.f02; moved by column 2, column 27,
   column 28, column 29, column 30, column 31, column 32, column 33, column 34
-- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f03`: undecided; moved by
+- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f03`: survived; moved by
   column 2, column 27, column 28, column 29, column 30, column 31, column 32,
   column 33, column 34
-- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f04`: undecided; moved by
+- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f04`: survived; moved by
   column 2, column 27, column 28, column 29, column 30, column 31, column 32,
   column 33, column 34
-- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f05`: undecided; moved by
+- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f05`: survived; moved by
   column 2, column 27, column 28, column 29, column 30, column 31, column 32,
   column 33, column 34
-- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f06`: undecided; moved by
+- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f06`: survived; moved by
   column 2, column 27, column 28, column 29, column 30, column 31, column 32,
   column 33, column 34
-- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f07`: undecided; moved by
+- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f07`: survived; moved by
   column 2, column 27, column 28, column 29, column 30, column 31, column 32,
   column 33, column 34
-- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f08`: undecided; moved by
+- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f08`: survived; moved by
   column 2, column 27, column 28, column 29, column 30, column 31, column 32,
   column 33, column 34
-- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f09`: undecided; moved by
+- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f09`: survived; moved by
   column 2, column 27, column 28, column 29, column 30, column 31, column 32,
   column 33, column 34
-- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f10`: undecided; moved by
+- `fri_merkle_leaf.l13.FriMerkleLocalRootRelation.f10`: survived; moved by
   column 2, column 27, column 28, column 29, column 30, column 31, column 32,
   column 33, column 34
 - `fri_merkle_node.l00.poseidon2_io.m`: survived; moved by column 10, column 11,
@@ -6290,273 +6251,183 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   merkle_path.l00.poseidon2_io.f23; moved by column 0, column 1, column 2,
   column 22, column 23, column 24, column 25, column 26, column 27, column 28,
   column 29, column 3
-- `poseidon2.c002`: undecided with poseidon2.c001; moved by column 17, column 18
-- `poseidon2.c004`: undecided with poseidon2.c003; moved by column 19, column 20
-- `poseidon2.c006`: undecided with poseidon2.c005; moved by column 21, column 22
-- `poseidon2.c008`: undecided with poseidon2.c007; moved by column 23, column 24
-- `poseidon2.c010`: undecided with poseidon2.c009; moved by column 25, column 26
-- `poseidon2.c012`: undecided with poseidon2.c011; moved by column 27, column 28
-- `poseidon2.c014`: undecided with poseidon2.c013; moved by column 29, column 30
-- `poseidon2.c016`: undecided with poseidon2.c015; moved by column 31, column 32
-- `poseidon2.c018`: undecided with poseidon2.c017; moved by column 33, column 34
-- `poseidon2.c020`: undecided with poseidon2.c019; moved by column 35, column 36
-- `poseidon2.c022`: undecided with poseidon2.c021; moved by column 37, column 38
-- `poseidon2.c024`: undecided with poseidon2.c023; moved by column 39, column 40
-- `poseidon2.c026`: undecided with poseidon2.c025; moved by column 41, column 42
-- `poseidon2.c028`: undecided with poseidon2.c027; moved by column 43, column 44
-- `poseidon2.c030`: undecided with poseidon2.c029; moved by column 45, column 46
-- `poseidon2.c032`: undecided with poseidon2.c031; moved by column 47, column 48
-- `poseidon2.c034`: undecided with poseidon2.c035; moved by column 49, column 50
-- `poseidon2.c035`: undecided with poseidon2.c034; moved by column 50, column 51
-- `poseidon2.c037`: undecided with poseidon2.c038; moved by column 52, column 53
-- `poseidon2.c038`: undecided with poseidon2.c037; moved by column 53, column 54
-- `poseidon2.c040`: undecided with poseidon2.c041; moved by column 55, column 56
-- `poseidon2.c041`: undecided with poseidon2.c040; moved by column 56, column 57
-- `poseidon2.c043`: undecided with poseidon2.c044; moved by column 58, column 59
-- `poseidon2.c044`: undecided with poseidon2.c043; moved by column 59, column 60
-- `poseidon2.c046`: undecided with poseidon2.c047; moved by column 61, column 62
-- `poseidon2.c047`: undecided with poseidon2.c046; moved by column 62, column 63
-- `poseidon2.c049`: undecided with poseidon2.c050; moved by column 64, column 65
-- `poseidon2.c050`: undecided with poseidon2.c049; moved by column 65, column 66
-- `poseidon2.c052`: undecided with poseidon2.c053; moved by column 67, column 68
-- `poseidon2.c053`: undecided with poseidon2.c052; moved by column 68, column 69
-- `poseidon2.c055`: undecided with poseidon2.c056; moved by column 70, column 71
-- `poseidon2.c056`: undecided with poseidon2.c055; moved by column 71, column 72
-- `poseidon2.c058`: undecided with poseidon2.c059; moved by column 73, column 74
-- `poseidon2.c059`: undecided with poseidon2.c058; moved by column 74, column 75
-- `poseidon2.c061`: undecided with poseidon2.c062; moved by column 76, column 77
-- `poseidon2.c062`: undecided with poseidon2.c061; moved by column 77, column 78
-- `poseidon2.c064`: undecided with poseidon2.c065; moved by column 79, column 80
-- `poseidon2.c065`: undecided with poseidon2.c064; moved by column 80, column 81
-- `poseidon2.c067`: undecided with poseidon2.c068; moved by column 82, column 83
-- `poseidon2.c068`: undecided with poseidon2.c067; moved by column 83, column 84
-- `poseidon2.c070`: undecided with poseidon2.c071; moved by column 85, column 86
-- `poseidon2.c071`: undecided with poseidon2.c070; moved by column 86, column 87
-- `poseidon2.c073`: undecided with poseidon2.c074; moved by column 88, column 89
-- `poseidon2.c074`: undecided with poseidon2.c073; moved by column 89, column 90
-- `poseidon2.c076`: undecided with poseidon2.c077; moved by column 91, column 92
-- `poseidon2.c077`: undecided with poseidon2.c076; moved by column 92, column 93
-- `poseidon2.c079`: undecided with poseidon2.c080; moved by column 94, column 95
-- `poseidon2.c080`: undecided with poseidon2.c079; moved by column 95, column 96
-- `poseidon2.c081`: undecided; moved by column 0, column 49, column 51, column
+- `poseidon2.c002`: joint with poseidon2.c001; moved by column 17, column 18
+- `poseidon2.c004`: joint with poseidon2.c003; moved by column 19, column 20
+- `poseidon2.c006`: joint with poseidon2.c005; moved by column 21, column 22
+- `poseidon2.c008`: joint with poseidon2.c007; moved by column 23, column 24
+- `poseidon2.c010`: joint with poseidon2.c009; moved by column 25, column 26
+- `poseidon2.c012`: joint with poseidon2.c011; moved by column 27, column 28
+- `poseidon2.c014`: joint with poseidon2.c013; moved by column 29, column 30
+- `poseidon2.c016`: joint with poseidon2.c015; moved by column 31, column 32
+- `poseidon2.c018`: joint with poseidon2.c017; moved by column 33, column 34
+- `poseidon2.c020`: joint with poseidon2.c019; moved by column 35, column 36
+- `poseidon2.c022`: joint with poseidon2.c021; moved by column 37, column 38
+- `poseidon2.c024`: joint with poseidon2.c023; moved by column 39, column 40
+- `poseidon2.c026`: joint with poseidon2.c025; moved by column 41, column 42
+- `poseidon2.c028`: joint with poseidon2.c027; moved by column 43, column 44
+- `poseidon2.c030`: joint with poseidon2.c029; moved by column 45, column 46
+- `poseidon2.c032`: joint with poseidon2.c031; moved by column 47, column 48
+- `poseidon2.c034`: joint with poseidon2.c035; moved by column 49, column 50
+- `poseidon2.c035`: joint with poseidon2.c034; moved by column 50, column 51
+- `poseidon2.c037`: joint with poseidon2.c038; moved by column 52, column 53
+- `poseidon2.c038`: joint with poseidon2.c037; moved by column 53, column 54
+- `poseidon2.c040`: joint with poseidon2.c041; moved by column 55, column 56
+- `poseidon2.c041`: joint with poseidon2.c040; moved by column 56, column 57
+- `poseidon2.c043`: joint with poseidon2.c044; moved by column 58, column 59
+- `poseidon2.c044`: joint with poseidon2.c043; moved by column 59, column 60
+- `poseidon2.c046`: joint with poseidon2.c047; moved by column 61, column 62
+- `poseidon2.c047`: joint with poseidon2.c046; moved by column 62, column 63
+- `poseidon2.c049`: joint with poseidon2.c050; moved by column 64, column 65
+- `poseidon2.c050`: joint with poseidon2.c049; moved by column 65, column 66
+- `poseidon2.c052`: joint with poseidon2.c053; moved by column 67, column 68
+- `poseidon2.c053`: joint with poseidon2.c052; moved by column 68, column 69
+- `poseidon2.c055`: joint with poseidon2.c056; moved by column 70, column 71
+- `poseidon2.c056`: joint with poseidon2.c055; moved by column 71, column 72
+- `poseidon2.c058`: joint with poseidon2.c059; moved by column 73, column 74
+- `poseidon2.c059`: joint with poseidon2.c058; moved by column 74, column 75
+- `poseidon2.c061`: joint with poseidon2.c062; moved by column 76, column 77
+- `poseidon2.c062`: joint with poseidon2.c061; moved by column 77, column 78
+- `poseidon2.c064`: joint with poseidon2.c065; moved by column 79, column 80
+- `poseidon2.c065`: joint with poseidon2.c064; moved by column 80, column 81
+- `poseidon2.c067`: joint with poseidon2.c068; moved by column 82, column 83
+- `poseidon2.c068`: joint with poseidon2.c067; moved by column 83, column 84
+- `poseidon2.c070`: joint with poseidon2.c071; moved by column 85, column 86
+- `poseidon2.c071`: joint with poseidon2.c070; moved by column 86, column 87
+- `poseidon2.c073`: joint with poseidon2.c074; moved by column 88, column 89
+- `poseidon2.c074`: joint with poseidon2.c073; moved by column 89, column 90
+- `poseidon2.c076`: joint with poseidon2.c077; moved by column 91, column 92
+- `poseidon2.c077`: joint with poseidon2.c076; moved by column 92, column 93
+- `poseidon2.c079`: joint with poseidon2.c080; moved by column 94, column 95
+- `poseidon2.c080`: joint with poseidon2.c079; moved by column 95, column 96
+- `poseidon2.c081`: survived; moved by column 0, column 49, column 51, column
   52, column 54, column 55, column 57, column 58, column 60, column 61, column
   63, column 64, column 66, column 67, column 69, column 70, column 72, column
   73, column 75, column 76, column 78, column 79, column 81, column 82, column
   84, column 85, column 87, column 88, column 90, column 91, column 93, column
   94, column 96, column 97
-- `poseidon2.c082`: undecided with poseidon2.c083; moved by column 97, column 98
-- `poseidon2.c083`: undecided with poseidon2.c082; moved by column 98, column 99
-- `poseidon2.c084`: undecided; moved by column 0, column 100, column 49, column
+- `poseidon2.c082`: joint with poseidon2.c083; moved by column 97, column 98
+- `poseidon2.c083`: joint with poseidon2.c082; moved by column 98, column 99
+- `poseidon2.c084`: survived; moved by column 0, column 100, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c085`: undecided with poseidon2.c086; moved by column 100, column
-  101
-- `poseidon2.c086`: undecided with poseidon2.c085; moved by column 101, column
-  102
-- `poseidon2.c087`: undecided; moved by column 0, column 103, column 49, column
+- `poseidon2.c085`: joint with poseidon2.c086; moved by column 100, column 101
+- `poseidon2.c086`: joint with poseidon2.c085; moved by column 101, column 102
+- `poseidon2.c087`: survived; moved by column 0, column 103, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c088`: undecided with poseidon2.c089; moved by column 103, column
-  104
-- `poseidon2.c089`: undecided with poseidon2.c088; moved by column 104, column
-  105
-- `poseidon2.c090`: undecided; moved by column 0, column 106, column 49, column
+- `poseidon2.c088`: joint with poseidon2.c089; moved by column 103, column 104
+- `poseidon2.c089`: joint with poseidon2.c088; moved by column 104, column 105
+- `poseidon2.c090`: survived; moved by column 0, column 106, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c091`: undecided with poseidon2.c092; moved by column 106, column
-  107
-- `poseidon2.c092`: undecided with poseidon2.c091; moved by column 107, column
-  108
-- `poseidon2.c093`: undecided; moved by column 0, column 109, column 49, column
+- `poseidon2.c091`: joint with poseidon2.c092; moved by column 106, column 107
+- `poseidon2.c092`: joint with poseidon2.c091; moved by column 107, column 108
+- `poseidon2.c093`: survived; moved by column 0, column 109, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c094`: undecided with poseidon2.c095; moved by column 109, column
-  110
-- `poseidon2.c095`: undecided with poseidon2.c094; moved by column 110, column
-  111
-- `poseidon2.c096`: undecided; moved by column 0, column 112, column 49, column
+- `poseidon2.c094`: joint with poseidon2.c095; moved by column 109, column 110
+- `poseidon2.c095`: joint with poseidon2.c094; moved by column 110, column 111
+- `poseidon2.c096`: survived; moved by column 0, column 112, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c097`: undecided with poseidon2.c098; moved by column 112, column
-  113
-- `poseidon2.c098`: undecided with poseidon2.c097; moved by column 113, column
-  114
-- `poseidon2.c099`: undecided; moved by column 0, column 115, column 49, column
+- `poseidon2.c097`: joint with poseidon2.c098; moved by column 112, column 113
+- `poseidon2.c098`: joint with poseidon2.c097; moved by column 113, column 114
+- `poseidon2.c099`: survived; moved by column 0, column 115, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c100`: undecided with poseidon2.c101; moved by column 115, column
-  116
-- `poseidon2.c101`: undecided with poseidon2.c100; moved by column 116, column
-  117
-- `poseidon2.c102`: undecided; moved by column 0, column 118, column 49, column
+- `poseidon2.c100`: joint with poseidon2.c101; moved by column 115, column 116
+- `poseidon2.c101`: joint with poseidon2.c100; moved by column 116, column 117
+- `poseidon2.c102`: survived; moved by column 0, column 118, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c103`: undecided with poseidon2.c104; moved by column 118, column
-  119
-- `poseidon2.c104`: undecided with poseidon2.c103; moved by column 119, column
-  120
-- `poseidon2.c105`: undecided; moved by column 0, column 121, column 49, column
+- `poseidon2.c103`: joint with poseidon2.c104; moved by column 118, column 119
+- `poseidon2.c104`: joint with poseidon2.c103; moved by column 119, column 120
+- `poseidon2.c105`: survived; moved by column 0, column 121, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c106`: undecided with poseidon2.c107; moved by column 121, column
-  122
-- `poseidon2.c107`: undecided with poseidon2.c106; moved by column 122, column
-  123
-- `poseidon2.c108`: undecided; moved by column 0, column 124, column 49, column
+- `poseidon2.c106`: joint with poseidon2.c107; moved by column 121, column 122
+- `poseidon2.c107`: joint with poseidon2.c106; moved by column 122, column 123
+- `poseidon2.c108`: survived; moved by column 0, column 124, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c109`: undecided with poseidon2.c110; moved by column 124, column
-  125
-- `poseidon2.c110`: undecided with poseidon2.c109; moved by column 125, column
-  126
-- `poseidon2.c111`: undecided; moved by column 0, column 127, column 49, column
+- `poseidon2.c109`: joint with poseidon2.c110; moved by column 124, column 125
+- `poseidon2.c110`: joint with poseidon2.c109; moved by column 125, column 126
+- `poseidon2.c111`: survived; moved by column 0, column 127, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c112`: undecided with poseidon2.c113; moved by column 127, column
-  128
-- `poseidon2.c113`: undecided with poseidon2.c112; moved by column 128, column
-  129
-- `poseidon2.c114`: undecided; moved by column 0, column 130, column 49, column
+- `poseidon2.c112`: joint with poseidon2.c113; moved by column 127, column 128
+- `poseidon2.c113`: joint with poseidon2.c112; moved by column 128, column 129
+- `poseidon2.c114`: survived; moved by column 0, column 130, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c115`: undecided with poseidon2.c116; moved by column 130, column
-  131
-- `poseidon2.c116`: undecided with poseidon2.c115; moved by column 131, column
-  132
-- `poseidon2.c117`: undecided; moved by column 0, column 133, column 49, column
+- `poseidon2.c115`: joint with poseidon2.c116; moved by column 130, column 131
+- `poseidon2.c116`: joint with poseidon2.c115; moved by column 131, column 132
+- `poseidon2.c117`: survived; moved by column 0, column 133, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c118`: undecided with poseidon2.c119; moved by column 133, column
-  134
-- `poseidon2.c119`: undecided with poseidon2.c118; moved by column 134, column
-  135
-- `poseidon2.c120`: undecided; moved by column 0, column 136, column 49, column
+- `poseidon2.c118`: joint with poseidon2.c119; moved by column 133, column 134
+- `poseidon2.c119`: joint with poseidon2.c118; moved by column 134, column 135
+- `poseidon2.c120`: survived; moved by column 0, column 136, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c121`: undecided with poseidon2.c122; moved by column 136, column
-  137
-- `poseidon2.c122`: undecided with poseidon2.c121; moved by column 137, column
-  138
-- `poseidon2.c123`: undecided; moved by column 0, column 139, column 49, column
+- `poseidon2.c121`: joint with poseidon2.c122; moved by column 136, column 137
+- `poseidon2.c122`: joint with poseidon2.c121; moved by column 137, column 138
+- `poseidon2.c123`: survived; moved by column 0, column 139, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c124`: undecided with poseidon2.c125; moved by column 139, column
-  140
-- `poseidon2.c125`: undecided with poseidon2.c124; moved by column 140, column
-  141
-- `poseidon2.c126`: undecided; moved by column 0, column 142, column 49, column
+- `poseidon2.c124`: joint with poseidon2.c125; moved by column 139, column 140
+- `poseidon2.c125`: joint with poseidon2.c124; moved by column 140, column 141
+- `poseidon2.c126`: survived; moved by column 0, column 142, column 49, column
   51, column 52, column 54, column 55, column 57, column 58, column 60, column
   61, column 63, column 64, column 66, column 67, column 69, column 70, column
   72, column 73, column 75, column 76, column 78, column 79, column 81, column
   82, column 84, column 85, column 87, column 88, column 90, column 91, column
   93, column 94, column 96
-- `poseidon2.c127`: undecided with poseidon2.c128; moved by column 142, column
-  143
-- `poseidon2.c128`: undecided with poseidon2.c127; moved by column 143, column
-  144
-- `poseidon2.c203`: undecided with poseidon2.c202; moved by column 218, column
-  219
-- `poseidon2.c204`: undecided; moved by column 0, column 145, column 147, column
-  148, column 150, column 151, column 153, column 154, column 156, column 157,
-  column 159, column 160, column 162, column 163, column 165, column 166, column
-  168, column 169, column 171, column 172, column 174, column 175, column 177,
-  column 178, column 180, column 181, column 183, column 184, column 186, column
-  187, column 189, column 190, column 192, column 193, column 195, column 196,
-  column 198, column 199, column 201, column 202, column 204, column 205, column
-  207, column 208, column 210, column 211, column 213, column 214, column 216,
-  column 217, column 219, column 220
-- `poseidon2.c205`: undecided; moved by column 220, column 221
-- `poseidon2.c206`: undecided; moved by column 221, column 222
-- `poseidon2.c207`: undecided; moved by column 0, column 145, column 147, column
-  148, column 150, column 151, column 153, column 154, column 156, column 157,
-  column 159, column 160, column 162, column 163, column 165, column 166, column
-  168, column 169, column 171, column 172, column 174, column 175, column 177,
-  column 178, column 180, column 181, column 183, column 184, column 186, column
-  187, column 189, column 190, column 192, column 193, column 195, column 196,
-  column 198, column 199, column 201, column 202, column 204, column 205, column
-  207, column 208, column 210, column 211, column 213, column 214, column 216,
-  column 217, column 219, column 220, column 222, column 223
-- `poseidon2.c208`: undecided; moved by column 223, column 224
-- `poseidon2.c209`: undecided; moved by column 224, column 225
-- `poseidon2.c210`: undecided; moved by column 0, column 145, column 147, column
-  148, column 150, column 151, column 153, column 154, column 156, column 157,
-  column 159, column 160, column 162, column 163, column 165, column 166, column
-  168, column 169, column 171, column 172, column 174, column 175, column 177,
-  column 178, column 180, column 181, column 183, column 184, column 186, column
-  187, column 189, column 190, column 192, column 193, column 195, column 196,
-  column 198, column 199, column 201, column 202, column 204, column 205, column
-  207, column 208, column 210, column 211, column 213, column 214, column 216,
-  column 217, column 219, column 220, column 222, column 223, column 225, column
-  226
-- `poseidon2.c211`: undecided; moved by column 226, column 227
-- `poseidon2.c212`: undecided; moved by column 227, column 228
-- `poseidon2.c213`: undecided; moved by column 0, column 145, column 147, column
-  148, column 150, column 151, column 153, column 154, column 156, column 157,
-  column 159, column 160, column 162, column 163, column 165, column 166, column
-  168, column 169, column 171, column 172, column 174, column 175, column 177,
-  column 178, column 180, column 181, column 183, column 184, column 186, column
-  187, column 189, column 190, column 192, column 193, column 195, column 196,
-  column 198, column 199, column 201, column 202, column 204, column 205, column
-  207, column 208, column 210, column 211, column 213, column 214, column 216,
-  column 217, column 219, column 220, column 222, column 223, column 225, column
-  226, column 228, column 229
-- `poseidon2.c214`: undecided; moved by column 229, column 230
-- `poseidon2.c215`: undecided; moved by column 230, column 231
-- `poseidon2.c216`: undecided; moved by column 0, column 145, column 147, column
-  148, column 150, column 151, column 153, column 154, column 156, column 157,
-  column 159, column 160, column 162, column 163, column 165, column 166, column
-  168, column 169, column 171, column 172, column 174, column 175, column 177,
-  column 178, column 180, column 181, column 183, column 184, column 186, column
-  187, column 189, column 190, column 192, column 193, column 195, column 196,
-  column 198, column 199, column 201, column 202, column 204, column 205, column
-  207, column 208, column 210, column 211, column 213, column 214, column 216,
-  column 217, column 219, column 220, column 222, column 223, column 225, column
-  226, column 228, column 229, column 231, column 232
-- `poseidon2.c217`: undecided; moved by column 232, column 233
-- `poseidon2.c218`: undecided; moved by column 233, column 234
-- `poseidon2.c219`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c127`: joint with poseidon2.c128; moved by column 142, column 143
+- `poseidon2.c128`: joint with poseidon2.c127; moved by column 143, column 144
+- `poseidon2.c219`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6566,9 +6437,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 235
-- `poseidon2.c220`: undecided; moved by column 235, column 236
-- `poseidon2.c221`: undecided; moved by column 236, column 237
-- `poseidon2.c222`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c220`: joint with poseidon2.c221; moved by column 235, column 236
+- `poseidon2.c221`: joint with poseidon2.c220; moved by column 236, column 237
+- `poseidon2.c222`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6578,9 +6449,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 238
-- `poseidon2.c223`: undecided; moved by column 238, column 239
-- `poseidon2.c224`: undecided; moved by column 239, column 240
-- `poseidon2.c225`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c223`: joint with poseidon2.c224; moved by column 238, column 239
+- `poseidon2.c224`: joint with poseidon2.c223; moved by column 239, column 240
+- `poseidon2.c225`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6590,9 +6461,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 241
-- `poseidon2.c226`: undecided; moved by column 241, column 242
-- `poseidon2.c227`: undecided; moved by column 242, column 243
-- `poseidon2.c228`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c226`: joint with poseidon2.c227; moved by column 241, column 242
+- `poseidon2.c227`: joint with poseidon2.c226; moved by column 242, column 243
+- `poseidon2.c228`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6602,9 +6473,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 244
-- `poseidon2.c229`: undecided; moved by column 244, column 245
-- `poseidon2.c230`: undecided; moved by column 245, column 246
-- `poseidon2.c231`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c229`: joint with poseidon2.c230; moved by column 244, column 245
+- `poseidon2.c230`: joint with poseidon2.c229; moved by column 245, column 246
+- `poseidon2.c231`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6614,9 +6485,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 247
-- `poseidon2.c232`: undecided; moved by column 247, column 248
-- `poseidon2.c233`: undecided; moved by column 248, column 249
-- `poseidon2.c234`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c232`: joint with poseidon2.c233; moved by column 247, column 248
+- `poseidon2.c233`: joint with poseidon2.c232; moved by column 248, column 249
+- `poseidon2.c234`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6626,9 +6497,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 250
-- `poseidon2.c235`: undecided; moved by column 250, column 251
-- `poseidon2.c236`: undecided; moved by column 251, column 252
-- `poseidon2.c237`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c235`: joint with poseidon2.c236; moved by column 250, column 251
+- `poseidon2.c236`: joint with poseidon2.c235; moved by column 251, column 252
+- `poseidon2.c237`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6638,9 +6509,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 253
-- `poseidon2.c238`: undecided; moved by column 253, column 254
-- `poseidon2.c239`: undecided; moved by column 254, column 255
-- `poseidon2.c240`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c238`: joint with poseidon2.c239; moved by column 253, column 254
+- `poseidon2.c239`: joint with poseidon2.c238; moved by column 254, column 255
+- `poseidon2.c240`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6650,9 +6521,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 256
-- `poseidon2.c241`: undecided; moved by column 256, column 257
-- `poseidon2.c242`: undecided; moved by column 257, column 258
-- `poseidon2.c243`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c241`: joint with poseidon2.c242; moved by column 256, column 257
+- `poseidon2.c242`: joint with poseidon2.c241; moved by column 257, column 258
+- `poseidon2.c243`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6662,9 +6533,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 259
-- `poseidon2.c244`: undecided; moved by column 259, column 260
-- `poseidon2.c245`: undecided; moved by column 260, column 261
-- `poseidon2.c246`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c244`: joint with poseidon2.c245; moved by column 259, column 260
+- `poseidon2.c245`: joint with poseidon2.c244; moved by column 260, column 261
+- `poseidon2.c246`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6674,9 +6545,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 262
-- `poseidon2.c247`: undecided; moved by column 262, column 263
-- `poseidon2.c248`: undecided; moved by column 263, column 264
-- `poseidon2.c249`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c247`: joint with poseidon2.c248; moved by column 262, column 263
+- `poseidon2.c248`: joint with poseidon2.c247; moved by column 263, column 264
+- `poseidon2.c249`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6686,9 +6557,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 265
-- `poseidon2.c250`: undecided; moved by column 265, column 266
-- `poseidon2.c251`: undecided; moved by column 266, column 267
-- `poseidon2.c252`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c250`: joint with poseidon2.c251; moved by column 265, column 266
+- `poseidon2.c251`: joint with poseidon2.c250; moved by column 266, column 267
+- `poseidon2.c252`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6698,9 +6569,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 268
-- `poseidon2.c253`: undecided; moved by column 268, column 269
-- `poseidon2.c254`: undecided; moved by column 269, column 270
-- `poseidon2.c255`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c253`: joint with poseidon2.c254; moved by column 268, column 269
+- `poseidon2.c254`: joint with poseidon2.c253; moved by column 269, column 270
+- `poseidon2.c255`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6710,9 +6581,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 271
-- `poseidon2.c256`: undecided; moved by column 271, column 272
-- `poseidon2.c257`: undecided; moved by column 272, column 273
-- `poseidon2.c258`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c256`: joint with poseidon2.c257; moved by column 271, column 272
+- `poseidon2.c257`: joint with poseidon2.c256; moved by column 272, column 273
+- `poseidon2.c258`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6722,9 +6593,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 274
-- `poseidon2.c259`: undecided; moved by column 274, column 275
-- `poseidon2.c260`: undecided; moved by column 275, column 276
-- `poseidon2.c261`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c259`: joint with poseidon2.c260; moved by column 274, column 275
+- `poseidon2.c260`: joint with poseidon2.c259; moved by column 275, column 276
+- `poseidon2.c261`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6734,9 +6605,9 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 277
-- `poseidon2.c262`: undecided; moved by column 277, column 278
-- `poseidon2.c263`: undecided; moved by column 278, column 279
-- `poseidon2.c264`: undecided; moved by column 0, column 145, column 147, column
+- `poseidon2.c262`: joint with poseidon2.c263; moved by column 277, column 278
+- `poseidon2.c263`: joint with poseidon2.c262; moved by column 278, column 279
+- `poseidon2.c264`: survived; moved by column 0, column 145, column 147, column
   148, column 150, column 151, column 153, column 154, column 156, column 157,
   column 159, column 160, column 162, column 163, column 165, column 166, column
   168, column 169, column 171, column 172, column 174, column 175, column 177,
@@ -6746,792 +6617,503 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   207, column 208, column 210, column 211, column 213, column 214, column 216,
   column 217, column 219, column 220, column 222, column 223, column 225, column
   226, column 228, column 229, column 231, column 232, column 234, column 280
-- `poseidon2.c265`: undecided; moved by column 280, column 281
-- `poseidon2.c266`: undecided; moved by column 281, column 282
-- `poseidon2.c267`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c265`: joint with poseidon2.c266; moved by column 280, column 281
+- `poseidon2.c266`: joint with poseidon2.c265; moved by column 281, column 282
+- `poseidon2.c267`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 283
-- `poseidon2.c268`: undecided; moved by column 283, column 284
-- `poseidon2.c269`: undecided; moved by column 284, column 285
-- `poseidon2.c270`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c268`: joint with poseidon2.c269; moved by column 283, column 284
+- `poseidon2.c269`: joint with poseidon2.c268; moved by column 284, column 285
+- `poseidon2.c270`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 286
-- `poseidon2.c271`: undecided; moved by column 286, column 287
-- `poseidon2.c272`: undecided; moved by column 287, column 288
-- `poseidon2.c273`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c271`: joint with poseidon2.c272; moved by column 286, column 287
+- `poseidon2.c272`: joint with poseidon2.c271; moved by column 287, column 288
+- `poseidon2.c273`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 289
-- `poseidon2.c274`: undecided; moved by column 289, column 290
-- `poseidon2.c275`: undecided; moved by column 290, column 291
-- `poseidon2.c276`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c274`: joint with poseidon2.c275; moved by column 289, column 290
+- `poseidon2.c275`: joint with poseidon2.c274; moved by column 290, column 291
+- `poseidon2.c276`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 292
-- `poseidon2.c277`: undecided; moved by column 292, column 293
-- `poseidon2.c278`: undecided; moved by column 293, column 294
-- `poseidon2.c279`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c277`: joint with poseidon2.c278; moved by column 292, column 293
+- `poseidon2.c278`: joint with poseidon2.c277; moved by column 293, column 294
+- `poseidon2.c279`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 295
-- `poseidon2.c280`: undecided; moved by column 295, column 296
-- `poseidon2.c281`: undecided; moved by column 296, column 297
-- `poseidon2.c282`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c280`: joint with poseidon2.c281; moved by column 295, column 296
+- `poseidon2.c281`: joint with poseidon2.c280; moved by column 296, column 297
+- `poseidon2.c282`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 298
-- `poseidon2.c283`: undecided; moved by column 298, column 299
-- `poseidon2.c284`: undecided; moved by column 299, column 300
-- `poseidon2.c285`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c283`: joint with poseidon2.c284; moved by column 298, column 299
+- `poseidon2.c284`: joint with poseidon2.c283; moved by column 299, column 300
+- `poseidon2.c285`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 301
-- `poseidon2.c286`: undecided; moved by column 301, column 302
-- `poseidon2.c287`: undecided; moved by column 302, column 303
-- `poseidon2.c288`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c286`: joint with poseidon2.c287; moved by column 301, column 302
+- `poseidon2.c287`: joint with poseidon2.c286; moved by column 302, column 303
+- `poseidon2.c288`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 304
-- `poseidon2.c289`: undecided; moved by column 304, column 305
-- `poseidon2.c290`: undecided; moved by column 305, column 306
-- `poseidon2.c291`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c289`: joint with poseidon2.c290; moved by column 304, column 305
+- `poseidon2.c290`: joint with poseidon2.c289; moved by column 305, column 306
+- `poseidon2.c291`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 307
-- `poseidon2.c292`: undecided; moved by column 307, column 308
-- `poseidon2.c293`: undecided; moved by column 308, column 309
-- `poseidon2.c294`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c292`: joint with poseidon2.c293; moved by column 307, column 308
+- `poseidon2.c293`: joint with poseidon2.c292; moved by column 308, column 309
+- `poseidon2.c294`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 310
-- `poseidon2.c295`: undecided; moved by column 310, column 311
-- `poseidon2.c296`: undecided; moved by column 311, column 312
-- `poseidon2.c297`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c295`: joint with poseidon2.c296; moved by column 310, column 311
+- `poseidon2.c296`: joint with poseidon2.c295; moved by column 311, column 312
+- `poseidon2.c297`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 313
-- `poseidon2.c298`: undecided; moved by column 313, column 314
-- `poseidon2.c299`: undecided; moved by column 314, column 315
-- `poseidon2.c300`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c298`: joint with poseidon2.c299; moved by column 313, column 314
+- `poseidon2.c299`: joint with poseidon2.c298; moved by column 314, column 315
+- `poseidon2.c300`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 316
-- `poseidon2.c301`: undecided; moved by column 316, column 317
-- `poseidon2.c302`: undecided; moved by column 317, column 318
-- `poseidon2.c303`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c301`: joint with poseidon2.c302; moved by column 316, column 317
+- `poseidon2.c302`: joint with poseidon2.c301; moved by column 317, column 318
+- `poseidon2.c303`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 319
-- `poseidon2.c304`: undecided; moved by column 319, column 320
-- `poseidon2.c305`: undecided; moved by column 320, column 321
-- `poseidon2.c306`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c304`: joint with poseidon2.c305; moved by column 319, column 320
+- `poseidon2.c305`: joint with poseidon2.c304; moved by column 320, column 321
+- `poseidon2.c306`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 322
-- `poseidon2.c307`: undecided; moved by column 322, column 323
-- `poseidon2.c308`: undecided; moved by column 323, column 324
-- `poseidon2.c309`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c307`: joint with poseidon2.c308; moved by column 322, column 323
+- `poseidon2.c308`: joint with poseidon2.c307; moved by column 323, column 324
+- `poseidon2.c309`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 325
-- `poseidon2.c310`: undecided; moved by column 325, column 326
-- `poseidon2.c311`: undecided; moved by column 326, column 327
-- `poseidon2.c312`: undecided; moved by column 0, column 235, column 237, column
+- `poseidon2.c310`: joint with poseidon2.c311; moved by column 325, column 326
+- `poseidon2.c311`: joint with poseidon2.c310; moved by column 326, column 327
+- `poseidon2.c312`: survived; moved by column 0, column 235, column 237, column
   238, column 240, column 241, column 243, column 244, column 246, column 247,
   column 249, column 250, column 252, column 253, column 255, column 256, column
   258, column 259, column 261, column 262, column 264, column 265, column 267,
   column 268, column 270, column 271, column 273, column 274, column 276, column
   277, column 279, column 280, column 282, column 328
-- `poseidon2.c313`: undecided; moved by column 328, column 329
-- `poseidon2.c314`: undecided; moved by column 329, column 330
-- `poseidon2.c315`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c313`: joint with poseidon2.c314; moved by column 328, column 329
+- `poseidon2.c314`: joint with poseidon2.c313; moved by column 329, column 330
+- `poseidon2.c315`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 331
-- `poseidon2.c316`: undecided; moved by column 331, column 332
-- `poseidon2.c317`: undecided; moved by column 332, column 333
-- `poseidon2.c318`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c316`: joint with poseidon2.c317; moved by column 331, column 332
+- `poseidon2.c317`: joint with poseidon2.c316; moved by column 332, column 333
+- `poseidon2.c318`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 334
-- `poseidon2.c319`: undecided; moved by column 334, column 335
-- `poseidon2.c320`: undecided; moved by column 335, column 336
-- `poseidon2.c321`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c319`: joint with poseidon2.c320; moved by column 334, column 335
+- `poseidon2.c320`: joint with poseidon2.c319; moved by column 335, column 336
+- `poseidon2.c321`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 337
-- `poseidon2.c322`: undecided; moved by column 337, column 338
-- `poseidon2.c323`: undecided; moved by column 338, column 339
-- `poseidon2.c324`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c322`: joint with poseidon2.c323; moved by column 337, column 338
+- `poseidon2.c323`: joint with poseidon2.c322; moved by column 338, column 339
+- `poseidon2.c324`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 340
-- `poseidon2.c325`: undecided; moved by column 340, column 341
-- `poseidon2.c326`: undecided; moved by column 341, column 342
-- `poseidon2.c327`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c325`: joint with poseidon2.c326; moved by column 340, column 341
+- `poseidon2.c326`: joint with poseidon2.c325; moved by column 341, column 342
+- `poseidon2.c327`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 343
-- `poseidon2.c328`: undecided; moved by column 343, column 344
-- `poseidon2.c329`: undecided; moved by column 344, column 345
-- `poseidon2.c330`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c328`: joint with poseidon2.c329; moved by column 343, column 344
+- `poseidon2.c329`: joint with poseidon2.c328; moved by column 344, column 345
+- `poseidon2.c330`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 346
-- `poseidon2.c331`: undecided; moved by column 346, column 347
-- `poseidon2.c332`: undecided; moved by column 347, column 348
-- `poseidon2.c333`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c331`: joint with poseidon2.c332; moved by column 346, column 347
+- `poseidon2.c332`: joint with poseidon2.c331; moved by column 347, column 348
+- `poseidon2.c333`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 349
-- `poseidon2.c334`: undecided; moved by column 349, column 350
-- `poseidon2.c335`: undecided; moved by column 350, column 351
-- `poseidon2.c336`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c334`: joint with poseidon2.c335; moved by column 349, column 350
+- `poseidon2.c335`: joint with poseidon2.c334; moved by column 350, column 351
+- `poseidon2.c336`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 352
-- `poseidon2.c337`: undecided; moved by column 352, column 353
-- `poseidon2.c338`: undecided; moved by column 353, column 354
-- `poseidon2.c339`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c337`: joint with poseidon2.c338; moved by column 352, column 353
+- `poseidon2.c338`: joint with poseidon2.c337; moved by column 353, column 354
+- `poseidon2.c339`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 355
-- `poseidon2.c340`: undecided; moved by column 355, column 356
-- `poseidon2.c341`: undecided; moved by column 356, column 357
-- `poseidon2.c342`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c340`: joint with poseidon2.c341; moved by column 355, column 356
+- `poseidon2.c341`: joint with poseidon2.c340; moved by column 356, column 357
+- `poseidon2.c342`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 358
-- `poseidon2.c343`: undecided; moved by column 358, column 359
-- `poseidon2.c344`: undecided; moved by column 359, column 360
-- `poseidon2.c345`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c343`: joint with poseidon2.c344; moved by column 358, column 359
+- `poseidon2.c344`: joint with poseidon2.c343; moved by column 359, column 360
+- `poseidon2.c345`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 361
-- `poseidon2.c346`: undecided; moved by column 361, column 362
-- `poseidon2.c347`: undecided; moved by column 362, column 363
-- `poseidon2.c348`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c346`: joint with poseidon2.c347; moved by column 361, column 362
+- `poseidon2.c347`: joint with poseidon2.c346; moved by column 362, column 363
+- `poseidon2.c348`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 364
-- `poseidon2.c349`: undecided; moved by column 364, column 365
-- `poseidon2.c350`: undecided; moved by column 365, column 366
-- `poseidon2.c351`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c349`: joint with poseidon2.c350; moved by column 364, column 365
+- `poseidon2.c350`: joint with poseidon2.c349; moved by column 365, column 366
+- `poseidon2.c351`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 367
-- `poseidon2.c352`: undecided; moved by column 367, column 368
-- `poseidon2.c353`: undecided; moved by column 368, column 369
-- `poseidon2.c354`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c352`: joint with poseidon2.c353; moved by column 367, column 368
+- `poseidon2.c353`: joint with poseidon2.c352; moved by column 368, column 369
+- `poseidon2.c354`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 370
-- `poseidon2.c355`: undecided; moved by column 370, column 371
-- `poseidon2.c356`: undecided; moved by column 371, column 372
-- `poseidon2.c357`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c355`: joint with poseidon2.c356; moved by column 370, column 371
+- `poseidon2.c356`: joint with poseidon2.c355; moved by column 371, column 372
+- `poseidon2.c357`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 373
-- `poseidon2.c358`: undecided; moved by column 373, column 374
-- `poseidon2.c359`: undecided; moved by column 374, column 375
-- `poseidon2.c360`: undecided; moved by column 0, column 283, column 285, column
+- `poseidon2.c358`: joint with poseidon2.c359; moved by column 373, column 374
+- `poseidon2.c359`: joint with poseidon2.c358; moved by column 374, column 375
+- `poseidon2.c360`: survived; moved by column 0, column 283, column 285, column
   286, column 288, column 289, column 291, column 292, column 294, column 295,
   column 297, column 298, column 300, column 301, column 303, column 304, column
   306, column 307, column 309, column 310, column 312, column 313, column 315,
   column 316, column 318, column 319, column 321, column 322, column 324, column
   325, column 327, column 328, column 330, column 376
-- `poseidon2.c361`: undecided; moved by column 376, column 377
-- `poseidon2.c362`: undecided; moved by column 377, column 378
-- `poseidon2.c363`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c361`: joint with poseidon2.c362; moved by column 376, column 377
+- `poseidon2.c362`: joint with poseidon2.c361; moved by column 377, column 378
+- `poseidon2.c363`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 379
-- `poseidon2.c364`: undecided; moved by column 379, column 380
-- `poseidon2.c365`: undecided; moved by column 380, column 381
-- `poseidon2.c366`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c364`: joint with poseidon2.c365; moved by column 379, column 380
+- `poseidon2.c365`: joint with poseidon2.c364; moved by column 380, column 381
+- `poseidon2.c366`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 382
-- `poseidon2.c367`: undecided; moved by column 382, column 383
-- `poseidon2.c368`: undecided; moved by column 383, column 384
-- `poseidon2.c369`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c367`: joint with poseidon2.c368; moved by column 382, column 383
+- `poseidon2.c368`: joint with poseidon2.c367; moved by column 383, column 384
+- `poseidon2.c369`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 385
-- `poseidon2.c370`: undecided; moved by column 385, column 386
-- `poseidon2.c371`: undecided; moved by column 386, column 387
-- `poseidon2.c372`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c370`: joint with poseidon2.c371; moved by column 385, column 386
+- `poseidon2.c371`: joint with poseidon2.c370; moved by column 386, column 387
+- `poseidon2.c372`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 388
-- `poseidon2.c373`: undecided; moved by column 388, column 389
-- `poseidon2.c374`: undecided; moved by column 389, column 390
-- `poseidon2.c375`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c373`: joint with poseidon2.c374; moved by column 388, column 389
+- `poseidon2.c374`: joint with poseidon2.c373; moved by column 389, column 390
+- `poseidon2.c375`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 391
-- `poseidon2.c376`: undecided; moved by column 391, column 392
-- `poseidon2.c377`: undecided; moved by column 392, column 393
-- `poseidon2.c378`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c376`: joint with poseidon2.c377; moved by column 391, column 392
+- `poseidon2.c377`: joint with poseidon2.c376; moved by column 392, column 393
+- `poseidon2.c378`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 394
-- `poseidon2.c379`: undecided; moved by column 394, column 395
-- `poseidon2.c380`: undecided; moved by column 395, column 396
-- `poseidon2.c381`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c379`: joint with poseidon2.c380; moved by column 394, column 395
+- `poseidon2.c380`: joint with poseidon2.c379; moved by column 395, column 396
+- `poseidon2.c381`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 397
-- `poseidon2.c382`: undecided; moved by column 397, column 398
-- `poseidon2.c383`: undecided; moved by column 398, column 399
-- `poseidon2.c384`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c382`: joint with poseidon2.c383; moved by column 397, column 398
+- `poseidon2.c383`: joint with poseidon2.c382; moved by column 398, column 399
+- `poseidon2.c384`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 400
-- `poseidon2.c385`: undecided; moved by column 400, column 401
-- `poseidon2.c386`: undecided; moved by column 401, column 402
-- `poseidon2.c387`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c385`: joint with poseidon2.c386; moved by column 400, column 401
+- `poseidon2.c386`: joint with poseidon2.c385; moved by column 401, column 402
+- `poseidon2.c387`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 403
-- `poseidon2.c388`: undecided; moved by column 403, column 404
-- `poseidon2.c389`: undecided; moved by column 404, column 405
-- `poseidon2.c390`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c388`: joint with poseidon2.c389; moved by column 403, column 404
+- `poseidon2.c389`: joint with poseidon2.c388; moved by column 404, column 405
+- `poseidon2.c390`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 406
-- `poseidon2.c391`: undecided; moved by column 406, column 407
-- `poseidon2.c392`: undecided; moved by column 407, column 408
-- `poseidon2.c393`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c391`: joint with poseidon2.c392; moved by column 406, column 407
+- `poseidon2.c392`: joint with poseidon2.c391; moved by column 407, column 408
+- `poseidon2.c393`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 409
-- `poseidon2.c394`: undecided; moved by column 409, column 410
-- `poseidon2.c395`: undecided; moved by column 410, column 411
-- `poseidon2.c396`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c394`: joint with poseidon2.c395; moved by column 409, column 410
+- `poseidon2.c395`: joint with poseidon2.c394; moved by column 410, column 411
+- `poseidon2.c396`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 412
-- `poseidon2.c397`: undecided; moved by column 412, column 413
-- `poseidon2.c398`: undecided; moved by column 413, column 414
-- `poseidon2.c399`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c397`: joint with poseidon2.c398; moved by column 412, column 413
+- `poseidon2.c398`: joint with poseidon2.c397; moved by column 413, column 414
+- `poseidon2.c399`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 415
-- `poseidon2.c400`: undecided; moved by column 415, column 416
-- `poseidon2.c401`: undecided; moved by column 416, column 417
-- `poseidon2.c402`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c400`: joint with poseidon2.c401; moved by column 415, column 416
+- `poseidon2.c401`: joint with poseidon2.c400; moved by column 416, column 417
+- `poseidon2.c402`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 418
-- `poseidon2.c403`: undecided; moved by column 418, column 419
-- `poseidon2.c404`: undecided; moved by column 419, column 420
-- `poseidon2.c405`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c403`: joint with poseidon2.c404; moved by column 418, column 419
+- `poseidon2.c404`: joint with poseidon2.c403; moved by column 419, column 420
+- `poseidon2.c405`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 421
-- `poseidon2.c406`: undecided; moved by column 421, column 422
-- `poseidon2.c407`: undecided; moved by column 422, column 423
-- `poseidon2.c408`: undecided; moved by column 0, column 331, column 333, column
+- `poseidon2.c406`: joint with poseidon2.c407; moved by column 421, column 422
+- `poseidon2.c407`: joint with poseidon2.c406; moved by column 422, column 423
+- `poseidon2.c408`: survived; moved by column 0, column 331, column 333, column
   334, column 336, column 337, column 339, column 340, column 342, column 343,
   column 345, column 346, column 348, column 349, column 351, column 352, column
   354, column 355, column 357, column 358, column 360, column 361, column 363,
   column 364, column 366, column 367, column 369, column 370, column 372, column
   373, column 375, column 376, column 378, column 424
-- `poseidon2.c409`: undecided; moved by column 424, column 425
-- `poseidon2.c410`: undecided; moved by column 425, column 426
-- `poseidon2.c411`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 427
-- `poseidon2.c412`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 428
-- `poseidon2.c413`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 429
-- `poseidon2.c414`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 430
-- `poseidon2.c415`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 431
-- `poseidon2.c416`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 432
-- `poseidon2.c417`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 433
-- `poseidon2.c418`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 434
-- `poseidon2.c419`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 435
-- `poseidon2.c420`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 436
-- `poseidon2.c421`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 437
-- `poseidon2.c422`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 438
-- `poseidon2.c423`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 439
-- `poseidon2.c424`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 440
-- `poseidon2.c425`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 441
-- `poseidon2.c426`: undecided; moved by column 379, column 381, column 382,
-  column 384, column 385, column 387, column 388, column 390, column 391, column
-  393, column 394, column 396, column 397, column 399, column 400, column 402,
-  column 403, column 405, column 406, column 408, column 409, column 411, column
-  412, column 414, column 415, column 417, column 418, column 420, column 421,
-  column 423, column 424, column 426, column 442
-- `poseidon2.c429`: undecided; moved by column 443
-- `poseidon2.l00.poseidon2`: undecided; moved by column 0, column 1, column 10,
+- `poseidon2.c409`: joint with poseidon2.c410; moved by column 424, column 425
+- `poseidon2.c410`: joint with poseidon2.c409; moved by column 425, column 426
+- `poseidon2.c429`: joint with poseidon2.l01.poseidon2.m,
+  poseidon2.l02.poseidon2.m; moved by column 443
+- `poseidon2.l00.poseidon2`: survived; moved by column 0, column 1, column 10,
   column 11, column 12, column 13, column 14, column 15, column 16, column 2,
   column 3, column 4, column 444, column 5, column 6, column 7, column 8, column
   9
-- `poseidon2.l00.poseidon2.m`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.m`: joint with poseidon2.l01.poseidon2.m,
+  poseidon2.l03.poseidon2_io.m; moved by column 0, column 1, column 10, column
+  11, column 12, column 13, column 14, column 15, column 16, column 2, column 3,
+  column 4, column 444, column 5, column 6, column 7, column 8, column 9
+- `poseidon2.l00.poseidon2.f00`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f00`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f01`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f01`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f02`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f02`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f03`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f03`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f04`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f04`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f05`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f05`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f06`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f06`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f07`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f07`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f08`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f08`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f09`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f09`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f10`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f10`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f11`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f11`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f12`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f12`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f13`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f13`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f14`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f14`: undecided; moved by column 0, column 1, column
+- `poseidon2.l00.poseidon2.f15`: survived; moved by column 0, column 1, column
   10, column 11, column 12, column 13, column 14, column 15, column 16, column
   2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
   column 9
-- `poseidon2.l00.poseidon2.f15`: undecided; moved by column 0, column 1, column
-  10, column 11, column 12, column 13, column 14, column 15, column 16, column
-  2, column 3, column 4, column 444, column 5, column 6, column 7, column 8,
-  column 9
-- `poseidon2.l01.poseidon2`: undecided; moved by column 0, column 427, column
+- `poseidon2.l01.poseidon2`: survived; moved by column 0, column 427, column
   443, column 444
-- `poseidon2.l01.poseidon2.m`: undecided; moved by column 0, column 427, column
+- `poseidon2.l01.poseidon2.m`: joint with poseidon2.c429,
+  poseidon2.l02.poseidon2.m; moved by column 0, column 427, column 443, column
+  444
+- `poseidon2.l01.poseidon2.f00`: survived; moved by column 0, column 427, column
   443, column 444
-- `poseidon2.l01.poseidon2.f00`: undecided; moved by column 0, column 427,
-  column 443, column 444
-- `poseidon2.l02.poseidon2`: undecided; moved by column 427, column 428, column
+- `poseidon2.l02.poseidon2`: survived; moved by column 427, column 428, column
   429, column 430, column 431, column 432, column 433, column 434, column 443
-- `poseidon2.l02.poseidon2.m`: undecided; moved by column 427, column 428,
+- `poseidon2.l02.poseidon2.m`: joint with poseidon2.c429,
+  poseidon2.l01.poseidon2.m; moved by column 427, column 428, column 429, column
+  430, column 431, column 432, column 433, column 434, column 443
+- `poseidon2.l02.poseidon2.f00`: survived; moved by column 427, column 428,
   column 429, column 430, column 431, column 432, column 433, column 434, column
   443
-- `poseidon2.l02.poseidon2.f00`: undecided; moved by column 427, column 428,
-  column 429, column 430, column 431, column 432, column 433, column 434, column
-  443
-- `poseidon2.l02.poseidon2.f01`: undecided; moved by column 427, column 428,
-  column 429, column 430, column 431, column 432, column 433, column 434, column
-  443
-- `poseidon2.l02.poseidon2.f02`: undecided; moved by column 427, column 428,
-  column 429, column 430, column 431, column 432, column 433, column 434, column
-  443
-- `poseidon2.l02.poseidon2.f03`: undecided; moved by column 427, column 428,
-  column 429, column 430, column 431, column 432, column 433, column 434, column
-  443
-- `poseidon2.l02.poseidon2.f04`: undecided; moved by column 427, column 428,
-  column 429, column 430, column 431, column 432, column 433, column 434, column
-  443
-- `poseidon2.l02.poseidon2.f05`: undecided; moved by column 427, column 428,
-  column 429, column 430, column 431, column 432, column 433, column 434, column
-  443
-- `poseidon2.l02.poseidon2.f06`: undecided; moved by column 427, column 428,
-  column 429, column 430, column 431, column 432, column 433, column 434, column
-  443
-- `poseidon2.l02.poseidon2.f07`: undecided; moved by column 427, column 428,
-  column 429, column 430, column 431, column 432, column 433, column 434, column
-  443
-- `poseidon2.l03.poseidon2_io.f00`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f01`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f02`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f03`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f04`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f05`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f06`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f07`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f08`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f09`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f10`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f11`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f12`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f13`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f14`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f15`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f16`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f17`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f18`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f19`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f20`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f21`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f22`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f23`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f24`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f25`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f26`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f27`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f28`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f29`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f30`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
-- `poseidon2.l03.poseidon2_io.f31`: undecided; moved by column 0, column 1,
-  column 10, column 11, column 12, column 13, column 14, column 15, column 16,
-  column 2, column 3, column 4, column 427, column 428, column 429, column 430,
-  column 431, column 432, column 433, column 434, column 435, column 436, column
-  437, column 438, column 439, column 440, column 441, column 442, column 444,
-  column 5, column 6, column 7, column 8, column 9
+- `poseidon2.l02.poseidon2.f01`: joint with poseidon2.c412,
+  poseidon2.l03.poseidon2_io.f17; moved by column 427, column 428, column 429,
+  column 430, column 431, column 432, column 433, column 434, column 443
+- `poseidon2.l02.poseidon2.f02`: joint with poseidon2.c413,
+  poseidon2.l03.poseidon2_io.f18; moved by column 427, column 428, column 429,
+  column 430, column 431, column 432, column 433, column 434, column 443
+- `poseidon2.l02.poseidon2.f03`: joint with poseidon2.c414,
+  poseidon2.l03.poseidon2_io.f19; moved by column 427, column 428, column 429,
+  column 430, column 431, column 432, column 433, column 434, column 443
+- `poseidon2.l02.poseidon2.f04`: joint with poseidon2.c415,
+  poseidon2.l03.poseidon2_io.f20; moved by column 427, column 428, column 429,
+  column 430, column 431, column 432, column 433, column 434, column 443
+- `poseidon2.l02.poseidon2.f05`: joint with poseidon2.c416,
+  poseidon2.l03.poseidon2_io.f21; moved by column 427, column 428, column 429,
+  column 430, column 431, column 432, column 433, column 434, column 443
+- `poseidon2.l02.poseidon2.f06`: joint with poseidon2.c417,
+  poseidon2.l03.poseidon2_io.f22; moved by column 427, column 428, column 429,
+  column 430, column 431, column 432, column 433, column 434, column 443
+- `poseidon2.l02.poseidon2.f07`: joint with poseidon2.c418,
+  poseidon2.l03.poseidon2_io.f23; moved by column 427, column 428, column 429,
+  column 430, column 431, column 432, column 433, column 434, column 443
 - `range_check_8_8.l00.range_check_8_8`: survived
-
-The 478 undecided rules are the ones to search again first, with a larger
-`--budget` than the 60 s of this run.
 
 ## Checks of the native verifiers
 
@@ -7539,14 +7121,14 @@ A native check is a line of Rust a verifier runs outside any AIR.
 `tools/mutate_native.py` removes one at a time in a copy of the repository and
 runs the tests that own it.
 
-Measured on x86-64, 4 cores, 16 GB; an arm64 Apple laptop for the checks
-measured on the sources of `f9077ef63` and for the three that read the stored
-recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
+Measured on x86-64, 4 cores, 16 GB; an arm64 Apple laptop, 12 cores, 64 GB, for
+the checks measured on the sources of `f9077ef63` and `fe80563b9` and for the
+three that read the stored recursion proof (`public_sum`, `global_sum`,
+`interaction_pow`):
 
 - sources of the commit `b8ad4f472`,
   `uv run tools/mutate_native.py --only REGEX --skip REGEX --shard i/n`: in 11
-  shards, 110 to 130 s per check; a check no shard had finished when the table
-  was written is listed as not run
+  shards, 110 to 130 s per check
 - sources of the commit `c0d399296`,
   `STARK_V_RECURSION_PROOF_CACHE_DIR="$PWD/target/mutation-native/proofs" uv run tools/mutate_native.py --only '^native\.recursive_proof' --features parallel --timeout 14400`:
   the checks of a recursion proof; the proof is made once and read back for each
@@ -7554,6 +7136,19 @@ recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
 - sources of the commit `f9077ef63`,
   `uv run tools/mutate_native.py --only REGEX`: the checks whose owner this
   commit adds or names
+- sources of the commit `fe80563b9`,
+  `uv run tools/mutate_native.py --only 'standalone_joint_pow|output.capacity'`:
+  on x86-64: the joint nonce check of the standalone entry point and the
+  capacity of the output buffer, with the owners the three commits before this
+  one give them
+- sources of the commit `fe80563b9`,
+  `uv run tools/mutate_native.py --only '^native\.recursive_proof\.stark$' --features parallel --timeout 14400`:
+  on the laptop: the check of the recursion STARK proof, with the owner this
+  commit adds, refused on its assertion in 91 s
+
+The 43 checks measured on the laptop meet an earlier outcome of the same check
+25 times, in the first table or on x86-64: the two outcomes are equal all 25
+times.
 
 | outcome       | meaning                                                                                                                                                     |
 | ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -7561,88 +7156,65 @@ recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
 | own assertion | every owner failed on its own assertion, which pins the error of this check: it shows which check refuses, not that a forgery would be accepted without it. |
 | other verdict | an owner passed, or failed outside its assertion.                                                                                                           |
 | survived      | owners are named and every test passed.                                                                                                                     |
-| not run       | no report holds the check.                                                                                                                                  |
 
-| verifier          | checks | caught | own assertion | other verdict | survived | not run |
-| ----------------- | -----: | -----: | ------------: | ------------: | -------: | ------: |
-| public            |     32 |     15 |            17 |             0 |        0 |       0 |
-| verifier          |     20 |      4 |             7 |             0 |        0 |       9 |
-| shape             |     32 |      3 |            17 |             5 |        1 |       6 |
-| security          |      5 |      0 |             2 |             1 |        0 |       2 |
-| poseidon2         |      6 |      0 |             5 |             0 |        1 |       0 |
-| continuation      |      9 |      2 |             7 |             0 |        0 |       0 |
-| root              |      9 |      0 |             9 |             0 |        0 |       0 |
-| root_execution    |      8 |      7 |             1 |             0 |        0 |       0 |
-| tree              |      3 |      0 |             3 |             0 |        0 |       0 |
-| recursive_proof   |     16 |      0 |            14 |             2 |        0 |       0 |
-| program           |     19 |      0 |             0 |             0 |        0 |      19 |
-| air (calibration) |     13 |      6 |             0 |             0 |        0 |       7 |
-| all               |    172 |     37 |            82 |             8 |        2 |      43 |
+| verifier          | checks | caught | own assertion | other verdict | survived |
+| ----------------- | -----: | -----: | ------------: | ------------: | -------: |
+| public            |     32 |     15 |            17 |             0 |        0 |
+| verifier          |     20 |      7 |            13 |             0 |        0 |
+| shape             |     32 |      3 |            21 |             7 |        1 |
+| security          |      5 |      0 |             3 |             2 |        0 |
+| poseidon2         |      6 |      0 |             6 |             0 |        0 |
+| continuation      |      9 |      2 |             7 |             0 |        0 |
+| root              |      9 |      0 |             9 |             0 |        0 |
+| root_execution    |      8 |      7 |             1 |             0 |        0 |
+| tree              |      3 |      0 |             3 |             0 |        0 |
+| recursive_proof   |     17 |      0 |            15 |             2 |        0 |
+| program           |     19 |     18 |             1 |             0 |        0 |
+| air (calibration) |     13 |     12 |             1 |             0 |        0 |
+| all               |    173 |     64 |            97 |            11 |        1 |
 
 - an earlier revision of the sources, based on the commit `a6fc9d724`; since
   then `public_checks.rs`, the file of these checks, changed only in where it
   takes the constant `WORD_BYTES` from: 32 checks (public)
-- sources of the commit `b8ad4f472`: 80 checks (verifier, shape, security,
+- sources of the commit `b8ad4f472`: 89 checks (verifier, shape, security,
   poseidon2, continuation, root, root_execution, tree, air (calibration))
-- sources of the commit `f9077ef63`: 8 checks (shape, recursive_proof)
+- sources of the commit `f9077ef63`: 40 checks (shape, security,
+  recursive_proof, program, air (calibration))
+- sources of the commit `fe80563b9`: 3 checks (poseidon2, recursive_proof,
+  program)
 - sources of the commit `c0d399296`: 9 checks (recursive_proof)
 
 ### Native checks that no test catches on an assertion
 
-- `native.verifier.clock.segment`: not run; owned by
-  `verifier::tests::clock_range_rejects::case_\d+_(?:segment_too_long)`
-- `native.verifier.clock.overflow`: not run; owned by
-  `verifier::tests::clock_range_rejects::case_\d+_(?:log_size_overflows)`
-- `native.verifier.terms.public`: not run; owned by
-  `verifier::tests::terms_outside_the_vm_tables_count::case_\d+_(?:public_terms)`
-- `native.verifier.terms.vm_tables`: not run; owned by
-  `verifier::tests::a_relation_with_as_many_terms_as_the_field_order_is_refused$|verifier::tests::a_tree_table_at_the_domain_limit_is_refused::`
-- `native.verifier.clock.call`: not run; owned by
-  `the_verifier_bounds_the_segment_clock`
-- `native.verifier.claim.component_sums`: not run; owned by
-  `a_claim_of_another_shape_is_refused::case_\d+_(?:non_canonical_component_sum)`
-- `native.verifier.claim.fixed_columns`: not run; owned by
-  `a_claim_of_another_shape_is_refused::case_\d+_(?:another_fixed_table_size)`
-- `native.verifier.vm_stark`: not run; owned by
-  `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:configuration|one_commitment_more|one_decommitment_missing|one_sampled_tree_missing|one_queried_tree_missing|one_composition_sample_missing|one_composition_query_missing|one_point_missing|two_coefficients|overstated_last_layer|non_canonical_sample|non_canonical_query|non_canonical_fri_value)$|an_opening_of_another_length_is_refused::`
-- `native.verifier.preprocessing_root`: not run; owned by
-  `test_verify_rejects_mismatched_preprocessing_commitment`
 - `native.shape.columns.tree_count`: other verdict; owned by
   `proof_shape::tests::committed_columns_match_the_components::case_\d+_(?:no_interaction_tree)`
-- `native.shape.fixed_columns`: not run; owned by
-  `a_claim_of_another_shape_is_refused::case_\d+_(?:another_fixed_table_size)`
 - `native.shape.count.sampled_trees`: other verdict; owned by
   `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_sampled_tree_missing)`
-- `native.shape.count.queried_trees`: not run; owned by
-  `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_queried_tree_missing)`
+- `native.shape.count.queried_trees`: other verdict; owned by
+  `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_queried_tree_missing)`;
+  noticed: without the check `proof_shape.rs` indexes past the end of the
+  queried trees (length 3, index 3), a panic instead of a refusal
 - `native.shape.count.decommitments`: other verdict; owned by
   `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_decommitment_missing)`
 - `native.shape.sampled_columns`: other verdict; owned by
   `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_composition_sample_missing)`
 - `native.shape.queried_columns`: other verdict; owned by
   `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:one_composition_query_missing|a_query_column_in_an_empty_tree)`
-- `native.shape.empty_tree_witness`: not run; owned by
-  `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:a_witness_for_an_empty_tree)`
-- `native.shape.fri.last_layer_length`: not run; owned by
-  `a_stark_proof_of_another_shape_is_refused::case_\d+_(?:overstated_last_layer)`
 - `native.shape.pow`: survived; owned by
   `a_stark_nonce_without_work_is_refused`; STWO's own verification repeats the
   check, with the same error
-- `native.shape.queried_values.count`: not run; owned by
-  `an_opening_of_another_length_is_refused::case_\d+_(?:one_query_value_missing|one_query_value_more)`
-- `native.shape.canonical_hashes.tree_witness`: not run; owned by
-  `poseidon2_precompile::tests::a_hash_with_a_non_canonical_word_is_refused::case_\d+_(?:tree_witness)`
-- `native.security.log_blowup`: not run; owned by
-  `tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)`
-- `native.security.fold_step`: not run; owned by
-  `tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)`
+- `native.shape.queried_values.count`: other verdict; owned by
+  `an_opening_of_another_length_is_refused::case_\d+_(?:one_query_value_missing|one_query_value_more)`;
+  noticed by both cases, by a panic instead of a refusal: with one value missing
+  `proof_shape.rs` indexes past the end, with one value more an assertion of
+  STWO's Merkle verifier fails (4 against 3)
+- `native.security.fold_step`: other verdict; owned by
+  `tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)`;
+  one owner passed: `test_secure_pcs_config_matches_expected_parameters` fails
+  on its assertion (1 against 4), `test_secure_pcs_config_security_bits` passes
+  with the changed fold step
 - `native.security.last_layer`: other verdict; owned by
   `tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)`
-- `native.poseidon2.standalone_joint_pow`: survived; owned by
-  `precompile::tests::test_(?:hash_)?binding_rejects_invalid_joint_interaction_pow`;
-  its two tests only ask for any error, and a changed nonce also breaks the
-  transcript that follows. This is the standalone entry point: the check of the
-  segment verifier, `native.verifier.joint_pow`, is noticed
 - `native.recursive_proof.canonical_hashes`: other verdict; owned by
   `preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\d+_(?:hash_words)`
 - `native.recursive_proof.interaction_pow`: other verdict; owned by
@@ -7650,55 +7222,9 @@ recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
   noticed: without the check of the verifier the channel still stops the nonce,
   by a panic (`InvalidProofOfWork`) instead of a refusal. The check is what
   makes it an error and not a panic
-- `native.program.late_input`: not run; owned by
-  `a_partial_execution_is_rejected::case_\d+_(?:late_input)`
-- `native.program.early_output`: not run; owned by
-  `a_partial_execution_is_rejected::case_\d+_(?:early_output)`
-- `native.program.output.call`: not run; owned by
-  `a_partial_execution_is_rejected::case_\d+_(?:missing_last)`
-- `native.program.halted`: not run; owned by
-  `a_run_stopped_before_the_flag_store_is_rejected$|a_final_pc_that_can_move_is_not_halted::`
-- `native.program.entry.program_root`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:program_root|missing_program_root)`
-- `native.program.entry.initial_memory`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:initial_memory|missing_initial_memory)`
-- `native.program.entry.initial_pc`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:initial_pc)`
-- `native.program.entry.registers`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:zero_register|register)`
-- `native.program.entry.journal`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:journal)`
-- `native.program.input.address`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:input_address)`
-- `native.program.input.length_word`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:no_length_word)`
-- `native.program.input.canonical`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:input_length|extra_input_word|input_tail|length_word)`
-- `native.program.input.capacity`: not run; owned by
-  `a_changed_entry_field_is_rejected::case_\d+_(?:input_beyond_buffer)`
-- `native.program.output.length_address`: not run; owned by
-  `a_changed_output_field_is_rejected::case_\d+_(?:length_address)`
-- `native.program.output.data_address`: not run; owned by
-  `a_changed_output_field_is_rejected::case_\d+_(?:data_address)`
-- `native.program.output.capacity`: not run; owned by
-  `a_changed_output_field_is_rejected::case_\d+_(?:length_beyond_buffer)`
-- `native.program.output.length_word_address`: not run; owned by
-  `a_changed_output_field_is_rejected::case_\d+_(?:length_word_address)`
-- `native.program.output.length_word_value`: not run; owned by
-  `a_changed_output_field_is_rejected::case_\d+_(?:length|length_word)`
-- `native.program.output.data_words`: not run; owned by
-  `a_changed_output_field_is_rejected::case_\d+_(?:missing_data_word|repeated_data_word|data_word_address)`
-- `air.commit.selector_clock_gap`: not run; owned by
-  `test_full_proof_rejects_a_commit_selector_linked_to_itself`
-- `air.program.instruction_boundary`: not run; owned by
-  `test_full_proof_rejects_a_program_row_between_two_instructions`
-- `air.memory.role_enables`: not run; owned by
-  `test_full_proof_rejects_(?:a_final_word_consumed_by_a_disabled_row|a_second_word_under_a_public_input_word_closed_by_a_disabled_row)`
-- `air.memory.public_word_leaf_0`: not run; owned by
-  `test_full_proof_rejects_a_nonzero_leaf_under_a_public_(?:output|input)_word`
-- `air.clock_update.start_high_bound`: not run; owned by
-  `test_full_proof_rejects_a_register_read_closed_by_wrapping_clock_gaps`
-- `air.base_alu_imm.rs1_clock_gap`: not run; owned by
-  `test_full_proof_rejects_a_register_read_linked_to_itself`
-- `air.load_store.source_clock_gap`: not run; owned by
-  `test_full_proof_rejects_a_load_linked_to_itself`
+
+### Notes on native checks that a test notices
+
+- `air.memory.role_enables`: own assertion; of its two forged proofs the
+  verifier accepts one without the rule; the other is still refused, by lookups
+  that do not cancel

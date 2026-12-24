@@ -134,6 +134,218 @@ def merged(vm, tmp_path: Path) -> dict:
     return json.loads(vm.results.read_text())
 
 
+def longer(
+    vm,
+    tmp_path: Path,
+    cut: list[str],
+    shards: int = 1,
+    guests: str = "sub",
+    first: tuple[str, ...] = ("sub",),
+    other: tuple[str, ...] = ("add",),
+) -> dict:
+    """The stored results of the two reports and of shard 0 of a longer search of
+    `add`, which finished the guest `sub`. The first report that cut `add` did the
+    guests `first`; the one that cut nothing did the guests `other`."""
+    paths = []
+    for index, report in enumerate(REPORTS):
+        done = list(first if "add" in report["cut"] else other)
+        paths.append(tmp_path / f"night-{index}of2.json")
+        paths[-1].write_text(json.dumps(report | {"done": done}))
+    found = {"sub.c000": record("caught")}
+    again = {
+        "done": ["sub"],
+        "attacked": ["add"],
+        "cut": cut,
+        "ledger": {"rules": found},
+    }
+    path = tmp_path / f"long-0of{shards}.json"
+    path.write_text(json.dumps(again))
+    mutate.merge(vm, paths, [path], guests)
+    return json.loads(vm.results.read_text())
+
+
+def test_a_longer_search_that_ended_lifts_the_time_limit_of_the_first(vm, tmp_path):
+    assert longer(vm, tmp_path, [])["rules"]["add.c001"]["status"] == "joint"
+
+
+def test_a_longer_search_that_was_cut_leaves_the_rule_undecided(vm, tmp_path):
+    assert longer(vm, tmp_path, ["add"])["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_longer_search_keeps_the_forgeries_of_the_first(vm, tmp_path):
+    assert longer(vm, tmp_path, [])["rules"]["add.c000"]["status"] == "caught"
+
+
+def test_a_longer_search_that_ended_takes_its_component_off_the_cut_list(vm, tmp_path):
+    assert longer(vm, tmp_path, [])["cut"] == []
+
+
+def test_a_longer_search_with_a_shard_missing_lifts_no_time_limit(vm, tmp_path):
+    results = longer(vm, tmp_path, [], shards=2)
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_longer_search_with_a_shard_missing_still_adds_its_forgeries(vm, tmp_path):
+    results = longer(vm, tmp_path, [], shards=2)
+    assert results["rules"]["sub.c000"]["status"] == "caught"
+
+
+def test_a_longer_search_without_a_guest_of_the_cut_report_lifts_nothing(vm, tmp_path):
+    results = longer(vm, tmp_path, [], first=("sub", "h"))
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_first_report_that_cut_nothing_asks_for_none_of_its_guests(vm, tmp_path):
+    results = longer(vm, tmp_path, [], other=("add", "long_run"))
+    assert results["rules"]["add.c001"]["status"] == "joint"
+
+
+def test_a_longer_shard_that_left_a_guest_lifts_no_time_limit(vm, tmp_path):
+    results = longer(vm, tmp_path, [], guests="sub,h")
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_longer_search_without_its_guests_lifts_no_time_limit(vm, tmp_path):
+    results = longer(vm, tmp_path, [], guests="")
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_the_reason_names_the_shard_of_a_longer_search_that_is_missing(vm, tmp_path):
+    longer(vm, tmp_path, [], shards=2)
+    reason = mutate.partial(vm, [tmp_path / "long-0of2.json"], "sub")
+    assert reason == "shard 1 of 2 is missing"
+
+
+def test_the_reason_names_the_guests_a_longer_shard_left(vm, tmp_path):
+    longer(vm, tmp_path, [])
+    reason = mutate.partial(vm, [tmp_path / "long-0of1.json"], "sub,h")
+    assert reason == "shard 0 of 1 lacks h"
+
+
+def run_again(
+    tmp_path: Path,
+    name: str,
+    cut: list[str],
+    done: tuple[str, ...] = ("sub",),
+    found: dict | None = None,
+) -> Path:
+    """Shard 0 of 1 of the longer run `name`, which searched `add` on `done`."""
+    path = tmp_path / f"{name}-0of1.json"
+    ledger = {"rules": found or {}}
+    report = {"done": list(done), "attacked": ["add"], "cut": cut, "ledger": ledger}
+    path.write_text(json.dumps(report))
+    return path
+
+
+def two_runs(vm, tmp_path: Path, long: Path, more: Path) -> dict:
+    """The stored results of the two reports and of two longer runs, `long` first,
+    with `sub` as the guest of a run."""
+    paths = []
+    for index, report in enumerate(REPORTS):
+        paths.append(tmp_path / f"night-{index}of2.json")
+        paths[-1].write_text(json.dumps(report))
+    mutate.merge(vm, paths, [long, more], "sub")
+    return json.loads(vm.results.read_text())
+
+
+def test_of_two_longer_runs_the_later_one_lifts_the_time_limit(vm, tmp_path):
+    long = run_again(tmp_path, "long", ["add"])
+    results = two_runs(vm, tmp_path, long, run_again(tmp_path, "more", []))
+    assert results["rules"]["add.c001"]["status"] == "joint"
+
+
+def test_of_two_longer_runs_the_later_one_keeps_the_time_limit(vm, tmp_path):
+    long = run_again(tmp_path, "long", [])
+    results = two_runs(vm, tmp_path, long, run_again(tmp_path, "more", ["add"]))
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_longer_run_on_other_guests_lifts_no_time_limit(vm, tmp_path):
+    long = run_again(tmp_path, "long", ["add"])
+    more = run_again(tmp_path, "more", [], done=("mul",))
+    results = two_runs(vm, tmp_path, long, more)
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_longer_run_on_other_guests_leaves_the_verdict_of_a_whole_one(vm, tmp_path):
+    long = run_again(tmp_path, "long", [])
+    more = run_again(tmp_path, "more", [], done=("mul",))
+    results = two_runs(vm, tmp_path, long, more)
+    assert results["rules"]["add.c001"]["status"] == "joint"
+
+
+def test_a_longer_run_on_other_guests_adds_its_forgeries(vm, tmp_path):
+    long = run_again(tmp_path, "long", [])
+    found = {"sub.c000": record("caught")}
+    more = run_again(tmp_path, "more", [], done=("mul",), found=found)
+    results = two_runs(vm, tmp_path, long, more)
+    assert results["rules"]["sub.c000"]["status"] == "caught"
+
+
+@pytest.fixture
+def recursion(vm):
+    """The recursion machine over the rule list, in the same empty directory."""
+    machine = mutate.MACHINES["recursion"]
+    machine.rules.write_text(vm.rules.read_text())
+    return machine
+
+
+def units(recursion, tmp_path: Path, done: list[str], cut: list[str]) -> dict:
+    """The stored results of a recursion report that cut `add` on two units and
+    of a longer one that ended the pieces `done`."""
+    found = {"add.c001": record("joint", "add.c000")}
+    first = {
+        "done": ["leaf/add", "pair/add", "leaf/sub"],
+        "attacked": ["add", "sub"],
+        "cut": ["add"],
+        "ledger": {"rules": found},
+    }
+    again = {"done": done, "attacked": ["add"], "cut": cut, "ledger": {"rules": {}}}
+    (tmp_path / "first.json").write_text(json.dumps(first))
+    (tmp_path / "again.json").write_text(json.dumps(again))
+    mutate.merge(recursion, [tmp_path / "first.json"], [tmp_path / "again.json"])
+    return json.loads(recursion.results.read_text())
+
+
+def test_a_longer_recursion_search_of_the_same_units_lifts_the_limit(
+    recursion, tmp_path
+):
+    results = units(recursion, tmp_path, ["leaf/add", "pair/add"], [])
+    assert results["rules"]["add.c001"]["status"] == "joint"
+
+
+def test_a_longer_recursion_search_that_left_a_unit_lifts_nothing(recursion, tmp_path):
+    results = units(recursion, tmp_path, ["leaf/add", "pair/sub"], [])
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_longer_recursion_search_that_was_cut_lifts_nothing(recursion, tmp_path):
+    results = units(recursion, tmp_path, ["leaf/add", "pair/add"], ["add"])
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_a_cut_on_another_unit_outlasts_a_longer_search_that_left_it(
+    recursion, tmp_path
+):
+    paths = []
+    for name, done, cut in (
+        ("first", "leaf/add", ["add"]),
+        ("second", "pair/add", ["add"]),
+        ("third", "leaf/add", []),
+    ):
+        found = {"add.c001": record("joint", "add.c000")}
+        report = {"done": [done], "attacked": ["add"], "cut": cut}
+        paths.append(tmp_path / f"{name}.json")
+        paths[-1].write_text(json.dumps(report | {"ledger": {"rules": found}}))
+    mutate.merge(recursion, paths[:1], paths[1:])
+    results = json.loads(recursion.results.read_text())
+    assert results["rules"]["add.c001"]["status"] == "undecided"
+
+
+def test_without_a_longer_search_the_time_limit_stands(merged):
+    assert merged["rules"]["add.c001"]["status"] == "undecided"
+
+
 @pytest.mark.parametrize(
     ("text", "expected"),
     [("0-3/8", ([0, 1, 2, 3], 8)), ("2/4", ([2], 4)), ("0/1", ([0], 1))],
@@ -161,8 +373,14 @@ def test_the_joint_verdict_with_fewer_rules_wins():
     assert fewer["with"] == ["x"]
 
 
-def test_the_forgery_that_keeps_the_public_values_wins():
-    kept = mutate.better(record("caught", restated=True), record("caught"))
+def test_the_forgery_of_a_false_claim_wins_over_the_honest_public_values():
+    shown = mutate.better(record("caught", restated=True), record("caught"))
+    assert shown["evidence"]["claim"] == "false"
+
+
+def test_the_forgery_that_keeps_the_public_values_wins_over_another_claim():
+    other = record("caught", restated=True, claim="other")
+    kept = mutate.better(other, record("caught"))
     assert kept["evidence"]["restated"] is False
 
 
@@ -306,7 +524,12 @@ def test_without_native_results_no_removed_air_rule_ran():
 
 
 def test_the_table_counts_the_removed_air_rules_that_ran(native_table):
-    assert "real proof: 1 of 1 ran." in native_table
+    assert "real proof: 1 of 1 ran, 0 caught." in native_table
+
+
+def test_the_removed_air_rules_that_a_real_proof_caught_are_counted():
+    native = {"air.a": {"outcome": "caught"}, "air.b": {"outcome": "own assertion"}}
+    assert mutate.calibrated(native) == "2 of 2 ran, 1 caught"
 
 
 def test_the_table_does_not_name_the_unbound_columns(merged, tmp_path: Path):
@@ -334,6 +557,11 @@ def test_the_table_says_how_the_results_were_measured(vm, tmp_path: Path):
     mutate.merge(vm, [path])
     lines = (tmp_path / "table.md").read_text().splitlines()
     assert "- sources of the commit `test: a probe`, `cargo test`: ok in 3 s" in lines
+
+
+def test_the_table_repeats_a_remark_of_the_measurement_file():
+    measured = {"hardware": "4 cores", "runs": [], "remarks": ["Two runs agree."]}
+    assert mutate.runs(measured)[-2:] == ["", "Two runs agree."]
 
 
 @pytest.fixture
@@ -621,7 +849,7 @@ def test_the_table_counts_the_calibration_rules_apart(native_table):
 
 
 def test_the_table_names_the_commit_an_outcome_was_measured_at(native_table):
-    line = "- sources of the commit `abc123`: 1 checks (air (calibration))"
+    line = "- sources of the commit `abc123`: 1 check (air (calibration))"
     assert line in native_table
 
 

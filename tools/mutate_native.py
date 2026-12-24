@@ -163,6 +163,9 @@ FORGED = (
 EMPTY_PROOF = (
     "recursive_proof::tests::empty_proof_binds_every_public_claim_and_stark_region"
 )
+OPENED_VALUE = (
+    "recursive_proof::tests::an_opened_value_outside_its_commitment_is_refused"
+)
 SUITES = {
     "public": Suite("prover", ("--lib",), ("public_checks::tests::",)),
     "verifier": Suite("prover", ("--lib",), ("verifier::tests::",)),
@@ -194,6 +197,8 @@ SUITES = {
     "recursive_proof": Suite(
         "recursion", ("--lib",), (EMPTY_PROOF,), threads=1, broken=r"left: \[false"
     ),
+    # Reads the same stored proof.
+    "recursive_opening": Suite("recursion", ("--lib",), (OPENED_VALUE,), threads=1),
     # The claims compared before the transcript: no proof is made.
     "recursive_claims": Suite("recursion", ("--lib",), ("preprocessing_tests::",)),
     "air_trees": Suite(
@@ -1271,6 +1276,16 @@ def recursive_proof() -> Iterator[Mutation]:
         case(claims, "protocol_of_the_statement"),
         "recursive_claims",
     )
+    refused = """    .map_err(|error| match error {
+        VerificationError::Shape(error) => RecursionProofError::Shape(error),
+        error => RecursionProofError::Stwo(error.to_string()),
+    })?;"""
+    yield Mutation(
+        "native.recursive_proof.stark",
+        (Edit(RECURSIVE, refused, "    .ok();", scope),),
+        f"{OPENED_VALUE}$",
+        "recursive_opening",
+    )
 
 
 def program() -> Iterator[Mutation]:
@@ -1373,7 +1388,7 @@ def program() -> Iterator[Mutation]:
         (
             "output.capacity",
             holds("io.output_len <= capacity"),
-            case(output, "length_beyond_buffer"),
+            case("an_output_fits_in_its_buffer", "one_word_more"),
         ),
         (
             "output.length_word_address",

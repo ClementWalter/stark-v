@@ -5,6 +5,7 @@ use prover::e2e::{ensure_guest_built, guest_bin_dir, without_halt_flag_store};
 use prover::program_binding::{
     HaltState, ProgramBindingError, check_entry, check_execution, check_halt, check_output,
 };
+use prover::public_data::OutputWord;
 use rstest::{fixture, rstest};
 use runner::{ProgramCommitment, RunResult, run_segments_with_input, run_with_input};
 
@@ -107,6 +108,34 @@ fn a_changed_output_field_is_rejected(
     let (program, mut data) = honest;
     change(&mut data);
     assert_eq!(check_output(&program, &data.io_entries), Err(expected));
+}
+
+/// The words and the length agree, so the size of the buffer alone decides.
+#[rstest]
+#[case::full(0, Ok(()))]
+#[case::one_word_more(air::WORD_BYTES, Err(ProgramBindingError::OutputShape))]
+fn an_output_fits_in_its_buffer(
+    honest: (ProgramCommitment, PublicData),
+    #[case] excess: u32,
+    #[case] expected: Result<(), ProgramBindingError>,
+) {
+    let (program, mut data) = honest;
+    let start = program.io.output_data_addr;
+    let end = program.io.output_end_addr + excess;
+    let io = &mut data.io_entries;
+    io.output_len = end - start;
+    io.output_words.truncate(1);
+    io.output_words[0].value = io.output_len;
+    io.output_words.extend(
+        (start..end)
+            .step_by(air::WORD_BYTES as usize)
+            .map(|addr| OutputWord {
+                addr,
+                value: 0,
+                clock: 0,
+            }),
+    );
+    assert_eq!(check_output(&program, io), expected);
 }
 
 #[test]
