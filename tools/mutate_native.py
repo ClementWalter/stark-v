@@ -1373,7 +1373,7 @@ def program() -> Iterator[Mutation]:
         (
             "output.capacity",
             holds("io.output_len <= capacity"),
-            case(output, "length_beyond_buffer"),
+            case("an_output_fits_in_its_buffer", "one_word_more"),
         ),
         (
             "output.length_word_address",
