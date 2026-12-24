@@ -630,15 +630,15 @@ proof bytes only within one version and AIR. Unless marked M2 Max, the December
 runs used x86-64 Linux VMs with four cores and 16 GB of RAM. The Apple M2 Max
 had 12 cores and 64 GB of RAM.
 
-- `[active] DSL-007` Derive the VM and recursion profiles, witness rows,
-  statement terms and schedules from their declarations. Exercise a new column,
-  constraint and lookup field through both proof paths and a binary root.
+- `[done] DSL-007` Derive the VM and recursion profiles, witness rows, statement
+  terms and schedules from their declarations. Exercise a new column, constraint
+  and lookup field through both proof paths and a binary root.
   [The inventory](dsl-full-prover-path.md) names the remaining independently
   implemented checks.
 - `[done] MEM-001` Fit a segment root on a 16 GB worker and a padded
   three-segment root below 24 GiB. Compare proof bytes at fixed protocol.
-- `[pending] COV-001` Account for the individual rules of both rosters and
-  native verifiers. Record which rules lack an independent test.
+- `[active] COV-001` Account for the individual rules of both rosters and native
+  verifiers. Record which rules lack an independent test.
 - `[done] REL-002` Run the `recursive_proof` tests and verify real roots with
   one, two and three segments. Record the revision of each run.
 
@@ -2451,16 +2451,17 @@ passed at `59e62798` and `968bbed2b`. The latter revision also passed
   passed all 17 tests, including both encoded step tags and the pinned digests.
   `cargo test --release --doc -p stwo-macros` passed the registry mismatch
   compile-fail example and ignored one example. The subsequent hook run stopped
-  because the worker lacked Trunk. The M2 Max run on `927e3f70` with the early
-  propagation driver used `uv run tools/air_propagation.py export`, then the
-  logged `benchmark` command in the exported tree. This run predates width
-  inference and also updated the numeric imports. Both DSL extensions were
-  present. The parallel release build verified the two-segment `mulhu_alias`
-  root. Proving took 75.2 s, peak RSS was 12.78 GiB and the 3,478,340-byte proof
-  had SHA-256
-  `3c2ff72306e4a7d6d35fac896ed61e1a048adc894bae59beddd2805d002d7206`. Changing
-  the AIR changes the protocol, so this run is separate from the fixed protocol
-  comparisons below.
+  because the worker lacked Trunk.
+
+The M2 Max run on `927e3f70` with the early propagation driver used
+`uv run tools/air_propagation.py export`, then the logged `benchmark` command in
+the exported tree. This run predates width inference and also updated the
+numeric imports. Both DSL extensions were present. The parallel release build
+verified the two-segment `mulhu_alias` root. Proving took 75.2 s, peak RSS was
+12.78 GiB and the 3,478,340-byte proof had SHA-256
+`3c2ff72306e4a7d6d35fac896ed61e1a048adc894bae59beddd2805d002d7206`. Changing the
+AIR changes the protocol, so this run is separate from the fixed protocol
+comparisons below.
 
 On x86-64 at `9ca287dd` with the propagation driver and a separate verifier
 example, the native verifier accepted the matching proof from the modified
@@ -2563,7 +2564,20 @@ The coverage driver generates the two inventories from the AIRs.
 `the_committed_list_holds_every_rule_of_the_airs` checks the inventory against
 the declarations. Native verifier checks have a separate inventory.
 
-The final coverage table is pending.
+The [coverage report](mutation-results.md) records the commands, outcomes and
+separate native checks. The inventories and per-rule results are in
+[`tools/mutation`](../tools/mutation). Both AIR runs used the sources at
+`b8ad4f472` on x86-64. The all-rules rows include the constraints.
+
+| Scope                 | Listed | Time limit reached | Search completed without an example |
+| --------------------- | -----: | -----------------: | ----------------------------------: |
+| VM constraints        |    998 |                420 |                                  26 |
+| VM all rules          |  2,388 |                753 |                                 152 |
+| Recursion constraints |  1,176 |                345 |                                  20 |
+| Recursion all rules   |  3,551 |                478 |                                 665 |
+
+Both groups in the last two columns remain unresolved. Neither outcome
+establishes redundancy or a defect.
 
 ### `REL-002` — 2026-12-24
 
@@ -2627,13 +2641,21 @@ The source at `7008363f` before the local variable rename in `48c7673a` passed
 `cargo nextest run --release --workspace --profile ci --no-fail-fast`. This run
 covered the opcode and image changes before the version bump.
 
+On the same version 1 code with the preprocessing tests in `a866ede09`,
+`cargo nextest run --release -p recursion --lib --no-fail-fast -E 'test(a_proof_over_other_fixed_columns) | test(preprocessing_tests::) | test(recursion_root_tests::) | test(every_binary_fold_boundary) | test(segment_lanes_absorb_the_trusted_preprocessed_root) | test(check_recursion_root) | test(the_adapter_)'`
+passed all 35 tests. The negative control failed four tests, including
+`a_proof_over_other_fixed_columns_is_refused` and three cases of
+`every_binary_fold_boundary_rejects_substitution`. In `c0d399296` the
+fixed-column test is the `fixed_columns` case of
+`a_claim_is_refused_by_the_check_it_breaks`.
+
 #### At the release commit, protocol version 2
 
-The parent code tree is `b8ad4f472`. Runs listed under that commit used the same
-code and test configuration with documentation and workflow comments added.
-Revision `44fefa53` differs from the parent only in the nextest configuration.
-The configuration in `b8ad4f472` with earlier comments exercised the expanded CI
-selection with
+The measured code tree is `b8ad4f472`. Runs listed under that commit used the
+same code and test configuration with documentation and workflow comments added.
+Revision `44fefa53` differs from the measured code tree only in the nextest
+configuration. The configuration in `b8ad4f472` with earlier comments exercised
+the expanded CI selection with
 `cargo nextest run --release -p recursion --lib --profile ci -E 'test(root::tests::) | test(tree::tests::)'`.
 All 17 selected tests passed.
 
@@ -2643,47 +2665,56 @@ and
 `cargo clippy --release -p recursion -p prover --all-targets --features parallel --locked -- --no-deps -D warnings`.
 
 The partitions used the workspace command in DSL-007. Times are from nextest.
-With the new CI filter the parent code tree passed all 40 tests selected by
+With the new CI filter the measured code tree passed all 40 tests selected by
 `cargo nextest run --release --workspace --profile ci --no-fail-fast -E 'test(tree::tests::) | test(root::tests::) | test(air_content_tests::) | test(profile::tests::) | test(preprocessing_tests::)'`,
 then passed `prek run --all-files --verbose`. The doctest command was
 `cargo test --release --doc --workspace`.
+
+With the coverage campaigns added, the workspace command passed all 2,363
+selected tests at `b016fea2a` in three partitions of 811, 787 and 765 tests on
+x86-64. Both Clippy commands, `prek run --all-files --verbose` and the doctests
+passed on the same code. `f9077ef63` adds three tests to
+`crates/prover/tests/proof_shape.rs`.
+`cargo nextest run --release -p prover --test proof_shape` passed all 38 tests
+there. The full CI selection was not repeated at `f9077ef63`.
 
 The propagation commands use
 `uv run tools/air_propagation.py MODE --stage STAGE` with `vm` or `recursion`
 and the stage names in the table. The `column` and `tuple` stages require
 rejection of inconsistent values. The shared baseline and each `variant` run
 compare composition with STWO, replay a `commit_once` proof through the native
-verifier and check the universal leaf constraints.
+verifier and check the universal leaf constraints. Both modes use the same
+baseline, run with `uv run tools/air_propagation.py vm --stage baseline`.
 
 On the M2 Max the roots used the MEM-001 commands and inputs. The combined
 extension used the exported tree and the R2 input. Root measurements give wall
 time, proving time and peak RSS in that order. Each root verified.
 
-| Check                                   | Commit and hardware                   | Result                                                                                                                  | Root SHA-256                                                       |
-| --------------------------------------- | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| CI partition 1/2                        | `44fefa53` x86-64                     | 1,159 passed in 1,044.233 s                                                                                             |                                                                    |
-| CI partition 2/2                        | `44fefa53` x86-64                     | 1,129 passed in 656.419 s                                                                                               |                                                                    |
-| All hooks                               | `b8ad4f472` x86-64                    | Passed                                                                                                                  |                                                                    |
-| Clippy                                  | `44fefa53` x86-64                     | Passed both commands                                                                                                    |                                                                    |
-| Doctests                                | `b8ad4f472` x86-64                    | Passed                                                                                                                  |                                                                    |
-| R1                                      | `b8ad4f472` M2 Max                    | 34 s, 24.6 s, 11.80 GiB                                                                                                 | `a5217becb655724f0331f3d7bedfa5e25a0ae6adbc632bac825a109beef38809` |
-| R2                                      | `b8ad4f472` M2 Max                    | 86 s, 76.8 s, 12.81 GiB                                                                                                 | `185b73a14e9693007978b0c51c17557f6e8a85b0751f54d01175e11322b84384` |
-| R3                                      | `b8ad4f472` M2 Max                    | 174 s, 165.5 s, 12.82 GiB                                                                                               | `8a98f8f9d4cadeaf4b5336b7c1e8d2fa924509e4d9b94ff673392825470e0d2a` |
-| Segment leaf tests                      | `b8ad4f472` M2 Max                    | 48 passed in 127 s, 8.97 GiB                                                                                            |                                                                    |
-| Recursive proof tests                   | `b8ad4f472` M2 Max                    | 18 passed                                                                                                               |                                                                    |
-| Root and tree tests                     | `b8ad4f472` M2 Max                    | 9 root and 13 tree tests passed, including all five ignored cases                                                       |                                                                    |
-| Shared VM and recursion baseline        | `44fefa53` x86-64, `b8ad4f472` M2 Max | Composition passed in CI and both leaf tests passed in the full leaf module. Standalone `--stage baseline` `[pending]`. |                                                                    |
-| VM dimensions                           | `44fefa53` x86-64                     | Columns 968 to 969, constraints 772 to 773, width 5 to 6. Protocol ID changed.                                          |                                                                    |
-| VM variant                              | `44fefa53` x86-64                     | All three tests passed                                                                                                  |                                                                    |
-| VM column                               | `44fefa53` x86-64                     | Prover rejected the inconsistent column                                                                                 |                                                                    |
-| VM tuple                                | `44fefa53` x86-64                     | Segment adapter rejected the inconsistent tuple                                                                         |                                                                    |
-| Recursion dimensions                    | `44fefa53` x86-64                     | Columns 1,047 to 1,048, constraints 1,320 to 1,321, width 5 to 6. Protocol ID changed.                                  |                                                                    |
-| Recursion variant                       | `44fefa53` x86-64                     | All three tests passed                                                                                                  |                                                                    |
-| Recursion column                        | `44fefa53` x86-64                     | Leaf constraint rejected the inconsistent column                                                                        |                                                                    |
-| Recursion tuple                         | `44fefa53` x86-64                     | Global lookup sum was nonzero as expected                                                                               |                                                                    |
-| Combined DSL extensions and binary root | `b8ad4f472` M2 Max                    | 84 s, 74.6 s, 12.75 GiB                                                                                                 | `ef513c17777da6c1f58b6af5de4141b6897b3f6fab3fb1e1fdaf6542bfc4b3d7` |
+| Check                                   | Commit and hardware | Result                                                                                 | Root SHA-256                                                       |
+| --------------------------------------- | ------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| CI partition 1/2                        | `44fefa53` x86-64   | 1,159 passed in 1,044.233 s                                                            |                                                                    |
+| CI partition 2/2                        | `44fefa53` x86-64   | 1,129 passed in 656.419 s                                                              |                                                                    |
+| All hooks                               | `b8ad4f472` x86-64  | Passed                                                                                 |                                                                    |
+| Clippy                                  | `44fefa53` x86-64   | Passed both commands                                                                   |                                                                    |
+| Doctests                                | `b8ad4f472` x86-64  | Passed                                                                                 |                                                                    |
+| R1                                      | `b8ad4f472` M2 Max  | 34 s, 24.6 s, 11.80 GiB                                                                | `a5217becb655724f0331f3d7bedfa5e25a0ae6adbc632bac825a109beef38809` |
+| R2                                      | `b8ad4f472` M2 Max  | 86 s, 76.8 s, 12.81 GiB                                                                | `185b73a14e9693007978b0c51c17557f6e8a85b0751f54d01175e11322b84384` |
+| R3                                      | `b8ad4f472` M2 Max  | 174 s, 165.5 s, 12.82 GiB                                                              | `8a98f8f9d4cadeaf4b5336b7c1e8d2fa924509e4d9b94ff673392825470e0d2a` |
+| Segment leaf tests                      | `b8ad4f472` M2 Max  | 48 passed in 127 s, 8.97 GiB                                                           |                                                                    |
+| Recursive proof tests                   | `b8ad4f472` M2 Max  | 18 passed                                                                              |                                                                    |
+| Root and tree tests                     | `b8ad4f472` M2 Max  | 9 root and 13 tree tests passed, including all five ignored cases                      |                                                                    |
+| Shared VM and recursion baseline        | `44fefa53` x86-64   | Three tests passed in 204.00 s, 721 s including the build.                             |                                                                    |
+| VM dimensions                           | `44fefa53` x86-64   | Columns 968 to 969, constraints 772 to 773, width 5 to 6. Protocol ID changed.         |                                                                    |
+| VM variant                              | `44fefa53` x86-64   | All three tests passed                                                                 |                                                                    |
+| VM column                               | `44fefa53` x86-64   | Prover rejected the inconsistent column                                                |                                                                    |
+| VM tuple                                | `44fefa53` x86-64   | Segment adapter rejected the inconsistent tuple                                        |                                                                    |
+| Recursion dimensions                    | `44fefa53` x86-64   | Columns 1,047 to 1,048, constraints 1,320 to 1,321, width 5 to 6. Protocol ID changed. |                                                                    |
+| Recursion variant                       | `44fefa53` x86-64   | All three tests passed                                                                 |                                                                    |
+| Recursion column                        | `44fefa53` x86-64   | Leaf constraint rejected the inconsistent column                                       |                                                                    |
+| Recursion tuple                         | `44fefa53` x86-64   | Global lookup sum was nonzero as expected                                              |                                                                    |
+| Combined DSL extensions and binary root | `b8ad4f472` M2 Max  | 84 s, 74.6 s, 12.75 GiB                                                                | `ef513c17777da6c1f58b6af5de4141b6897b3f6fab3fb1e1fdaf6542bfc4b3d7` |
 
-The M2 Max tests on the parent code tree used the same release binary commands
+The M2 Max tests on the measured code tree used the same release binary commands
 as REL-002, one process per proof test and one for the full leaf module. Across
 the tests and roots the highest peak was 12.97 GiB in the eight-segment tree.
 Times below are wall seconds and peaks are GiB. For parameterized tests,
@@ -2712,8 +2743,14 @@ measurements follow the listed case order.
 - No test isolates the composition degree check in `verify_recursion_proof`.
   `validate_preprocessing` first compares the complete column sizes against the
   frozen profile.
+- The proof-of-work check in `proof_shape.rs` has no independent test. STWO
+  verification also rejects a changed nonce with the same error.
+- The proof-of-work check in `verify_joint_interaction` has no independent test.
+  Its tests accept any error, and a changed nonce also breaks the transcript
+  that follows. The segment verifier has its own check and test.
+- The runner's per-segment cost with the parallel prover has not been measured.
 - Rules without a demonstrated forgery stay open unless independently justified.
-- The heavy tests cover the parent code tree. Later code changes require their
+- The heavy tests cover the measured code tree. Later code changes require their
   own evidence.
 
 ## Project finish line
