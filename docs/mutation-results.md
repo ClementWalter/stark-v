@@ -48,8 +48,8 @@ honest run of as many cycles: the driver compares it with that run. A forgery
 accepted for the claim of the honest shorter run is no evidence and is not
 recorded.
 
-Measured on x86-64, 4 cores, 16 GB; the longer search on an arm64 Apple laptop,
-12 cores, 64 GB:
+Measured on x86-64, 4 cores, 16 GB; the longer searches on an arm64 Apple
+laptop, 12 cores, 64 GB:
 
 - sources of the commit `b8ad4f472`,
   `uv run tools/mutate.py --shard 0-2/3 --report vm --budget 120 --guests auipc,addi,xori,ori,andi,add,sub,xor,or,and,beq,bne,blt,bge,bltu,bgeu,div,divu,rem,remu,jal,jalr,lb,lh,lw,lbu,lhu,sb,sh,sw,slti,sltiu,slt,sltu,lui,mul,mulh,mulhsu,mulhu,slli,srli,srai,sll,srl,sra,commit_once,commit_twice,memory,max_div,max_mul,load_merge`:
@@ -64,49 +64,50 @@ Measured on x86-64, 4 cores, 16 GB; the longer search on an arm64 Apple laptop,
   `uv run tools/mutate.py --only '^(auipc|base_alu_imm|base_alu_reg|commit|div|jalr|load_store|shifts_imm)\.' --shard 0-5/6 --report long-vm --budget 180 --guests auipc,addi,xori,ori,andi,add,sub,xor,or,and,beq,bne,blt,bge,bltu,bgeu,div,divu,rem,remu,jal,jalr,lb,lh,lw,lbu,lhu,sb,sh,sw,slti,sltiu,slt,sltu,lui,mul,mulh,mulhsu,mulhu,slli,srli,srai,sll,srl,sra,commit_once,commit_twice,memory,max_div,max_mul,load_merge`:
   the six campaign tests ended `ok` after 7.8, 12.5, 14.0, 15.0, 15.7 and 20.4
   min; four shards stopped the search of `load_store` at the budget again
+- sources of the commit `fed0e9820`,
+  `uv run tools/mutate.py --only '^load_store\.' --shard 0-4/5 --report load-store --budget 900 --guests auipc,addi,xori,ori,andi,add,sub,xor,or,and,beq,bne,blt,bge,bltu,bgeu,div,divu,rem,remu,jal,jalr,lb,lh,lw,lbu,lhu,sb,sh,sw,slti,sltiu,slt,sltu,lui,mul,mulh,mulhsu,mulhu,slli,srli,srai,sll,srl,sra,commit_once,commit_twice,memory,max_div,max_mul,load_merge`:
+  the five campaign tests ended `ok` after 7.9, 9.2, 12.7, 13.3 and 15.9 min; no
+  shard stopped the search of `load_store`
 
 | kind of rule       | rules | caught | caught, false claim | caught, other claim | caught by parts | caught locally | joint | honest only | void | undecided | survived | not run |
 | ------------------ | ----: | -----: | ------------------: | ------------------: | --------------: | -------------: | ----: | ----------: | ---: | --------: | -------: | ------: |
-| constraints        |   998 |    113 |                 154 |                 247 |               0 |              1 |    90 |           0 |    6 |       316 |       71 |       0 |
-| lookup entries     |   351 |     34 |                  31 |                  25 |               1 |             48 |     0 |          84 |    0 |        14 |      114 |       0 |
-| counts of an entry |   134 |      3 |                   0 |                   0 |               0 |              0 |    62 |           0 |    0 |        24 |       45 |       0 |
-| values of an entry |   905 |    103 |                 257 |                 221 |               0 |             97 |     2 |           0 |    0 |       157 |       68 |       0 |
+| constraints        |   998 |    113 |                 154 |                 247 |               0 |              1 |    91 |           0 |    6 |       302 |       84 |       0 |
+| lookup entries     |   351 |     34 |                  31 |                  25 |               1 |             48 |     0 |          84 |    0 |         9 |      119 |       0 |
+| counts of an entry |   134 |      3 |                   0 |                   0 |               0 |              0 |    68 |           0 |    0 |        16 |       47 |       0 |
+| values of an entry |   905 |    103 |                 257 |                 221 |               0 |             97 |     3 |           0 |    0 |       151 |       73 |       0 |
 
-| component               | rules | caught | caught, false claim | caught, other claim | caught by parts | caught locally | joint | honest only | void | undecided | survived | not run |
-| ----------------------- | ----: | -----: | ------------------: | ------------------: | --------------: | -------------: | ----: | ----------: | ---: | --------: | -------: | ------: |
-| auipc                   |    37 |      3 |                  11 |                   8 |               0 |              3 |     0 |           3 |    0 |         0 |        9 |       0 |
-| base_alu_imm            |    79 |     14 |                  16 |                  11 |               0 |              7 |     6 |           4 |    5 |         0 |       16 |       0 |
-| base_alu_reg            |   101 |      6 |                  27 |                  25 |               0 |             10 |    10 |           5 |    1 |         0 |       17 |       0 |
-| branch_eq               |    82 |     12 |                  16 |                  19 |               0 |              5 |    12 |           5 |    0 |         0 |       13 |       0 |
-| branch_lt               |    75 |      4 |                  16 |                  24 |               0 |              7 |     7 |           3 |    0 |         0 |       14 |       0 |
-| commit                  |   124 |     12 |                  42 |                  37 |               0 |              7 |     9 |           6 |    0 |         0 |       11 |       0 |
-| div                     |   230 |     36 |                  29 |                  28 |               0 |              7 |    58 |           7 |    0 |         0 |       65 |       0 |
-| jal                     |    38 |      8 |                  14 |                   3 |               0 |              3 |     0 |           3 |    0 |         0 |        7 |       0 |
-| jalr                    |    66 |     16 |                  15 |                  13 |               0 |              6 |     4 |           4 |    0 |         0 |        8 |       0 |
-| load_store (search cut) |   128 |     36 |                  31 |                  14 |               0 |              9 |     0 |           5 |    0 |        33 |        0 |       0 |
-| lt_imm                  |    74 |      5 |                  17 |                  20 |               0 |              6 |     6 |           4 |    0 |         0 |       16 |       0 |
-| lt_reg                  |    95 |      9 |                  23 |                  24 |               0 |              9 |    10 |           5 |    0 |         0 |       15 |       0 |
-| lui                     |    36 |      4 |                  11 |                   7 |               0 |              3 |     0 |           3 |    0 |         0 |        8 |       0 |
-| mul                     |    97 |      6 |                  26 |                  23 |               0 |             10 |    10 |           5 |    0 |         0 |       17 |       0 |
-| mulh                    |   118 |     14 |                  26 |                  24 |               0 |              9 |    14 |           5 |    0 |         0 |       26 |       0 |
-| shifts_imm              |   116 |     19 |                  53 |                   9 |               0 |              7 |     4 |           4 |    0 |         0 |       20 |       0 |
-| shifts_reg              |   140 |     15 |                  45 |                  34 |               0 |              9 |     2 |           5 |    0 |         0 |       30 |       0 |
-| program (search cut)    |    56 |      0 |                   0 |                   0 |               0 |              0 |     0 |           4 |    0 |        52 |        0 |       0 |
-| memory (search cut)     |    71 |      1 |                   0 |                   0 |               0 |              9 |     0 |           1 |    0 |        60 |        0 |       0 |
-| merkle (search cut)     |   103 |     10 |                   8 |                  24 |               0 |             13 |     0 |           2 |    0 |        46 |        0 |       0 |
-| clock_update            |    21 |      3 |                   0 |                   8 |               0 |              7 |     2 |           1 |    0 |         0 |        0 |       0 |
-| bitwise                 |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_20          |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_8_11        |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_8_8_4       |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_8_8         |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| range_check_m31         |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
-| poseidon2 (search cut)  |   495 |     20 |                  16 |                 138 |               1 |              0 |     0 |           0 |    0 |       320 |        0 |       0 |
-| all                     |  2388 |    253 |                 442 |                 493 |               1 |            146 |   154 |          84 |    6 |       511 |      298 |       0 |
+| component              | rules | caught | caught, false claim | caught, other claim | caught by parts | caught locally | joint | honest only | void | undecided | survived | not run |
+| ---------------------- | ----: | -----: | ------------------: | ------------------: | --------------: | -------------: | ----: | ----------: | ---: | --------: | -------: | ------: |
+| auipc                  |    37 |      3 |                  11 |                   8 |               0 |              3 |     0 |           3 |    0 |         0 |        9 |       0 |
+| base_alu_imm           |    79 |     14 |                  16 |                  11 |               0 |              7 |     6 |           4 |    5 |         0 |       16 |       0 |
+| base_alu_reg           |   101 |      6 |                  27 |                  25 |               0 |             10 |    10 |           5 |    1 |         0 |       17 |       0 |
+| branch_eq              |    82 |     12 |                  16 |                  19 |               0 |              5 |    12 |           5 |    0 |         0 |       13 |       0 |
+| branch_lt              |    75 |      4 |                  16 |                  24 |               0 |              7 |     7 |           3 |    0 |         0 |       14 |       0 |
+| commit                 |   124 |     12 |                  42 |                  37 |               0 |              7 |     9 |           6 |    0 |         0 |       11 |       0 |
+| div                    |   230 |     36 |                  29 |                  28 |               0 |              7 |    58 |           7 |    0 |         0 |       65 |       0 |
+| jal                    |    38 |      8 |                  14 |                   3 |               0 |              3 |     0 |           3 |    0 |         0 |        7 |       0 |
+| jalr                   |    66 |     16 |                  15 |                  13 |               0 |              6 |     4 |           4 |    0 |         0 |        8 |       0 |
+| load_store             |   128 |     36 |                  31 |                  14 |               0 |              9 |     8 |           5 |    0 |         0 |       25 |       0 |
+| lt_imm                 |    74 |      5 |                  17 |                  20 |               0 |              6 |     6 |           4 |    0 |         0 |       16 |       0 |
+| lt_reg                 |    95 |      9 |                  23 |                  24 |               0 |              9 |    10 |           5 |    0 |         0 |       15 |       0 |
+| lui                    |    36 |      4 |                  11 |                   7 |               0 |              3 |     0 |           3 |    0 |         0 |        8 |       0 |
+| mul                    |    97 |      6 |                  26 |                  23 |               0 |             10 |    10 |           5 |    0 |         0 |       17 |       0 |
+| mulh                   |   118 |     14 |                  26 |                  24 |               0 |              9 |    14 |           5 |    0 |         0 |       26 |       0 |
+| shifts_imm             |   116 |     19 |                  53 |                   9 |               0 |              7 |     4 |           4 |    0 |         0 |       20 |       0 |
+| shifts_reg             |   140 |     15 |                  45 |                  34 |               0 |              9 |     2 |           5 |    0 |         0 |       30 |       0 |
+| program (search cut)   |    56 |      0 |                   0 |                   0 |               0 |              0 |     0 |           4 |    0 |        52 |        0 |       0 |
+| memory (search cut)    |    71 |      1 |                   0 |                   0 |               0 |              9 |     0 |           1 |    0 |        60 |        0 |       0 |
+| merkle (search cut)    |   103 |     10 |                   8 |                  24 |               0 |             13 |     0 |           2 |    0 |        46 |        0 |       0 |
+| clock_update           |    21 |      3 |                   0 |                   8 |               0 |              7 |     2 |           1 |    0 |         0 |        0 |       0 |
+| bitwise                |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_20         |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_8_11       |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_8_8_4      |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_8_8        |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| range_check_m31        |     1 |      0 |                   0 |                   0 |               0 |              0 |     0 |           0 |    0 |         0 |        1 |       0 |
+| poseidon2 (search cut) |   495 |     20 |                  16 |                 138 |               1 |              0 |     0 |           0 |    0 |       320 |        0 |       0 |
+| all                    |  2388 |    253 |                 442 |                 493 |               1 |            146 |   162 |          84 |    6 |       478 |      323 |       0 |
 
-- `load_store`: the search was stopped by its time limit, so nothing is known
-  from it about its 33 undecided rules, 14 of them constraints. Other tests of
-  the component are not listed here.
 - `memory`: the search was stopped by its time limit, so nothing is known from
   it about its 60 undecided rules, 7 of them constraints. Other tests of the
   component are not listed here.
@@ -167,7 +168,7 @@ Measured on x86-64, 4 cores, 16 GB; the longer search on an arm64 Apple laptop,
   the flags set on the row. The row takes one `registers_state` tuple and gives
   one, each as many times as that sum, and the chain of the run holds one state
   per clock: a row with two flags set takes a state twice that is given once
-- `load_store.c000`: undecided; implied by load_store.c001, load_store.c002,
+- `load_store.c000`: survived; implied by load_store.c001, load_store.c002,
   load_store.c003, load_store.c004, load_store.c005, load_store.c006,
   load_store.c007, load_store.c008, load_store.l21.registers_state,
   load_store.l22.registers_state; the bit check of the flag sum, which is the
@@ -792,107 +793,104 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   rd_clock_prev, rd_prev_0, rd_prev_1, rd_prev_2, rd_prev_3
 - `jalr.l13.memory_access.m`: joint with jalr.l12.memory_access.m; moved by
   clock, enabler, rd_addr, rd_next_0, rd_next_1, rd_next_2, rd_next_3
-- `load_store.c001`: undecided; moved by opcode_lb_flag
-- `load_store.c002`: undecided; moved by opcode_lh_flag
-- `load_store.c003`: undecided; moved by opcode_lbu_flag
-- `load_store.c004`: undecided; moved by opcode_lhu_flag
-- `load_store.c005`: undecided; moved by opcode_lw_flag
-- `load_store.c006`: undecided; moved by opcode_sb_flag
-- `load_store.c007`: undecided; moved by opcode_sh_flag
-- `load_store.c008`: undecided; moved by opcode_sw_flag
-- `load_store.c014`: undecided; moved by offset_low, opcode_lh_flag,
+- `load_store.c001`: survived; moved by opcode_lb_flag
+- `load_store.c002`: survived; moved by opcode_lh_flag
+- `load_store.c003`: survived; moved by opcode_lbu_flag
+- `load_store.c004`: survived; moved by opcode_lhu_flag
+- `load_store.c005`: survived; moved by opcode_lw_flag
+- `load_store.c006`: survived; moved by opcode_sb_flag
+- `load_store.c007`: survived; moved by opcode_sh_flag
+- `load_store.c008`: survived; moved by opcode_sw_flag
+- `load_store.c014`: survived; moved by offset_low, opcode_lh_flag,
   opcode_lhu_flag, opcode_lw_flag, opcode_sh_flag, opcode_sw_flag
-- `load_store.c015`: undecided; moved by offset_high_mask, opcode_lw_flag,
+- `load_store.c015`: survived; moved by offset_high_mask, opcode_lw_flag,
   opcode_sw_flag
-- `load_store.c016`: undecided; moved by opcode_lb_flag, opcode_lbu_flag,
+- `load_store.c016`: survived; moved by opcode_lb_flag, opcode_lbu_flag,
   opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag
-- `load_store.c030`: undecided; moved by opcode_sb_flag, opcode_sh_flag,
+- `load_store.c030`: survived; moved by opcode_sb_flag, opcode_sh_flag,
   opcode_sw_flag
-- `load_store.c039`: undecided with load_store.c040, load_store.c041; moved by
+- `load_store.c039`: joint with load_store.c040, load_store.c041; moved by
   byte_offset, imm_felt, load_store_t17, opcode_lb_flag, opcode_lbu_flag,
   opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
   opcode_sh_flag, opcode_sw_flag, r2_addr, rs1_next_0, rs1_next_1, rs1_next_2,
   rs1_next_3
-- `load_store.l01.memory_access.m`: undecided with
-  load_store.l02.memory_access.m; moved by opcode_lb_flag, opcode_lbu_flag,
-  opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
-  opcode_sh_flag, opcode_sw_flag, rs1_addr, rs1_clock_prev, rs1_prev_0,
-  rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `load_store.l01.memory_access.f00`: undecided; moved by opcode_lb_flag,
+- `load_store.l01.memory_access.m`: joint with load_store.l02.memory_access.m;
+  moved by opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag,
+  opcode_lw_flag, opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_addr,
+  rs1_clock_prev, rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
+- `load_store.l01.memory_access.f00`: survived; moved by opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `load_store.l01.memory_access.f01`: undecided; moved by opcode_lb_flag,
+- `load_store.l01.memory_access.f01`: survived; moved by opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_addr, rs1_clock_prev,
   rs1_prev_0, rs1_prev_1, rs1_prev_2, rs1_prev_3
-- `load_store.l02.memory_access.m`: undecided with
-  load_store.l01.memory_access.m; moved by clock, opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_addr, rs1_next_0,
-  rs1_next_1, rs1_next_2, rs1_next_3
-- `load_store.l04.range_check_m31`: undecided; moved by opcode_lb_flag,
+- `load_store.l02.memory_access.m`: joint with load_store.l01.memory_access.m;
+  moved by clock, opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag,
+  opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag, opcode_sh_flag,
+  opcode_sw_flag, rs1_addr, rs1_next_0, rs1_next_1, rs1_next_2, rs1_next_3
+- `load_store.l04.range_check_m31`: survived; moved by opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_next_0, rs1_next_3
-- `load_store.l06.range_check_20`: undecided; moved by base_offset,
+- `load_store.l06.range_check_20`: survived; moved by base_offset,
   opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag,
   opcode_lw_flag, opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_next_0,
   rs1_next_1, rs1_next_2, rs1_next_3
-- `load_store.l09.bitwise`: undecided; moved by byte_offset, effective_limbs_0,
+- `load_store.l09.bitwise`: survived; moved by byte_offset, effective_limbs_0,
   opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag,
   opcode_lw_flag, opcode_sb_flag, opcode_sh_flag, opcode_sw_flag
-- `load_store.l12.range_check_20`: undecided; moved by byte_offset, imm_felt,
+- `load_store.l12.range_check_20`: survived; moved by byte_offset, imm_felt,
   opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag,
   opcode_lw_flag, opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, rs1_next_0,
   rs1_next_1, rs1_next_2, rs1_next_3
-- `load_store.l13.memory_access.m`: undecided with
-  load_store.l14.memory_access.m; moved by load_store_t0, opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, source_clock_prev,
-  source_prev_0, source_prev_1, source_prev_2, source_prev_3
-- `load_store.l13.memory_access.f00`: undecided; moved by load_store_t0,
+- `load_store.l13.memory_access.m`: joint with load_store.l14.memory_access.m;
+  moved by load_store_t0, opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag,
+  opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag, opcode_sh_flag,
+  opcode_sw_flag, source_clock_prev, source_prev_0, source_prev_1,
+  source_prev_2, source_prev_3
+- `load_store.l13.memory_access.f00`: survived; moved by load_store_t0,
   opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag,
   opcode_lw_flag, opcode_sb_flag, opcode_sh_flag, opcode_sw_flag,
   source_clock_prev, source_prev_0, source_prev_1, source_prev_2, source_prev_3
-- `load_store.l13.memory_access.f01`: undecided with load_store.c017,
+- `load_store.l13.memory_access.f01`: joint with load_store.c017,
   load_store.l14.memory_access.f01; moved by load_store_t0, opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, source_clock_prev,
   source_prev_0, source_prev_1, source_prev_2, source_prev_3
-- `load_store.l14.memory_access.m`: undecided with
-  load_store.l13.memory_access.m; moved by clock, load_store_t0, opcode_lb_flag,
+- `load_store.l14.memory_access.m`: joint with load_store.l13.memory_access.m;
+  moved by clock, load_store_t0, opcode_lb_flag, opcode_lbu_flag,
+  opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
+  opcode_sh_flag, opcode_sw_flag, source_next_0, source_next_1, source_next_2,
+  source_next_3
+- `load_store.l18.memory_access.m`: joint with load_store.l19.memory_access.m;
+  moved by destination_clock_prev, destination_prev_0, destination_prev_1,
+  destination_prev_2, destination_prev_3, load_store_t17, opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, source_next_0, source_next_1,
-  source_next_2, source_next_3
-- `load_store.l18.memory_access.m`: undecided with
-  load_store.l19.memory_access.m; moved by destination_clock_prev,
+  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag
+- `load_store.l18.memory_access.f00`: survived; moved by destination_clock_prev,
   destination_prev_0, destination_prev_1, destination_prev_2,
   destination_prev_3, load_store_t17, opcode_lb_flag, opcode_lbu_flag,
   opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
   opcode_sh_flag, opcode_sw_flag
-- `load_store.l18.memory_access.f00`: undecided; moved by
-  destination_clock_prev, destination_prev_0, destination_prev_1,
-  destination_prev_2, destination_prev_3, load_store_t17, opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag
-- `load_store.l18.memory_access.f01`: undecided; moved by
-  destination_clock_prev, destination_prev_0, destination_prev_1,
-  destination_prev_2, destination_prev_3, load_store_t17, opcode_lb_flag,
-  opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
-  opcode_sb_flag, opcode_sh_flag, opcode_sw_flag
-- `load_store.l19.memory_access.m`: undecided with
-  load_store.l18.memory_access.m; moved by clock, destination_next_0,
-  destination_next_1, destination_next_2, destination_next_3, load_store_t17,
-  opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag,
-  opcode_lw_flag, opcode_sb_flag, opcode_sh_flag, opcode_sw_flag
-- `load_store.l20.range_check_20`: undecided; moved by clock,
+- `load_store.l18.memory_access.f01`: survived; moved by destination_clock_prev,
+  destination_prev_0, destination_prev_1, destination_prev_2,
+  destination_prev_3, load_store_t17, opcode_lb_flag, opcode_lbu_flag,
+  opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
+  opcode_sh_flag, opcode_sw_flag
+- `load_store.l19.memory_access.m`: joint with load_store.l18.memory_access.m;
+  moved by clock, destination_next_0, destination_next_1, destination_next_2,
+  destination_next_3, load_store_t17, opcode_lb_flag, opcode_lbu_flag,
+  opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag,
+  opcode_sh_flag, opcode_sw_flag
+- `load_store.l20.range_check_20`: survived; moved by clock,
   destination_clock_prev, opcode_lb_flag, opcode_lbu_flag, opcode_lh_flag,
   opcode_lhu_flag, opcode_lw_flag, opcode_sb_flag, opcode_sh_flag,
   opcode_sw_flag
-- `load_store.l21.registers_state.m`: undecided; moved by clock, opcode_lb_flag,
+- `load_store.l21.registers_state.m`: survived; moved by clock, opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, pc
-- `load_store.l22.registers_state.m`: undecided; moved by clock, opcode_lb_flag,
+- `load_store.l22.registers_state.m`: survived; moved by clock, opcode_lb_flag,
   opcode_lbu_flag, opcode_lh_flag, opcode_lhu_flag, opcode_lw_flag,
   opcode_sb_flag, opcode_sh_flag, opcode_sw_flag, pc
 - `lt_imm.c001`: survived; moved by opcode_slti_flag
@@ -2816,7 +2814,7 @@ exercised: on those rows a factor of it is zero, or it reads fixed columns only.
   poseidon2_t411, poseidon2_t412, poseidon2_t413, poseidon2_t414,
   poseidon2_t415, poseidon2_t416, poseidon2_t417, wide
 
-The 511 undecided rules are the ones to search again first, with a larger
+The 478 undecided rules are the ones to search again first, with a larger
 `--budget`.
 
 ## Rules of the recursion components
@@ -7124,13 +7122,13 @@ A native check is a line of Rust a verifier runs outside any AIR.
 runs the tests that own it.
 
 Measured on x86-64, 4 cores, 16 GB; an arm64 Apple laptop, 12 cores, 64 GB, for
-the checks measured on the sources of `f9077ef63` and for the three that read
-the stored recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
+the checks measured on the sources of `f9077ef63` and `fe80563b9` and for the
+three that read the stored recursion proof (`public_sum`, `global_sum`,
+`interaction_pow`):
 
 - sources of the commit `b8ad4f472`,
   `uv run tools/mutate_native.py --only REGEX --skip REGEX --shard i/n`: in 11
-  shards, 110 to 130 s per check; a check no shard had finished when the table
-  was written is listed as not run
+  shards, 110 to 130 s per check
 - sources of the commit `c0d399296`,
   `STARK_V_RECURSION_PROOF_CACHE_DIR="$PWD/target/mutation-native/proofs" uv run tools/mutate_native.py --only '^native\.recursive_proof' --features parallel --timeout 14400`:
   the checks of a recursion proof; the proof is made once and read back for each
@@ -7138,6 +7136,13 @@ the stored recursion proof (`public_sum`, `global_sum`, `interaction_pow`):
 - sources of the commit `f9077ef63`,
   `uv run tools/mutate_native.py --only REGEX`: the checks whose owner this
   commit adds or names
+- sources of the commit `41f4811c4`,
+  `uv run tools/mutate_native.py --only REGEX`: the joint nonce check of the
+  standalone entry point, with the assertion this commit gives its owners
+- sources of the commit `fe80563b9`,
+  `uv run tools/mutate_native.py --only '^native\.recursive_proof\.stark$' --features parallel --timeout 14400`:
+  the check of the recursion STARK proof, with the owner this commit adds:
+  refused on its assertion in 91 s
 
 The 43 checks measured on the laptop meet an earlier outcome of the same check
 25 times, in the first table or on x86-64: the two outcomes are equal all 25
@@ -7156,7 +7161,7 @@ times.
 | verifier          |     20 |      7 |            13 |             0 |        0 |
 | shape             |     32 |      3 |            21 |             7 |        1 |
 | security          |      5 |      0 |             3 |             2 |        0 |
-| poseidon2         |      6 |      0 |             5 |             0 |        1 |
+| poseidon2         |      6 |      0 |             6 |             0 |        0 |
 | continuation      |      9 |      2 |             7 |             0 |        0 |
 | root              |      9 |      0 |             9 |             0 |        0 |
 | root_execution    |      8 |      7 |             1 |             0 |        0 |
@@ -7164,17 +7169,18 @@ times.
 | recursive_proof   |     17 |      0 |            15 |             2 |        0 |
 | program           |     19 |     17 |             1 |             0 |        1 |
 | air (calibration) |     13 |     12 |             1 |             0 |        0 |
-| all               |    173 |     63 |            96 |            11 |        3 |
+| all               |    173 |     63 |            97 |            11 |        2 |
 
 - an earlier revision of the sources, based on the commit `a6fc9d724`; since
   then `public_checks.rs`, the file of these checks, changed only in where it
   takes the constant `WORD_BYTES` from: 32 checks (public)
-- sources of the commit `b8ad4f472`: 90 checks (verifier, shape, security,
+- sources of the commit `b8ad4f472`: 89 checks (verifier, shape, security,
   poseidon2, continuation, root, root_execution, tree, air (calibration))
 - sources of the commit `f9077ef63`: 41 checks (shape, security,
   recursive_proof, program, air (calibration))
+- sources of the commit `41f4811c4`: 1 check (poseidon2)
 - sources of the commit `c0d399296`: 9 checks (recursive_proof)
-- sources of the commit `2915a0155`: 1 check (recursive_proof)
+- sources of the commit `fe80563b9`: 1 check (recursive_proof)
 
 ### Native checks that no test catches on an assertion
 
@@ -7207,11 +7213,6 @@ times.
   with the changed fold step
 - `native.security.last_layer`: other verdict; owned by
   `tests::test_secure_pcs_config_(?:matches_expected_parameters|security_bits)`
-- `native.poseidon2.standalone_joint_pow`: survived; owned by
-  `precompile::tests::test_(?:hash_)?binding_rejects_invalid_joint_interaction_pow`;
-  its two tests only ask for any error, and a changed nonce also breaks the
-  transcript that follows. This is the standalone entry point: the check of the
-  segment verifier, `native.verifier.joint_pow`, is noticed
 - `native.recursive_proof.canonical_hashes`: other verdict; owned by
   `preprocessing_tests::a_claim_is_refused_by_the_check_it_breaks::case_\d+_(?:hash_words)`
 - `native.recursive_proof.interaction_pow`: other verdict; owned by
@@ -7220,8 +7221,10 @@ times.
   by a panic (`InvalidProofOfWork`) instead of a refusal. The check is what
   makes it an error and not a panic
 - `native.program.output.capacity`: survived; owned by
-  `an_output_fits_in_its_buffer::case_\d+_(?:one_word_more)`; the case of its
-  owner is refused by the next check
+  `an_output_fits_in_its_buffer::case_\d+_(?:one_word_more)`; the outcome is the
+  one of its former owner, the case `length_beyond_buffer` of
+  `a_changed_output_field_is_rejected`, which the next check refuses; the owner
+  named here is not measured yet
 
 ### Notes on native checks that a test notices
 

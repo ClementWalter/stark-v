@@ -1,5 +1,5 @@
 {
-  "cut": ["load_store", "memory", "merkle", "poseidon2", "program"],
+  "cut": ["memory", "merkle", "poseidon2", "program"],
   "rules": {
     "auipc.c000": {
       "fingerprint": "67291f0233d51dd5",
@@ -10511,7 +10511,7 @@
       "fingerprint": "3c9b6267fdc2addd",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": [
         "opcode_lb_flag",
         "opcode_lbu_flag",
@@ -10527,56 +10527,56 @@
       "fingerprint": "bd221859b6ef381a",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": ["opcode_lb_flag"]
     },
     "load_store.c002": {
       "fingerprint": "23da932b7e1f00b3",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": ["opcode_lh_flag"]
     },
     "load_store.c003": {
       "fingerprint": "3aef634188284cb6",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": ["opcode_lbu_flag"]
     },
     "load_store.c004": {
       "fingerprint": "cec6e16da6ddca28",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": ["opcode_lhu_flag"]
     },
     "load_store.c005": {
       "fingerprint": "2d6044c41f187c7f",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": ["opcode_lw_flag"]
     },
     "load_store.c006": {
       "fingerprint": "27a9d45d83a7c0c0",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": ["opcode_sb_flag"]
     },
     "load_store.c007": {
       "fingerprint": "5850d19ea84a687f",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": ["opcode_sh_flag"]
     },
     "load_store.c008": {
       "fingerprint": "434704f185078ce5",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": ["opcode_sw_flag"]
     },
     "load_store.c009": {
@@ -10653,7 +10653,7 @@
       "fingerprint": "57672c7f60671568",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": [
         "offset_low",
         "opcode_lh_flag",
@@ -10667,14 +10667,14 @@
       "fingerprint": "5849ca99192c8bb1",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": ["offset_high_mask", "opcode_lw_flag", "opcode_sw_flag"]
     },
     "load_store.c016": {
       "fingerprint": "006b9aeb9dc44409",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": [
         "opcode_lb_flag",
         "opcode_lbu_flag",
@@ -10897,7 +10897,7 @@
       "fingerprint": "5aaa5a33c48ee310",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": ["opcode_sb_flag", "opcode_sh_flag", "opcode_sw_flag"]
     },
     "load_store.c031": {
@@ -11033,7 +11033,7 @@
     },
     "load_store.c039": {
       "fingerprint": "d13bd09c06d418f7",
-      "status": "undecided",
+      "status": "joint",
       "evidence": {
         "unit": "load_merge#8/2",
         "free": null,
@@ -11328,7 +11328,7 @@
     },
     "load_store.l01.memory_access.m": {
       "fingerprint": "21509fd28c55a6af",
-      "status": "undecided",
+      "status": "joint",
       "evidence": {
         "unit": "max_div#0/0",
         "free": null,
@@ -11341,13 +11341,13 @@
       "fingerprint": "21509fd28c55a6af",
       "evidence": null,
       "with": [],
-      "status": "undecided"
+      "status": "survived"
     },
     "load_store.l01.memory_access.f01": {
       "fingerprint": "21509fd28c55a6af",
       "evidence": null,
       "with": [],
-      "status": "undecided"
+      "status": "survived"
     },
     "load_store.l01.memory_access.f02": {
       "fingerprint": "21509fd28c55a6af",
@@ -11433,7 +11433,7 @@
     },
     "load_store.l02.memory_access.m": {
       "fingerprint": "99f8c83a034d5675",
-      "status": "undecided",
+      "status": "joint",
       "evidence": {
         "unit": "max_div#0/0",
         "free": null,
@@ -11447,7 +11447,7 @@
       "evidence": null,
       "with": [],
       "status": "caught locally",
-      "whole_witness": "undecided",
+      "whole_witness": "survived",
       "local": {
         "unit": "max_div#55/2",
         "free": 1,
@@ -11460,7 +11460,7 @@
       "evidence": null,
       "with": [],
       "status": "caught locally",
-      "whole_witness": "undecided",
+      "whole_witness": "survived",
       "local": {
         "unit": "max_div#55/2",
         "free": 12,
@@ -11550,7 +11550,7 @@
       "fingerprint": "2b34f8b6b270dbe2",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": [
         "opcode_lb_flag",
         "opcode_lbu_flag",
@@ -11591,7 +11591,7 @@
       "fingerprint": "241ed3565522e7c1",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": [
         "base_offset",
         "opcode_lb_flag",
@@ -11658,7 +11658,7 @@
       "fingerprint": "e18ddb7af60df7fd",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": [
         "byte_offset",
         "effective_limbs_0",
@@ -11722,7 +11722,7 @@
       "fingerprint": "1b73caa4eb987802",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": [
         "byte_offset",
         "imm_felt",
@@ -11776,7 +11776,7 @@
     },
     "load_store.l13.memory_access.m": {
       "fingerprint": "18fca696a5ecd64f",
-      "status": "undecided",
+      "status": "joint",
       "evidence": {
         "unit": "max_div#55/2",
         "free": null,
@@ -11789,11 +11789,11 @@
       "fingerprint": "18fca696a5ecd64f",
       "evidence": null,
       "with": [],
-      "status": "undecided"
+      "status": "survived"
     },
     "load_store.l13.memory_access.f01": {
       "fingerprint": "18fca696a5ecd64f",
-      "status": "undecided",
+      "status": "joint",
       "evidence": {
         "unit": "sb#8/1",
         "free": null,
@@ -11886,7 +11886,7 @@
     },
     "load_store.l14.memory_access.m": {
       "fingerprint": "13408133dc5ac817",
-      "status": "undecided",
+      "status": "joint",
       "evidence": {
         "unit": "max_div#55/2",
         "free": null,
@@ -11900,7 +11900,7 @@
       "evidence": null,
       "with": [],
       "status": "caught locally",
-      "whole_witness": "undecided",
+      "whole_witness": "survived",
       "local": {
         "unit": "max_div#55/2",
         "free": 2,
@@ -11918,7 +11918,7 @@
         "claim": null
       },
       "with": ["load_store.c017", "load_store.l13.memory_access.f01"],
-      "whole_witness": "undecided with load_store.c017, load_store.l13.memory_access.f01",
+      "whole_witness": "joint with load_store.c017, load_store.l13.memory_access.f01",
       "local": {
         "unit": "max_div#55/2",
         "free": 2097121,
@@ -12064,7 +12064,7 @@
     },
     "load_store.l18.memory_access.m": {
       "fingerprint": "a6c252ad52e3565e",
-      "status": "undecided",
+      "status": "joint",
       "evidence": {
         "unit": "max_div#64/1",
         "free": null,
@@ -12077,13 +12077,13 @@
       "fingerprint": "a6c252ad52e3565e",
       "evidence": null,
       "with": [],
-      "status": "undecided"
+      "status": "survived"
     },
     "load_store.l18.memory_access.f01": {
       "fingerprint": "a6c252ad52e3565e",
       "evidence": null,
       "with": [],
-      "status": "undecided"
+      "status": "survived"
     },
     "load_store.l18.memory_access.f02": {
       "fingerprint": "a6c252ad52e3565e",
@@ -12169,7 +12169,7 @@
     },
     "load_store.l19.memory_access.m": {
       "fingerprint": "97fcb8867f1a0654",
-      "status": "undecided",
+      "status": "joint",
       "evidence": {
         "unit": "max_div#64/1",
         "free": null,
@@ -12183,7 +12183,7 @@
       "evidence": null,
       "with": [],
       "status": "caught locally",
-      "whole_witness": "undecided",
+      "whole_witness": "survived",
       "local": {
         "unit": "max_div#55/2",
         "free": 1,
@@ -12196,7 +12196,7 @@
       "evidence": null,
       "with": [],
       "status": "caught locally",
-      "whole_witness": "undecided",
+      "whole_witness": "survived",
       "local": {
         "unit": "max_div#55/2",
         "free": 15,
@@ -12263,7 +12263,7 @@
       "fingerprint": "e07d1b125b36d279",
       "evidence": null,
       "with": [],
-      "status": "undecided",
+      "status": "survived",
       "reads": [
         "clock",
         "destination_clock_prev",
@@ -12311,7 +12311,7 @@
       "fingerprint": "95cdaaff9e669879",
       "evidence": null,
       "with": [],
-      "status": "undecided"
+      "status": "survived"
     },
     "load_store.l21.registers_state.f00": {
       "fingerprint": "95cdaaff9e669879",
@@ -12362,7 +12362,7 @@
       "fingerprint": "64eb415dafdee7ce",
       "evidence": null,
       "with": [],
-      "status": "undecided"
+      "status": "survived"
     },
     "load_store.l22.registers_state.f00": {
       "fingerprint": "64eb415dafdee7ce",

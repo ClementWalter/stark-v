@@ -1,10 +1,10 @@
 {
-  "hardware": "x86-64, 4 cores, 16 GB; an arm64 Apple laptop, 12 cores, 64 GB, for the checks measured on the sources of `f9077ef63` and for the three that read the stored recursion proof (`public_sum`, `global_sum`, `interaction_pow`)",
+  "hardware": "x86-64, 4 cores, 16 GB; an arm64 Apple laptop, 12 cores, 64 GB, for the checks measured on the sources of `f9077ef63` and `fe80563b9` and for the three that read the stored recursion proof (`public_sum`, `global_sum`, `interaction_pow`)",
   "runs": [
     {
       "commit": "b8ad4f472",
       "command": "uv run tools/mutate_native.py --only REGEX --skip REGEX --shard i/n",
-      "result": "in 11 shards, 110 to 130 s per check; a check no shard had finished when the table was written is listed as not run"
+      "result": "in 11 shards, 110 to 130 s per check"
     },
     {
       "commit": "c0d399296",
@@ -15,6 +15,16 @@
       "commit": "f9077ef63",
       "command": "uv run tools/mutate_native.py --only REGEX",
       "result": "the checks whose owner this commit adds or names"
+    },
+    {
+      "commit": "41f4811c4",
+      "command": "uv run tools/mutate_native.py --only REGEX",
+      "result": "the joint nonce check of the standalone entry point, with the assertion this commit gives its owners"
+    },
+    {
+      "commit": "fe80563b9",
+      "command": "uv run tools/mutate_native.py --only '^native\\.recursive_proof\\.stark$' --features parallel --timeout 14400",
+      "result": "the check of the recursion STARK proof, with the owner this commit adds: refused on its assertion in 91 s"
     }
   ],
   "remarks": [

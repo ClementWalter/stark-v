@@ -1,5 +1,5 @@
 {
-  "hardware": "x86-64, 4 cores, 16 GB; the longer search on an arm64 Apple laptop, 12 cores, 64 GB",
+  "hardware": "x86-64, 4 cores, 16 GB; the longer searches on an arm64 Apple laptop, 12 cores, 64 GB",
   "runs": [
     {
       "commit": "b8ad4f472",
@@ -15,6 +15,11 @@
       "commit": "fed0e9820",
       "command": "uv run tools/mutate.py --only '^(auipc|base_alu_imm|base_alu_reg|commit|div|jalr|load_store|shifts_imm)\\.' --shard 0-5/6 --report long-vm --budget 180 --guests auipc,addi,xori,ori,andi,add,sub,xor,or,and,beq,bne,blt,bge,bltu,bgeu,div,divu,rem,remu,jal,jalr,lb,lh,lw,lbu,lhu,sb,sh,sw,slti,sltiu,slt,sltu,lui,mul,mulh,mulhsu,mulhu,slli,srli,srai,sll,srl,sra,commit_once,commit_twice,memory,max_div,max_mul,load_merge",
       "result": "the six campaign tests ended `ok` after 7.8, 12.5, 14.0, 15.0, 15.7 and 20.4 min; four shards stopped the search of `load_store` at the budget again"
+    },
+    {
+      "commit": "fed0e9820",
+      "command": "uv run tools/mutate.py --only '^load_store\\.' --shard 0-4/5 --report load-store --budget 900 --guests auipc,addi,xori,ori,andi,add,sub,xor,or,and,beq,bne,blt,bge,bltu,bgeu,div,divu,rem,remu,jal,jalr,lb,lh,lw,lbu,lhu,sb,sh,sw,slti,sltiu,slt,sltu,lui,mul,mulh,mulhsu,mulhu,slli,srli,srai,sll,srl,sra,commit_once,commit_twice,memory,max_div,max_mul,load_merge",
+      "result": "the five campaign tests ended `ok` after 7.9, 9.2, 12.7, 13.3 and 15.9 min; no shard stopped the search of `load_store`"
     }
   ]
 }
