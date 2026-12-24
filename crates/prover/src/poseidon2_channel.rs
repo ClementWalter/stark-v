@@ -21,6 +21,9 @@
 //!   for domain separation from node hashing.
 
 use air::digest::{Digest8, M31Word};
+use air::poseidon2::poseidon2_permutation_packed;
+#[cfg(feature = "parallel")]
+use rayon::prelude::*;
 use runner::poseidon2::{RATE, T, poseidon2_permutation};
 use serde::{Deserialize, Serialize};
 use stwo::core::channel::{Channel, MerkleChannel};
@@ -30,7 +33,9 @@ use stwo::core::proof_of_work::GrindOps;
 use stwo::core::vcs::hash::Hash;
 use stwo::core::vcs_lifted::merkle_hasher::MerkleHasherLifted;
 use stwo::prover::backend::simd::SimdBackend;
-use stwo::prover::backend::{Col, Column, ColumnOps, CpuBackend};
+use stwo::prover::backend::simd::column::BaseColumn;
+use stwo::prover::backend::simd::m31::{N_LANES, PackedM31};
+use stwo::prover::backend::{Col, ColumnOps, CpuBackend};
 use stwo::prover::vcs_lifted::ops::MerkleOpsLifted;
 
 use crate::proof_shape::ProofHasher;
@@ -192,7 +197,8 @@ impl Channel for Poseidon2M31Channel {
 }
 
 /// Incremental leaf hasher: the sponge state plus the fill position.
-#[derive(Clone, Debug)]
+/// STWO's proof types are serde only for a hasher that is.
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Poseidon2M31MerkleHasher {
     state: [u32; T],
     filled: usize,
@@ -256,8 +262,7 @@ impl MerkleChannel for Poseidon2M31MerkleChannel {
 }
 
 // -----------------------------------------------------------------------------
-// SimdBackend support: hash columns are plain vectors, tree building delegates
-// to the generic CpuBackend implementation. Correct first, fast later.
+// Hash columns have the same representation on both backends.
 // -----------------------------------------------------------------------------
 
 impl ColumnOps<Poseidon2M31Hash> for SimdBackend {
@@ -268,21 +273,156 @@ impl ColumnOps<Poseidon2M31Hash> for SimdBackend {
     }
 }
 
+type PackedState = [PackedM31; T];
+
+/// Convert packed zero (possibly P) to canonical words before exposing any digest.
+fn unpack_digests(state: &PackedState) -> [Poseidon2M31Hash; N_LANES] {
+    let words: [_; RATE] = core::array::from_fn(|i| state[i].to_array());
+    core::array::from_fn(|lane| Poseidon2M31Hash(core::array::from_fn(|i| words[i][lane].0)))
+}
+
+/// Lifting repeats conjugate pairs, leaving the low bit unchanged.
+fn source_row(row: usize, repeats: usize) -> usize {
+    (row / (2 * repeats)) * 2 + (row & 1)
+}
+
+struct LeafGroup<'a> {
+    columns: &'a [&'a BaseColumn],
+    // Number of final leaves covered by one packed permutation.
+    span: usize,
+}
+
+/// Carry the partial sponge across height changes without materializing a layer of states.
+fn hash_lifted_blocks(
+    groups: &[LeafGroup<'_>],
+    start: usize,
+    output: &mut [Poseidon2M31Hash],
+    prefix: &PackedState,
+    filled: usize,
+    parent_span: usize,
+) {
+    let (group, rest) = groups.split_first().expect("nonempty column groups");
+    let span = group.span;
+    let repeats = parent_span / span;
+    for (offset, chunk) in output.chunks_mut(span).enumerate() {
+        let first = start + offset * span;
+        let block = first / span;
+        let mut state = if repeats == 1 {
+            *prefix
+        } else {
+            let base = (block % repeats) * N_LANES;
+            prefix.map(|word| {
+                let lanes = word.to_array();
+                PackedM31::from_array(core::array::from_fn(|lane| {
+                    lanes[source_row(base + lane, repeats)]
+                }))
+            })
+        };
+        let mut slot = filled;
+        for column in group.columns {
+            let value = if column.length < N_LANES {
+                let lanes = column.data[0].to_array();
+                PackedM31::from_array(core::array::from_fn(|lane| {
+                    lanes[source_row(lane, N_LANES / column.length)]
+                }))
+            } else {
+                column.data[block]
+            };
+            state[slot] += value;
+            slot += 1;
+            if slot == RATE {
+                poseidon2_permutation_packed(&mut state);
+                slot = 0;
+            }
+        }
+        if rest.is_empty() {
+            state[slot] += BaseField::from(1);
+            poseidon2_permutation_packed(&mut state);
+            let hashes = unpack_digests(&state);
+            let base = first % span;
+            for (row, leaf) in chunk.iter_mut().enumerate() {
+                *leaf = hashes[source_row(base + row, span / N_LANES)];
+            }
+        } else {
+            hash_lifted_blocks(rest, first, chunk, &state, slot, span);
+        }
+    }
+}
+
 impl MerkleOpsLifted<Poseidon2M31MerkleHasher> for SimdBackend {
     fn build_leaves(
         columns: &[&Col<Self, BaseField>],
         lifting_log_size: u32,
     ) -> Col<Self, Poseidon2M31Hash> {
-        let cpu_columns: Vec<Vec<BaseField>> = columns.iter().map(|col| col.to_cpu()).collect();
-        let cpu_refs: Vec<&Vec<BaseField>> = cpu_columns.iter().collect();
-        <CpuBackend as MerkleOpsLifted<Poseidon2M31MerkleHasher>>::build_leaves(
-            &cpu_refs,
-            lifting_log_size,
-        )
+        if columns.is_empty() {
+            return vec![Poseidon2M31MerkleHasher::default().finalize()];
+        }
+        let count = 1usize << lifting_log_size;
+        if count < N_LANES {
+            let scalar = columns
+                .iter()
+                .map(|column| column.as_slice().to_vec())
+                .collect::<Vec<_>>();
+            return <CpuBackend as MerkleOpsLifted<Poseidon2M31MerkleHasher>>::build_leaves(
+                &scalar.iter().collect::<Vec<_>>(),
+                lifting_log_size,
+            );
+        }
+        let groups = columns
+            .chunk_by(|a, b| a.length == b.length)
+            .map(|columns| {
+                let len = columns[0].length;
+                assert!(len >= 2 && len.is_power_of_two() && len <= count);
+                LeafGroup {
+                    columns,
+                    span: count / (len / N_LANES).max(1),
+                }
+            })
+            .collect::<Vec<_>>();
+        assert!(
+            columns
+                .windows(2)
+                .all(|pair| pair[0].length <= pair[1].length)
+        );
+        let initial = Poseidon2M31MerkleHasher::default()
+            .state
+            .map(|word| PackedM31::broadcast(BaseField::from(word)));
+        // Power-of-two chunk boundaries never split a packed input block.
+        const CHUNK: usize = 4096;
+        let mut leaves = vec![Poseidon2M31Hash::default(); count];
+        #[cfg(feature = "parallel")]
+        let chunks = leaves.par_chunks_mut(CHUNK).enumerate();
+        #[cfg(not(feature = "parallel"))]
+        let chunks = leaves.chunks_mut(CHUNK).enumerate();
+        chunks.for_each(|(index, chunk)| {
+            hash_lifted_blocks(&groups, index * CHUNK, chunk, &initial, 0, groups[0].span);
+        });
+        leaves
     }
 
     fn build_next_layer(prev_layer: &Col<Self, Poseidon2M31Hash>) -> Col<Self, Poseidon2M31Hash> {
-        <CpuBackend as MerkleOpsLifted<Poseidon2M31MerkleHasher>>::build_next_layer(prev_layer)
+        let count = prev_layer.len() / 2;
+        if count < N_LANES {
+            return <CpuBackend as MerkleOpsLifted<Poseidon2M31MerkleHasher>>::build_next_layer(
+                prev_layer,
+            );
+        }
+        let mut parents = vec![Poseidon2M31Hash::default(); count];
+        #[cfg(feature = "parallel")]
+        let chunks = parents.par_chunks_exact_mut(N_LANES).enumerate();
+        #[cfg(not(feature = "parallel"))]
+        let chunks = parents.chunks_exact_mut(N_LANES).enumerate();
+        chunks.for_each(|(block, output)| {
+            let children = &prev_layer[2 * block * N_LANES..];
+            let mut state = core::array::from_fn(|word| {
+                PackedM31::from_array(core::array::from_fn(|lane| {
+                    BaseField::from(children[2 * lane + word / RATE].0[word % RATE])
+                }))
+            });
+            poseidon2_permutation_packed(&mut state);
+            output.copy_from_slice(&unpack_digests(&state));
+        });
+        parents
     }
 }
 
@@ -299,6 +439,57 @@ mod tests {
     use air::digest::M31Word;
 
     use super::*;
+
+    #[rstest::rstest]
+    #[case::empty(&[], 3)]
+    #[case::short(&[1], 1)]
+    #[case::rate_minus_one(&[5; RATE - 1], 5)]
+    #[case::rate_plus_one(&[5; RATE + 1], 5)]
+    #[case::wide_prefix(&[4, 4, 4, 4, 4, 4, 4, 4, 5, 6, 8], 10)]
+    #[case::final_lift(&[1, 2, 4], 13)]
+    #[case::rate_boundary(&[4; RATE], 4)]
+    #[case::mixed(&[1, 2, 2, 3, 5, 5, 6, 6, 6], 6)]
+    #[case::lifted(&[1, 3, 6, 6], 9)]
+    #[case::multiple_chunks(&[1, 2, 8, 12, 13], 14)]
+    fn lifted_leaves_match_cpu(#[case] logs: &[u32], #[case] lifting: u32) {
+        let cpu = logs
+            .iter()
+            .enumerate()
+            .map(|(index, log)| {
+                (0..1u32 << *log)
+                    .map(|row| BaseField::from(row + 17 * index as u32))
+                    .collect::<Vec<_>>()
+            })
+            .collect::<Vec<_>>();
+        let packed = cpu
+            .iter()
+            .map(|col| col.iter().copied().collect::<Col<SimdBackend, BaseField>>())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            <SimdBackend as MerkleOpsLifted<Poseidon2M31MerkleHasher>>::build_leaves(
+                &packed.iter().collect::<Vec<_>>(),
+                lifting
+            ),
+            <CpuBackend as MerkleOpsLifted<Poseidon2M31MerkleHasher>>::build_leaves(
+                &cpu.iter().collect::<Vec<_>>(),
+                lifting
+            )
+        );
+    }
+
+    #[rstest::rstest]
+    #[case::scalar(8)]
+    #[case::one_block(16)]
+    #[case::multiple_blocks(256)]
+    fn packed_parents_match_cpu(#[case] count: usize) {
+        let children = (0..2 * count)
+            .map(|i| Poseidon2M31Hash(core::array::from_fn(|j| (i * RATE + j) as u32)))
+            .collect::<Vec<_>>();
+        assert_eq!(
+            <SimdBackend as MerkleOpsLifted<Poseidon2M31MerkleHasher>>::build_next_layer(&children),
+            <CpuBackend as MerkleOpsLifted<Poseidon2M31MerkleHasher>>::build_next_layer(&children)
+        );
+    }
 
     #[test]
     fn test_channel_mixing_changes_draws() {

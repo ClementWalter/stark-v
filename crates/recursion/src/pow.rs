@@ -9,6 +9,7 @@
 
 use core::fmt;
 
+use super::kernel::VerifierStep;
 use super::protocol::M31_BITS;
 use super::transcript::PowCheck;
 
@@ -35,7 +36,7 @@ pub mod pow_check_dsl {
         logup_batch: 1,
         embedded_proof_kind: crate::wire::ProofKind,
 
-        relation pow_check(5);
+        relation pow_check;
 
         fn pow_check(
             verifier_id, pow_kind, call_id, bits, word,
@@ -74,6 +75,17 @@ pub mod pow_check_dsl {
     }
 }
 
+// Consecutive kinds make the encoded step tag affine in the kind.
+const _: () = assert!(PowKind::Pcs.as_u32() == PowKind::Interaction.as_u32() + 1);
+const INTERACTION_TAG: u32 = VerifierStep::VerifyAndAbsorbInteractionPow { bits: 0 }
+    .encode()
+    .tag();
+const PCS_TAG: u32 = VerifierStep::VerifyAndAbsorbPcsPow { bits: 0 }
+    .encode()
+    .tag();
+const TAG_SLOPE: u32 = PCS_TAG - INTERACTION_TAG;
+const TAG_OFFSET: u32 = TAG_SLOPE * PowKind::Interaction.as_u32() - INTERACTION_TAG;
+
 pub mod pow_frame_dsl {
     stwo_macros::define_air_fns! {
         max_degree: 3,
@@ -83,17 +95,18 @@ pub mod pow_frame_dsl {
         logup_batch: 2,
         embedded_proof_kind: crate::wire::ProofKind,
 
-        relation transcript_pow_frame(14);
-        relation pow_check(5);
+        relation transcript_pow_frame;
+        relation pow_check;
 
         fn pow_frame(
             verifier_id, sequence, pow_kind, hash_id, call_id, bits,
             word_0, word_1, word_2, word_3,
             word_4, word_5, word_6, word_7,
         ) {
-            let pow_tag = pow_kind * 14 - 8;
+            let pow_tag = pow_kind * constant(crate::pow::TAG_SLOPE) - constant(crate::pow::TAG_OFFSET);
 
-            constrain enabler * (pow_kind - 1) * (pow_kind - 2);
+            constrain enabler * (pow_kind - constant(crate::pow::PowKind::Interaction as u32))
+                * (pow_kind - constant(crate::pow::PowKind::Pcs as u32));
 
             consume(enabler) transcript_pow_frame(
                 verifier_id, sequence, pow_tag, hash_id, call_id, bits,
@@ -112,7 +125,22 @@ pub use pow_check_dsl::component::air::{Component, Eval};
 pub use pow_frame_dsl::PowFrameTable;
 pub use pow_frame_dsl::component::air::{Component as FrameComponent, Eval as FrameEval};
 
-/// Records one arithmetic PoW check for a fixed verifier invocation.
+pub(crate) fn pow_steps(
+    plan: &super::kernel::VerifierControlPlan,
+) -> impl Iterator<Item = (usize, PowKind, u32)> + '_ {
+    plan.steps()
+        .iter()
+        .copied()
+        .enumerate()
+        .filter_map(|(sequence, step)| match step {
+            VerifierStep::VerifyAndAbsorbInteractionPow { bits } => {
+                Some((sequence, PowKind::Interaction, bits))
+            }
+            VerifierStep::VerifyAndAbsorbPcsPow { bits } => Some((sequence, PowKind::Pcs, bits)),
+            _ => None,
+        })
+}
+
 /// Records one arithmetic PoW check for a fixed verifier invocation.
 pub fn push_pow_check(
     table: &mut PowCheckTable,
@@ -124,20 +152,15 @@ pub fn push_pow_check(
         return Err(PowWitnessError::BitsOutOfRange { bits: check.bits });
     }
 
-    // push_row keeps the generated table declaration as the canonical column order.
-    let mut row = Vec::with_capacity(1 + 5 + 2 * M31_BITS);
-    row.extend([
-        1,
+    table.activate(pow_check_dsl::PowCheckActivation {
         verifier_id,
-        kind.as_u32(),
-        check.call_id,
-        check.bits,
-        check.word.as_u32(),
-    ]);
-    row.extend((0..M31_BITS).map(|bit| (check.word.as_u32() >> bit) & 1));
-    row.extend((0..M31_BITS).map(|bit| u32::from(bit < check.bits as usize)));
-    debug_assert_eq!(row.len(), 1 + 5 + 2 * M31_BITS);
-    table.push_row(&row);
+        pow_kind: kind.as_u32(),
+        call_id: check.call_id,
+        bits: check.bits,
+        word: check.word.as_u32(),
+        word_bit: core::array::from_fn(|bit| (check.word.as_u32() >> bit) & 1),
+        active: core::array::from_fn(|bit| u32::from(bit < check.bits as usize)),
+    });
     Ok(())
 }
 
@@ -149,21 +172,7 @@ pub fn push_pow_frames(
     trace: &super::transcript::TranscriptTrace,
 ) -> Result<(), PowFrameError> {
     trace.sponge_rows().map_err(PowFrameError::Transcript)?;
-    let schedule = plan
-        .steps()
-        .iter()
-        .copied()
-        .enumerate()
-        .filter_map(|(sequence, step)| match step {
-            super::kernel::VerifierStep::VerifyAndAbsorbInteractionPow { bits } => {
-                Some((sequence, PowKind::Interaction, bits))
-            }
-            super::kernel::VerifierStep::VerifyAndAbsorbPcsPow { bits } => {
-                Some((sequence, PowKind::Pcs, bits))
-            }
-            _ => None,
-        })
-        .collect::<Vec<_>>();
+    let schedule = pow_steps(plan).collect::<Vec<_>>();
     if schedule.len() != trace.pow_checks.len() {
         return Err(PowFrameError::KindCountMismatch {
             expected: trace.pow_checks.len(),
@@ -188,23 +197,16 @@ pub fn push_pow_frames(
             .ok_or(PowFrameError::DrawFrameMissing {
                 call_id: check.call_id,
             })?;
-        let output = frame.output.map(air::digest::M31Word::as_u32);
-        table.push(
+        table.activate(pow_frame_dsl::PowFrameActivation {
             verifier_id,
-            u32::try_from(sequence).map_err(|_| PowFrameError::SequenceOutOfRange { sequence })?,
-            kind.as_u32(),
-            frame.hash_id,
-            check.call_id,
-            check.bits,
-            output[0],
-            output[1],
-            output[2],
-            output[3],
-            output[4],
-            output[5],
-            output[6],
-            output[7],
-        );
+            sequence: u32::try_from(sequence)
+                .map_err(|_| PowFrameError::SequenceOutOfRange { sequence })?,
+            pow_kind: kind.as_u32(),
+            hash_id: frame.hash_id,
+            call_id: check.call_id,
+            bits: check.bits,
+            word: core::array::from_fn(|i| frame.output[i].as_u32()),
+        });
     }
     Ok(())
 }
@@ -463,6 +465,35 @@ mod tests {
             .evaluate(ExprEvaluator::new())
             .constraint_degree_bounds();
         assert_eq!((degrees.len(), degrees.into_iter().max()), (127, Some(2)));
+    }
+
+    #[rstest]
+    #[case::interaction(0, PowKind::Interaction)]
+    #[case::pcs(1, PowKind::Pcs)]
+    fn pow_tables_follow_the_encoded_step(#[case] index: usize, #[case] kind: PowKind) {
+        use pow_frame_dsl::prover_columns::PowFrameColumns;
+        use stwo::core::fields::m31::BaseField;
+
+        let plan = plan();
+        let trace = pow_trace();
+        let mut frames = PowFrameTable::new();
+        let mut checks = PowCheckTable::new();
+        push_pow_frames(&mut frames, 1, &plan, &trace).unwrap();
+        crate::universal_witness::push_pow_checks(&mut checks, 1, &plan, &trace).unwrap();
+        let step = plan.steps()[frames.sequence[index] as usize];
+        let frame_kind = frames.pow_kind[index];
+        let row = PowFrameColumns::from_iter(
+            frames
+                .into_columns()
+                .into_iter()
+                .map(|column| BaseField::from(column[index])),
+        );
+        // The transcript lookup follows the activation and carries the encoded tag.
+        let (_, entries) = row.evaluation();
+        assert_eq!(
+            (checks.pow_kind[index], frame_kind, entries[1].1[2].0),
+            (kind.as_u32(), kind.as_u32(), step.encode().tag()),
+        );
     }
 
     #[rstest]

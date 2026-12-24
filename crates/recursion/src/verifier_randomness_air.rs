@@ -27,10 +27,9 @@ use super::transcript::RecordingTranscriptBackend;
 use super::transcript_binding_air::UniversalTranscriptWitness;
 use super::transcript_program::VerifierTranscriptExecution;
 use super::wire::ProofKind;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
-const DRAW_WORDS: usize = 8;
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+const DRAW_WORDS: usize = air::poseidon2::RATE;
 
 /// Non-interchangeable semantic classes for verifier transcript draws.
 #[derive(Clone, Copy, Debug, Hash, PartialEq, Eq)]
@@ -307,8 +306,8 @@ stwo_macros::define_air_fns! {
         binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
     },
 
-    relation transcript_draw_output(15);
-    relation verifier_randomness_word(5);
+    relation transcript_draw_output;
+    relation verifier_randomness_word;
 
     fn verifier_randomness(
         output_0, output_1, output_2, output_3,
@@ -398,7 +397,10 @@ pub fn push_verifier_randomness(
         } else {
             [0; DRAW_WORDS]
         };
-        table.push_row_values(execution.is_some(), values);
+        table.activate_if(
+            execution.is_some(),
+            VerifierRandomnessActivation { output: values },
+        );
     }
     Ok(())
 }
@@ -429,22 +431,6 @@ fn operation_draw(
             verifier_id: row.fixed.verifier_id,
             sequence: row.fixed.sequence,
         })
-}
-
-impl VerifierRandomnessTable {
-    fn push_row_values(&mut self, active: bool, values: [u32; DRAW_WORDS]) {
-        self.push_row(&[
-            u32::from(active),
-            values[0],
-            values[1],
-            values[2],
-            values[3],
-            values[4],
-            values[5],
-            values[6],
-            values[7],
-        ]);
-    }
 }
 
 /// Invalid trusted randomness layout or transcript witness.

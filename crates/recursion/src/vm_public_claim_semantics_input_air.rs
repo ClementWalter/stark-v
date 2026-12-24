@@ -16,6 +16,7 @@ use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::circuit::use_counts_for_outputs;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 use crate::verifier_circuit::InputSource;
 
 use super::fixed_columns::fixed_columns;
@@ -23,9 +24,6 @@ use super::statement_input_air::VM_CLAIM_STATEMENT_SCOPE;
 use super::vm_public_claim_input_air::VM_CLAIM_SEMANTICS_SCOPE;
 use super::vm_public_claim_semantics_circuit::VmPublicClaimSemanticsCircuit;
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 /// Trusted input-node ownership for one fixed semantic circuit id.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -128,10 +126,10 @@ stwo_macros::define_air_fns! {
         statement_scope: VM_CLAIM_STATEMENT_SCOPE,
     },
 
-    relation vm_public_claim_word(3);
-    relation statement_word(3);
-    relation vm_public_io_digest(3);
-    relation wire(6);
+    relation vm_public_claim_word;
+    relation statement_word;
+    relation vm_public_io_digest;
+    relation wire;
 
     fn vm_public_claim_semantics_input(
         value,
@@ -230,7 +228,7 @@ pub fn push_vm_public_claim_semantics_inputs(
                 node_id: binding.node_id,
             });
         }
-        table.push(expected);
+        table.activate(VmPublicClaimSemanticsInputActivation { value: expected });
     }
     Ok(())
 }

@@ -604,4 +604,28 @@ mod tests {
         let draw = channel.consume_draw().expect("a draw follows the nonce");
         assert_ne!(draw[0], check_word);
     }
+
+    #[rstest]
+    fn a_schedule_with_one_step_left_is_not_finished(
+        #[values(VerifierSchema::Vm, VerifierSchema::Recursion)] schema: VerifierSchema,
+    ) {
+        let plan = plan_for_schema(schema, 1);
+        // Steps without a transcript operation can follow the last one.
+        let last = (0..plan.steps().len())
+            .rev()
+            .find_map(|next_sequence| {
+                ProfiledPoseidon2M31Channel {
+                    plan: Some(plan.clone()),
+                    next_sequence,
+                    ..Default::default()
+                }
+                .finish()
+                .err()
+            })
+            .expect("a schedule before its last transcript step is not finished");
+        assert!(matches!(
+            last,
+            ProfiledChannelError::UnconsumedStep { step, .. } if plan.steps().contains(&step)
+        ));
+    }
 }

@@ -49,6 +49,7 @@
 //! field, and `name: [{ field: "id_{}_field", ... }; N]` declares the repeated
 //! groups `name_0_field, ...` as one array of structs.
 
+mod activation;
 mod inputs;
 
 use std::collections::HashMap;
@@ -64,7 +65,7 @@ use syn::{Expr, Ident, LitStr, Path, Token, braced, bracketed, parenthesized, pa
 use crate::fixed_columns::FixedColumns;
 use crate::trace_tables::{
     LookupsDef, OpcodeDef, column_struct_name, const_eval, count_opcode_flags,
-    generate_prover_columns, generate_table, table_name,
+    generate_prover_columns, generate_table, generate_table_storage, table_name,
 };
 
 fn to_pascal_case(s: &str) -> String {
@@ -203,7 +204,7 @@ struct AirFnsInput {
     /// Relation bundle used by a generated embedded component. The default is
     /// the zkVM prover bundle; recursion supplies a bundle containing the exact
     /// shared relation instances used by its universal registry.
-    embedded_relations: Path,
+    embedded_relations: Option<Path>,
     /// Number of adjacent LogUp fractions combined in one interaction column
     /// for generated embedded components.
     logup_batch: usize,
@@ -224,11 +225,9 @@ struct AirFnsInput {
     embedded_params: Vec<(Ident, Expr)>,
     /// Optional witness VM integration used by generated access statements.
     vm_access: Option<(Path, Path)>,
-    /// Externally declared relations `relation name(arity);`, referenced by
-    /// `emit`/`consume` in bodies. Each becomes a `relation!` type and an
-    /// `AirFnRelations` field, so two function systems can share one
-    /// relation by drawing it once and passing it in.
-    relations: Vec<(Ident, usize)>,
+    /// Registry imports infer widths from flattened calls. Standalone systems
+    /// declare widths because they generate the relation types themselves.
+    relations: Vec<(Ident, Option<usize>)>,
     fns: Vec<AirFn>,
 }
 
@@ -300,9 +299,9 @@ impl Parse for AirFnsInput {
             input.parse::<Token![:]>()?;
             let path = input.parse::<Path>()?;
             input.parse::<Token![,]>()?;
-            path
+            Some(path)
         } else {
-            syn::parse_quote!(crate::relations::Relations)
+            None
         };
 
         let logup_batch = if input
@@ -437,7 +436,9 @@ impl Parse for AirFnsInput {
             None
         };
 
-        // Externally declared relations: `relation name(arity);`.
+        let registered = embedded.is_some()
+            && (embedded_proof_kind.is_some()
+                || (embedded_component && embedded_relations.is_none()));
         let mut relations = Vec::new();
         while input
             .cursor()
@@ -446,11 +447,21 @@ impl Parse for AirFnsInput {
         {
             input.parse::<Ident>()?;
             let name: Ident = input.parse()?;
-            let arity_content;
-            parenthesized!(arity_content in input);
-            let arity: syn::LitInt = arity_content.parse()?;
+            let arity = if registered {
+                if input.peek(syn::token::Paren) {
+                    return Err(
+                        input.error("registered relations use `relation name;` without a width")
+                    );
+                }
+                None
+            } else {
+                let content;
+                parenthesized!(content in input);
+                let arity: syn::LitInt = content.parse()?;
+                Some(arity.base10_parse()?)
+            };
             input.parse::<Token![;]>()?;
-            relations.push((name, arity.base10_parse()?));
+            relations.push((name, arity));
         }
 
         let mut fns: Vec<AirFn> = Vec::new();
@@ -651,8 +662,6 @@ struct Lowerer<'a> {
     cse: HashMap<String, Ident>,
     /// Flattened signatures of table-backed functions lowered so far.
     arities: &'a HashMap<String, (usize, usize)>,
-    /// Arities of externally declared relations.
-    relation_arities: &'a HashMap<String, usize>,
     inline_fns: &'a HashMap<String, AirFn>,
     fn_name: Ident,
     vm_access_enabled: bool,
@@ -1002,16 +1011,6 @@ impl Lowerer<'_> {
                             "split_m31 takes one felt and binds one four-limb array",
                         ));
                     }
-                    for (relation, arity) in
-                        [("range_check_8_8", 2usize), ("range_check_m31", 2usize)]
-                    {
-                        if self.relation_arities.get(relation) != Some(&arity) {
-                            return Err(syn::Error::new_spanned(
-                                call,
-                                format!("split_m31 requires `relation {relation}({arity});`"),
-                            ));
-                        }
-                    }
                     let (value, _) = self.lower(&call.args[0], scope, budget)?;
                     let limbs = std::array::from_fn(|position| {
                         let base = format_ident!("{}_{}", names[0], position);
@@ -1052,14 +1051,6 @@ impl Lowerer<'_> {
                             call,
                             "binary_u32 takes two four-limb words, an activity value, then add, sub, and, or, and xor selectors",
                         ));
-                    }
-                    for (relation, arity) in [("range_check_8_8", 2usize), ("bitwise", 4usize)] {
-                        if self.relation_arities.get(relation) != Some(&arity) {
-                            return Err(syn::Error::new_spanned(
-                                call,
-                                format!("binary_u32 requires `relation {relation}({arity});`"),
-                            ));
-                        }
                     }
                     let lhs = expect_word(&call.args[0], scope)?;
                     let rhs = expect_word(&call.args[1], scope)?;
@@ -1251,12 +1242,6 @@ impl Lowerer<'_> {
                             ),
                         ));
                     }
-                    if self.relation_arities.get("bitwise") != Some(&4) {
-                        return Err(syn::Error::new_spanned(
-                            call,
-                            format!("{callee} requires `relation bitwise(4);`"),
-                        ));
-                    }
                     let kind = match callee.to_string().as_str() {
                         "bitand" => BitwiseKind::And,
                         "bitor" => BitwiseKind::Or,
@@ -1324,12 +1309,6 @@ impl Lowerer<'_> {
                             format!(
                                 "{callee} takes two four-limb words, an optional range-check multiplicity, and binds `(result, carry_or_borrow)`"
                             ),
-                        ));
-                    }
-                    if self.relation_arities.get("range_check_8_8") != Some(&2) {
-                        return Err(syn::Error::new_spanned(
-                            call,
-                            format!("{callee} requires `relation range_check_8_8(2);`"),
                         ));
                     }
                     let lhs = expect_word(&call.args[0], scope)?;
@@ -1676,14 +1655,6 @@ impl Lowerer<'_> {
         scope: &HashMap<String, Value>,
         budget: usize,
     ) -> syn::Result<()> {
-        let Some(&arity) = self.relation_arities.get(&relation.to_string()) else {
-            return Err(syn::Error::new_spanned(
-                &relation,
-                format!(
-                    "unknown relation `{relation}` (declare it with `relation {relation}(arity);`)"
-                ),
-            ));
-        };
         let to_cell = |lowerer: &mut Self, expr: &Expr, base: Ident| -> syn::Result<Ident> {
             let (lowered, degree) = lowerer.lower(expr, scope, budget)?;
             // Degree-one tuple cells keep batched LogUp denominators within the AIR bound.
@@ -1720,12 +1691,6 @@ impl Lowerer<'_> {
             }
             let base = format_ident!("{}_e{}", relation, self.relation_entries.len());
             arg_cells.push(to_cell(self, arg, base)?);
-        }
-        if arg_cells.len() != arity {
-            return Err(syn::Error::new_spanned(
-                relation,
-                format!("relation has arity {arity}, got {} felts", arg_cells.len()),
-            ));
         }
         self.relation_entries
             .push((relation, arg_cells, emit, mult_cell));
@@ -1850,14 +1815,6 @@ impl Lowerer<'_> {
                 name.span(),
                 "access statements require `vm_access: { state: ..., tracer: ... },`",
             ));
-        }
-        for (relation, arity) in [("memory_access", 7usize), ("range_check_20", 1usize)] {
-            if self.relation_arities.get(relation) != Some(&arity) {
-                return Err(syn::Error::new(
-                    name.span(),
-                    format!("access statements require `relation {relation}({arity});`"),
-                ));
-            }
         }
         let (clock_expr, clock_degree) = self.lower(clock, scope, budget)?;
         let clock_cell = match &clock_expr {
@@ -2020,8 +1977,14 @@ impl Lowerer<'_> {
         let timestamp: Expr = syn::parse_quote!(#slots * #clock_cell + #slot);
         let addr_space: Expr = match &addr_space_cell {
             Some(cell) => syn::parse_quote!(#cell),
-            None if kind.is_register() => syn::parse_quote!(0),
-            None => syn::parse_quote!(1),
+            None => {
+                let tag = if kind.is_register() {
+                    crate::REGISTER_SPACE
+                } else {
+                    crate::MEMORY_SPACE
+                };
+                syn::parse_quote!(#tag)
+            }
         };
         self.add_relation_entry(
             format_ident!("memory_access"),
@@ -2354,7 +2317,6 @@ fn lower_fn(
     function: &AirFn,
     max_degree: usize,
     arities: &HashMap<String, (usize, usize)>,
-    relation_arities: &HashMap<String, usize>,
     inline_fns: &HashMap<String, AirFn>,
     options: LowerFnOptions<'_>,
 ) -> syn::Result<LoweredFn> {
@@ -2376,7 +2338,6 @@ fn lower_fn(
         access_count: 0,
         cse: HashMap::new(),
         arities,
-        relation_arities,
         inline_fns,
         fn_name: function.name.clone(),
         vm_access_enabled: options.vm_access_enabled,
@@ -2799,6 +2760,48 @@ fn generate_evaluation_impl(function: &LoweredFn) -> syn::Result<TokenStream2> {
     })
 }
 
+/// Intrinsics, arrays and explicit lookups all emit flattened entries. Check
+/// those entries together so every use in the block agrees on the width.
+fn resolve_relations(
+    imports: Vec<(Ident, Option<usize>)>,
+    functions: &[LoweredFn],
+) -> syn::Result<Vec<(Ident, usize)>> {
+    let mut widths = HashMap::new();
+    for (name, width) in &imports {
+        if widths.insert(name.to_string(), *width).is_some() {
+            return Err(syn::Error::new(
+                name.span(),
+                format!("duplicate relation `{name}`"),
+            ));
+        }
+    }
+    for (name, values, _, _) in functions.iter().flat_map(|f| &f.relation_entries) {
+        let width = widths
+            .get_mut(&name.to_string())
+            .ok_or_else(|| syn::Error::new(name.span(), format!("unknown relation `{name}`")))?;
+        let expected = *width.get_or_insert(values.len());
+        if expected != values.len() {
+            return Err(syn::Error::new(
+                name.span(),
+                format!(
+                    "relation `{name}` has arity {expected}, got {}",
+                    values.len()
+                ),
+            ));
+        }
+    }
+    // Declaration order fixes the order of the generated types and assertions.
+    imports
+        .into_iter()
+        .map(|(name, _)| {
+            let width = widths[&name.to_string()].ok_or_else(|| {
+                syn::Error::new(name.span(), format!("unused relation import `{name}`"))
+            })?;
+            Ok((name, width))
+        })
+        .collect()
+}
+
 pub fn define_air_fns(input: TokenStream) -> TokenStream {
     let AirFnsInput {
         max_degree,
@@ -2825,11 +2828,6 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
             }
         }
     }
-
-    let relation_arities: HashMap<String, usize> = external_relations
-        .iter()
-        .map(|(name, arity)| (name.to_string(), *arity))
-        .collect();
 
     let inline_fns: HashMap<String, AirFn> = fns
         .iter()
@@ -2861,7 +2859,6 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
             function,
             max_degree,
             &arities,
-            &relation_arities,
             &inline_fns,
             LowerFnOptions {
                 materialize_rets: embedded.is_some(),
@@ -2879,7 +2876,14 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
         }
     }
 
+    let external_relations = match resolve_relations(external_relations, &lowered) {
+        Ok(relations) => relations,
+        Err(error) => return error.into_compile_error().into(),
+    };
     if let Some(flags) = embedded {
+        let vm_registry = embedded_relations.is_none() && embedded_component;
+        let embedded_relations =
+            embedded_relations.unwrap_or_else(|| syn::parse_quote!(crate::relations::Relations));
         let constructors = match (&embedded_proof_kind, lowered.as_slice()) {
             (Some(proof_kind), [function]) => generate_uniform_constructors(
                 function,
@@ -2928,22 +2932,28 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
             component.extend(TokenStream::from(sources));
             return component;
         }
-        // In embedded mode the declared relations are NOT given their own
-        // generated types — `emit`/`consume` map onto the host
-        // `crate::relations::Relations` (an opcode emitting `program_access`,
-        // `memory_access`, range checks, …). The declarations only fix arity
-        // for the parser.
         let mut component = generate_embedded(
             &mut lowered,
             &flags,
             EmbeddedOptions {
                 component: embedded_component,
+                named_activation: embedded_proof_kind.is_some(),
                 relations_path: &embedded_relations,
                 logup_batch,
                 dynamic_component: embedded_dynamic_component,
                 vm_access: vm_access.as_ref(),
             },
         );
+        if vm_registry {
+            for (name, width) in &external_relations {
+                component.extend(TokenStream::from(quote! {
+                    const _: () = assert!(
+                        crate::relations::relation_types::#name::ARITY == #width,
+                        concat!("arity of `", stringify!(#name), "` differs from the VM registry"),
+                    );
+                }));
+            }
+        }
         component.extend(TokenStream::from(constructors));
         return component;
     }
@@ -3209,14 +3219,6 @@ fn generate_embedded_preprocessed(
         .to_compile_error()
         .into();
     }
-    if function.table.fields.len() != function.n_args {
-        return syn::Error::new(
-            function.name.span(),
-            "embedded_preprocessed functions must stay within the declared degree budget without materialized intermediates",
-        )
-        .to_compile_error()
-        .into();
-    }
     if function.relation_entries.is_empty() {
         return syn::Error::new(
             proc_macro2::Span::call_site(),
@@ -3230,6 +3232,7 @@ fn generate_embedded_preprocessed(
         .table
         .fields
         .iter()
+        .take(function.n_args)
         .map(ToString::to_string)
         .collect();
     let preprocessed = fixed_columns.flatten();
@@ -3296,6 +3299,9 @@ fn generate_embedded_preprocessed(
         .map(|(position, field)| (field.to_string(), position + 1))
         .collect();
     let has_committed = !committed_fields.is_empty();
+    // Only rows with witness fields carry a committed enabler.
+    let main_count = committed_fields.len() + usize::from(has_committed);
+    let fixed_count = preprocessed.len();
 
     let columns_type = column_struct_name(&function.name);
     let preprocessed_ids: Vec<&LitStr> = preprocessed.iter().map(|(_, id)| id).collect();
@@ -3308,7 +3314,10 @@ fn generate_embedded_preprocessed(
             lookups: LookupsDef::default(),
             air_only: false,
         };
-        generate_table(&committed_table)
+        let table = generate_table_storage(&committed_table, false);
+        let activation = activation::generate(function, &committed_table)
+            .unwrap_or_else(|error| error.to_compile_error());
+        quote!(#table #activation)
     } else {
         quote! {}
     };
@@ -3395,6 +3404,7 @@ fn generate_embedded_preprocessed(
     };
 
     let batches = logup_batches(n_entries, logup_batch);
+    let batch_count = batches.len();
     let constraint_skip = usize::from(!enabler_boolean);
     let finalize_logup = logup_finalize(logup_batch);
     let interaction_columns: Vec<TokenStream2> = batches
@@ -3465,6 +3475,10 @@ fn generate_embedded_preprocessed(
 
         /// Prover component wiring for a trusted preprocessed schedule.
         pub mod component {
+            pub const FIXED_COLUMN_COUNT: usize = #fixed_count;
+            pub const TRACE_COLUMN_COUNT: usize = FIXED_COLUMN_COUNT + #main_count
+                + #batch_count * stwo::core::fields::qm31::SECURE_EXTENSION_DEGREE;
+
             pub mod air {
                 use stwo::core::fields::m31::BaseField;
                 use stwo_constraint_framework::{EvalAtRow, FrameworkComponent, FrameworkEval};
@@ -3584,6 +3598,7 @@ fn generate_embedded_preprocessed(
 
 struct EmbeddedOptions<'a> {
     component: bool,
+    named_activation: bool,
     relations_path: &'a Path,
     logup_batch: usize,
     dynamic_component: bool,
@@ -3613,12 +3628,17 @@ fn generate_embedded(
     }
     function.table.fields.extend(flags.iter().cloned());
 
-    let table = generate_table(&function.table);
+    let named = options.named_activation && flags.is_empty() && options.vm_access.is_none();
+    let table = generate_table_storage(&function.table, !named);
+    let fill = if named {
+        activation::generate(function, &function.table)
+    } else {
+        generate_embedded_fill(function, flags, options.vm_access)
+    }
+    .unwrap_or_else(|error| error.to_compile_error());
     let prover_columns =
         generate_prover_columns(&function.table).unwrap_or_else(|e| e.to_compile_error());
     let evaluation = generate_evaluation_impl(function).unwrap_or_else(|e| e.to_compile_error());
-    let fill = generate_embedded_fill(function, flags, options.vm_access)
-        .unwrap_or_else(|e| e.to_compile_error());
     let component = if options.component {
         if function.relation_entries.is_empty() {
             // No emit/consume statements: the Poseidon2 adapter, which emits
@@ -3706,6 +3726,7 @@ fn generate_embedded_opcode_component(
     let pp_relations: Vec<&Ident> = preprocessed.iter().map(|(_, r)| *r).collect();
     let n_preprocessed = preprocessed.len();
     let batches = logup_batches(n_entries, logup_batch);
+    let batch_count = batches.len();
     let finalize_logup = logup_finalize(logup_batch);
     let interaction_columns: Vec<TokenStream2> = batches
         .iter()
@@ -3842,6 +3863,10 @@ fn generate_embedded_opcode_component(
     quote! {
         /// Prover component wiring for the embedded opcode.
         pub mod component {
+            pub const FIXED_COLUMN_COUNT: usize = 0;
+            pub const TRACE_COLUMN_COUNT: usize = super::prover_columns::#columns_type::<()>::SIZE
+                + #batch_count * stwo::core::fields::qm31::SECURE_EXTENSION_DEGREE;
+
             pub mod air {
                 use stwo_constraint_framework::{EvalAtRow, FrameworkComponent, FrameworkEval};
 
@@ -3966,6 +3991,11 @@ fn generate_embedded_poseidon2_component(
     quote! {
         /// Prover component wiring for the embedded Poseidon2 permutation.
         pub mod component {
+            pub const FIXED_COLUMN_COUNT: usize = 0;
+            // Two paired fractions cover input, narrow, wide and atomic I/O.
+            pub const TRACE_COLUMN_COUNT: usize = super::prover_columns::#columns_type::<()>::SIZE
+                + 2 * stwo::core::fields::qm31::SECURE_EXTENSION_DEGREE;
+
             pub mod air {
                 use num_traits::One;
                 use crate::relation_eval::{
@@ -4170,6 +4200,8 @@ fn generate_embedded_poseidon2_component(
 /// The embedded row-fill: run the cells, push the row (flags appended),
 /// return the outputs.
 fn generate_access_fill_step(step: &FillStep, state_path: &Path) -> syn::Result<TokenStream2> {
+    let register_space = crate::REGISTER_SPACE;
+    let memory_space = crate::MEMORY_SPACE;
     let base_field = quote!(stwo::core::fields::m31::BaseField);
     match step {
         FillStep::AccessPrepare {
@@ -4190,8 +4222,8 @@ fn generate_access_fill_step(step: &FillStep, state_path: &Path) -> syn::Result<
                 let addr_space = addr_space.as_ref().expect("dynamic access address space");
                 quote! {
                     match #addr_space.0 {
-                        0 => #register_read,
-                        1 => #memory_read,
+                        #register_space => #register_read,
+                        #memory_space => #memory_read,
                         _ => panic!("word access address space must be zero or one"),
                     }
                 }
@@ -4232,8 +4264,8 @@ fn generate_access_fill_step(step: &FillStep, state_path: &Path) -> syn::Result<
                 let addr_space = addr_space.as_ref().expect("dynamic access address space");
                 quote! {
                     match #addr_space.0 {
-                        0 => #register_read,
-                        1 => #memory_read,
+                        #register_space => #register_read,
+                        #memory_space => #memory_read,
                         _ => panic!("word access address space must be zero or one"),
                     }
                 }
@@ -4256,8 +4288,8 @@ fn generate_access_fill_step(step: &FillStep, state_path: &Path) -> syn::Result<
                 let addr_space = addr_space.as_ref().expect("dynamic access address space");
                 quote! {
                     match #addr_space.0 {
-                        0 => #register_trace,
-                        1 => #memory_trace,
+                        #register_space => #register_trace,
+                        #memory_space => #memory_trace,
                         _ => panic!("word access address space must be zero or one"),
                     }
                 }
@@ -4284,8 +4316,8 @@ fn generate_access_fill_step(step: &FillStep, state_path: &Path) -> syn::Result<
                     let addr_space = addr_space.as_ref().expect("dynamic access address space");
                     quote! {
                         match #addr_space.0 {
-                            0 => { #register_write }
-                            1 => { #memory_write }
+                            #register_space => { #register_write }
+                            #memory_space => { #memory_write }
                             _ => panic!("word access address space must be zero or one"),
                         }
                     }
@@ -5144,6 +5176,65 @@ fn generate_harness(lowered: &[LoweredFn]) -> TokenStream2 {
 mod tests {
     use super::*;
 
+    fn registered_width(body: TokenStream2) -> syn::Result<usize> {
+        let input: AirFnsInput = syn::parse2(quote! {
+            max_degree: 3,
+            embedded: [],
+            embedded_component: true,
+            relation pair;
+            fn row(x, word: [felt; 2]) { #body return x; }
+        })?;
+        let function = lower_fn(
+            &input.fns[0],
+            input.max_degree,
+            &HashMap::new(),
+            &HashMap::new(),
+            LowerFnOptions {
+                materialize_rets: true,
+                fixed_params: &std::collections::HashSet::new(),
+                vm_access_enabled: false,
+                materialize_relation_args: true,
+            },
+        )?;
+        Ok(resolve_relations(input.relations, &[function])?[0].1)
+    }
+
+    #[test]
+    fn registered_relation_flattens_arrays_before_comparing_widths() {
+        let width = registered_width(quote! { emit pair(word); consume pair(x, x); });
+        assert_eq!(width.expect("matching widths"), 2);
+    }
+
+    #[test]
+    fn registered_relation_rejects_inconsistent_calls() {
+        let width = registered_width(quote! { emit pair(word); consume pair(x); });
+        assert_eq!(
+            width.unwrap_err().to_string(),
+            "relation `pair` has arity 2, got 1"
+        );
+    }
+
+    #[test]
+    fn registered_relation_needs_a_use() {
+        let width = registered_width(quote! {});
+        assert_eq!(
+            width.unwrap_err().to_string(),
+            "unused relation import `pair`"
+        );
+    }
+
+    #[test]
+    fn registered_relation_cannot_redeclare_its_width() {
+        let input = syn::parse2::<AirFnsInput>(quote! {
+            max_degree: 3,
+            embedded: [],
+            embedded_component: true,
+            relation pair(2);
+            fn row(x) { emit pair(x, x); return x; }
+        });
+        assert!(input.is_err_and(|e| e.to_string().contains("without a width")));
+    }
+
     /// Lowers one function whose row holds the given accesses.
     fn lower_accesses(body: TokenStream2) -> syn::Result<LoweredFn> {
         let input: AirFnsInput = syn::parse2(quote! {
@@ -5157,10 +5248,6 @@ mod tests {
             &input.fns[0],
             input.max_degree,
             &HashMap::new(),
-            &HashMap::from([
-                ("memory_access".to_string(), 7),
-                ("range_check_20".to_string(), 1),
-            ]),
             &HashMap::new(),
             LowerFnOptions {
                 materialize_rets: false,
@@ -5221,7 +5308,6 @@ mod tests {
         let lowered = lower_fn(
             &input.fns[0],
             input.max_degree,
-            &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
             LowerFnOptions {

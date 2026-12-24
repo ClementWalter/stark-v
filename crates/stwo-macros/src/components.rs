@@ -179,6 +179,11 @@ fn render_trace_components(entries: &[ComponentEntry]) -> TokenStream2 {
         quote! {
             #[doc = #doc]
             pub mod #name {
+                pub const TRACE_COLUMN_COUNT: usize =
+                    ::air::trace::prover_columns::#columns_type::<()>::SIZE
+                    + ::air::trace::prover_columns::#columns_type::<()>::LOOKUP_BATCHES
+                        * stwo::core::fields::qm31::SECURE_EXTENSION_DEGREE;
+
                 pub mod air {
                     use air::relation_eval::{
                         DynamicRelationEvalAtRow, DynamicRelationFrameworkEval,
@@ -481,6 +486,8 @@ fn render_components(
     // positional representation generated from the same order used by
     // `Components::new`, `verifiers`, and the composition visitor.
     let component_count = opcodes.len() + lookups.len();
+    let trace_names = opcodes.iter().map(|component| &component.name);
+    let trace_fields = opcodes.iter().map(|component| &component.name);
     let component_names = opcodes
         .iter()
         .map(|component| &component.name)
@@ -961,6 +968,11 @@ fn render_components(
 
         /// Component order used by claims, claimed sums, and composition evaluation.
         pub const COMPONENT_COUNT: usize = #component_count;
+        /// Widths of all trees preceding composition, in the VM proof only.
+        pub const TRACE_COLUMN_COUNT: usize =
+            0 #(+ #trace_names::TRACE_COLUMN_COUNT)* #(+ lookups::#lookups::TRACE_COLUMN_COUNT)*;
+        pub const FIXED_COLUMN_COUNT: usize =
+            0 #(+ lookups::#lookups::FIXED_COLUMN_COUNT)*;
         pub const COMPONENT_NAMES: [&str; COMPONENT_COUNT] = [
             #(stringify!(#component_names),)*
         ];
@@ -1007,6 +1019,15 @@ fn render_components(
         }
 
         impl Claim {
+            /// Execution tables can be padded, but lookup rows must match the committed domain.
+            pub const fn with_trace_log_size(log_size: u32) -> Self {
+                Self {
+                    #(#trace_fields: log_size,)*
+                    #(#lookups: <crate::preprocessed::#lookups::Table as
+                        crate::preprocessed::PreprocessedTable>::LOG_SIZE,)*
+                }
+            }
+
             pub fn from_component_log_sizes(log_sizes: [u32; COMPONENT_COUNT]) -> Self {
                 Self {
                     #(#claim_from_component_log_sizes)*
@@ -1014,7 +1035,7 @@ fn render_components(
                 }
             }
 
-            pub fn component_log_sizes(&self) -> [u32; COMPONENT_COUNT] {
+            pub const fn component_log_sizes(&self) -> [u32; COMPONENT_COUNT] {
                 [
                     #(#claim_component_log_sizes)*
                     #(#lookup_claim_component_log_sizes)*
@@ -1205,6 +1226,12 @@ fn render_lookup_components(tables: &[Ident]) -> TokenStream2 {
         quote! {
             pub mod #table {
                 //! Lookup multiplicity component for a preprocessed table.
+
+                pub const FIXED_COLUMN_COUNT: usize =
+                    crate::relations::relation_types::#table::ARITY;
+                // One multiplicity and one secure running sum.
+                pub const TRACE_COLUMN_COUNT: usize = FIXED_COLUMN_COUNT + 1
+                    + stwo::core::fields::qm31::SECURE_EXTENSION_DEGREE;
 
                 pub mod air {
                     use air::relation_eval::{

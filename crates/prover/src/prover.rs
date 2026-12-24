@@ -59,6 +59,34 @@ pub trait VmClaimTranscript<C: Channel> {
     ) -> Result<(), Self::Error>;
 }
 
+/// The scheme builds trees on the prover and replays roots on the verifier.
+pub(crate) fn bind_vm_main<C: Channel, T: VmClaimTranscript<C>, S>(
+    transcript: &T,
+    channel: &mut C,
+    public_data: &PublicData,
+    claim: &crate::components::Claim,
+    scheme: &mut S,
+    preprocessing: impl FnOnce(&mut S, &mut C),
+    main: impl FnOnce(&mut S, &mut C),
+) -> Result<(), T::Error> {
+    transcript.bind_before_commitments(channel, public_data)?;
+    preprocessing(scheme, channel);
+    main(scheme, channel);
+    transcript.bind_after_main_commitment(channel, public_data, claim)
+}
+
+/// STWO starts from the channel after the interaction claim and its tree.
+pub(crate) fn bind_vm_interaction<C: Channel, T: VmClaimTranscript<C>>(
+    transcript: &T,
+    channel: &mut C,
+    claim: &InteractionClaim,
+    commit: impl FnOnce(&mut C),
+) -> Result<(), T::Error> {
+    transcript.bind_interaction_claim(channel, claim)?;
+    commit(channel);
+    Ok(())
+}
+
 /// Ordinary stark-v transcript policy used by the public VM prover API.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NativeVmClaimTranscript;
@@ -318,43 +346,39 @@ where
     let channel = &mut channel;
     let mut commitment_scheme = CommitmentSchemeProver::<_, MC>::new(config, &twiddles);
 
-    // 4. Public data
-    transcript
-        .bind_before_commitments(channel, &public_data)
-        .map_err(VmTranscriptProvingError::Transcript)?;
-
-    // 5. Load preprocessed trace — reconstruct from cached data and inject directly
-    //    (skips interpolation, extension, and Merkle tree building)
-    let span = span!(Level::INFO, "Load preprocessed trace").entered();
+    // 4–7. Bind the public data, preprocessed tree, main tree and trace claim.
     let preprocessed_ids = preprocessing.column_ids();
-    info!("Preprocessed trace ids len: {}", preprocessed_ids.len());
-
-    let (polynomials, merkle_prover) = preprocessing.to_commitment_tree();
-    let root = merkle_prover.layers[0][0];
-    commitment_scheme
-        .trees
-        .push(stwo::core::utils::MaybeOwned::Owned(CommitmentTreeProver {
-            polynomials,
-            commitment: merkle_prover,
-        }));
-    MC::mix_root(channel, root);
-    span.exit();
-
-    // 6. Main execution trace (opcode + multiplicity columns)
-    let span = span!(Level::INFO, "Main trace").entered();
     let claim: crate::components::Claim = (&traces).into();
-    let columns = traces.columns_cloned();
-    info!("Main trace columns committed: {}", columns.len());
-
-    let mut tree_builder = commitment_scheme.tree_builder();
-    tree_builder.extend_evals(columns);
-    tree_builder.commit(channel);
-    span.exit();
-
-    // 7. Mix claim into channel
-    transcript
-        .bind_after_main_commitment(channel, &public_data, &claim)
-        .map_err(VmTranscriptProvingError::Transcript)?;
+    bind_vm_main(
+        transcript,
+        channel,
+        &public_data,
+        &claim,
+        &mut commitment_scheme,
+        |scheme, channel| {
+            // Reuse cached polynomials and the Merkle tree without interpolating.
+            let _span = span!(Level::INFO, "Load preprocessed trace").entered();
+            info!("Preprocessed trace ids len: {}", preprocessed_ids.len());
+            let (polynomials, merkle_prover) = preprocessing.to_commitment_tree();
+            let root = merkle_prover.layers[0][0];
+            scheme
+                .trees
+                .push(stwo::core::utils::MaybeOwned::Owned(CommitmentTreeProver {
+                    polynomials,
+                    commitment: merkle_prover,
+                }));
+            MC::mix_root(channel, root);
+        },
+        |scheme, channel| {
+            let _span = span!(Level::INFO, "Main trace").entered();
+            let columns = traces.columns_cloned();
+            info!("Main trace columns committed: {}", columns.len());
+            let mut tree_builder = scheme.tree_builder();
+            tree_builder.extend_evals(columns);
+            tree_builder.commit(channel);
+        },
+    )
+    .map_err(VmTranscriptProvingError::Transcript)?;
 
     // 8. Commit the detached Poseidon2 trace before either interaction seed is drawn.
     let poseidon2_committed = commit_poseidon2_precompile::<MC>(
@@ -386,14 +410,14 @@ where
         claimed_sum,
         log_sizes: interaction_log_sizes,
     };
-    transcript
-        .bind_interaction_claim(channel, &interaction_claim)
-        .map_err(VmTranscriptProvingError::Transcript)?;
-    if !interaction_trace.is_empty() {
-        let mut tree_builder = commitment_scheme.tree_builder();
-        tree_builder.extend_evals(interaction_trace);
-        tree_builder.commit(channel);
-    }
+    bind_vm_interaction(transcript, channel, &interaction_claim, |channel| {
+        if !interaction_trace.is_empty() {
+            let mut tree_builder = commitment_scheme.tree_builder();
+            tree_builder.extend_evals(interaction_trace);
+            tree_builder.commit(channel);
+        }
+    })
+    .map_err(VmTranscriptProvingError::Transcript)?;
     span.exit();
 
     // 11. Create components

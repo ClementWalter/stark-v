@@ -61,6 +61,12 @@ macro_rules! component_interaction {
     };
 }
 
+// Shared VM entries already name the component module.
+macro_rules! component_width {
+    ([] $($module:ident)::+, $width:ident) => { $($module)::+::component::$width };
+    ([$shared:ident] $($module:ident)::+, $width:ident) => { $($module)::+::$width };
+}
+
 macro_rules! universal_roster {
     ($($(#[$kind:ident])? $name:ident => $($module:ident)::+),+ $(,)?) => {
         /// Canonical component order: commitment, interaction, and composition order.
@@ -69,6 +75,11 @@ macro_rules! universal_roster {
 
         /// Number of universal components and interaction claimed sums.
         pub const UNIVERSAL_COMPONENT_COUNT: usize = [$(stringify!($name)),+].len();
+
+        pub(crate) const TRACE_COLUMN_COUNT: usize =
+            0 $(+ component_width!([$($kind)?] $($module)::+, TRACE_COLUMN_COUNT))+;
+        pub(crate) const FIXED_COLUMN_COUNT: usize =
+            0 $(+ component_width!([$($kind)?] $($module)::+, FIXED_COLUMN_COUNT))+;
 
         /// Path segments of the module that authors each component's AIR.
         pub const UNIVERSAL_COMPONENT_MODULES: [&[&str]; UNIVERSAL_COMPONENT_COUNT] =
@@ -96,21 +107,35 @@ macro_rules! universal_roster {
         }
 
         /// Generates every interaction trace and claimed sum from the
-        /// committed `original` and trusted `fixed` columns.
+        /// committed and fixed columns, returning each pair to the caller
+        /// as soon as its interaction trace is complete.
         pub(crate) fn gen_universal_interactions(
-            original: &PerComponent<UniversalTrace>,
-            fixed: &PerComponent<UniversalTrace>,
+            original: PerComponent<UniversalTrace>,
+            fixed: PerComponent<UniversalTrace>,
             proof_kind: ProofKind,
             relations: &UniversalRelations,
+            mut finish_component: impl FnMut(UniversalTrace, UniversalTrace),
         ) -> (PerComponent<UniversalTrace>, PerComponent<SecureField>) {
-            $(let $name = component_interaction!(
-                [$($kind)?] $($module)::+,
-                &original.$name, &fixed.$name, proof_kind, relations
-            );)+
+            $(let $name = {
+                let original_columns = original.$name;
+                let fixed_columns = fixed.$name;
+                let interaction = component_interaction!(
+                    [$($kind)?] $($module)::+,
+                    &original_columns, &fixed_columns, proof_kind, relations
+                );
+                finish_component(original_columns, fixed_columns);
+                interaction
+            };)+
             (
                 PerComponent { $($name: $name.0),+ },
                 PerComponent { $($name: $name.1),+ },
             )
+        }
+
+        impl PerComponent<u32> {
+            pub(crate) const fn log_sizes(self) -> [u32; UNIVERSAL_COMPONENT_COUNT] {
+                [$(self.$name),+]
+            }
         }
 
         impl<T> PerComponent<T> {

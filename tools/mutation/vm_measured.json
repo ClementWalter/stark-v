@@ -1,0 +1,16 @@
+{
+  "hardware": "x86-64, 4 cores, 16 GB",
+  "runs": [
+    {
+      "commit": "b8ad4f472",
+      "command": "uv run tools/mutate.py --shard 0-2/3 --report vm --budget 120 --guests auipc,addi,xori,ori,andi,add,sub,xor,or,and,beq,bne,blt,bge,bltu,bgeu,div,divu,rem,remu,jal,jalr,lb,lh,lw,lbu,lhu,sb,sh,sw,slti,sltiu,slt,sltu,lui,mul,mulh,mulhsu,mulhu,slli,srli,srai,sll,srl,sra,commit_once,commit_twice,memory,max_div,max_mul,load_merge",
+      "result": "three shards at once, ok after 71.3, 71.3 and 79.8 min, 12,976 MB used at most on the machine; the search of 12 components was cut by the budget. The probe of this run had no pass over the rows that exercise an idle constraint"
+    },
+    {
+      "commit": "b8ad4f472",
+      "command": "RULE_REPORT=long.json RULE_GUESTS=long_run RULE_BUDGET=240 cargo test --release -p prover --test rule_campaign -- --ignored --exact campaign",
+      "result": "ok in 26.63 s, 2,675,760 kB resident at most: the clock component, which only a long run fills"
+    }
+  ],
+  "budget": 120
+}

@@ -33,9 +33,7 @@ use super::vm_public_claim::{
 };
 use super::vm_public_claim_input_air::{VM_PUBLIC_INPUT_KIND, VM_PUBLIC_OUTPUT_KIND};
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 /// Trusted two-lane sponge schedule for one claim capacity.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,10 +176,10 @@ stwo_macros::define_air_fns! {
         segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
     },
 
-    relation poseidon2_io(32);
-    relation vm_public_io_word(3);
-    relation vm_public_io_hash_state(18);
-    relation vm_public_io_digest(3);
+    relation poseidon2_io;
+    relation vm_public_io_word;
+    relation vm_public_io_hash_state;
+    relation vm_public_io_digest;
 
     fn vm_public_io_hash(
         previous_0, previous_1, previous_2, previous_3,
@@ -398,7 +396,7 @@ pub fn push_vm_public_io_word_hashes(
     };
     if !active {
         for _ in &preprocessed.rows {
-            table.push_row_values(&[0; 41]);
+            table.push_padding();
         }
         return Ok(());
     }
@@ -431,12 +429,11 @@ pub fn push_vm_public_io_word_hashes(
                     as u32;
             }
             let output = poseidon2_traced_state(poseidon2, permutation_input, false, true);
-            let mut values = Vec::with_capacity(41);
-            values.push(1);
-            values.extend(state);
-            values.extend(chunk);
-            values.extend(output);
-            table.push_row_values(&values);
+            table.activate(VmPublicIoHashActivation {
+                previous: state,
+                chunk,
+                output,
+            });
             state = output;
         }
         let expected = if io_kind == VM_PUBLIC_INPUT_KIND {
@@ -451,12 +448,6 @@ pub fn push_vm_public_io_word_hashes(
         row_offset += lane_rows;
     }
     Ok(())
-}
-
-impl VmPublicIoHashTable {
-    fn push_row_values(&mut self, values: &[u32]) {
-        self.push_row(values);
-    }
 }
 
 /// Invalid trusted IO schedule or claim witness.

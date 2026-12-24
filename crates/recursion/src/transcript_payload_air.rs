@@ -32,9 +32,8 @@ use super::transcript_binding_air::{TranscriptCallPreprocessed, UniversalTranscr
 use super::transcript_layout::{TranscriptLayout, TranscriptLayoutError, TranscriptWordSource};
 use super::transcript_program::VerifierTranscriptExecution;
 use super::wire::ProofKind;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 const PREPROCESSED_TREE: u32 = 0;
 /// Statement word that starts the recursion root.
 pub const RECURSION_ROOT_START: u32 = canonical_layout::JOB_RECURSION_ROOT_START as u32;
@@ -722,8 +721,8 @@ stwo_macros::define_air_fns! {
         vm_air_claimed_sum_kind: VerifierInputKind::AirClaimedSum.as_u32(),
     },
 
-    relation transcript_payload_word(9);
-    relation verifier_input_word(5);
+    relation transcript_payload_word;
+    relation verifier_input_word;
 
     fn transcript_payload(
         value,
@@ -812,7 +811,7 @@ pub fn push_transcript_payloads(
         } else {
             0
         };
-        table.push(value);
+        table.activate(TranscriptPayloadActivation { value });
     }
     Ok(())
 }

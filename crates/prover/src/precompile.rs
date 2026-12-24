@@ -537,9 +537,8 @@ mod hash_binding_dsl {
         max_degree: 3,
         embedded: [],
         embedded_component: true,
-        embedded_relations: crate::relations::Relations,
 
-        relation poseidon2_io(32);
+        relation poseidon2_io;
 
         fn hash_binding(
             in_0, in_1, in_2, in_3, in_4, in_5, in_6, in_7,
@@ -819,6 +818,52 @@ mod tests {
     /// Squares of 0..6 — the honest host/precompile multiset.
     fn square_pairs() -> Vec<(u32, u32)> {
         (0u32..6).map(|x| (x, x * x)).collect()
+    }
+
+    const SEEDS: [u32; 2] = [3, 5];
+
+    fn seeds(words: [u32; 2]) -> [SecureField; 2] {
+        words.map(|word| SecureField::from(BaseField::from(word)))
+    }
+
+    /// The seeds in order, then the nonce, absorbed without the shared code.
+    fn joint_digest(words: [u32; 2], nonce: u64) -> Blake2sHash {
+        let mut channel = Blake2sChannel::default();
+        channel.mix_felts(&seeds(words));
+        channel.mix_u64(nonce);
+        channel.digest()
+    }
+
+    /// Prover and verifier share this code, so a value it leaves out would
+    /// change both transcripts alike.
+    #[rstest::rstest]
+    #[case::honest(SEEDS, 9)]
+    #[case::vm_seed([4, 5], 9)]
+    #[case::poseidon2_seed([3, 6], 9)]
+    #[case::swapped_seeds([5, 3], 9)]
+    #[case::nonce(SEEDS, 10)]
+    fn a_constituent_absorbs_both_seeds_and_the_nonce(#[case] words: [u32; 2], #[case] nonce: u64) {
+        let mut channel = Blake2sChannel::default();
+        let proof = JointInteractionProof { pow_nonce: nonce };
+        bind_joint_interaction(&mut channel, seeds(words), proof);
+        assert_eq!(channel.digest(), joint_digest(words, nonce));
+    }
+
+    #[test]
+    fn the_prover_absorbs_both_seeds_and_the_nonce() {
+        let mut channel = Blake2sChannel::default();
+        let proof = prove_joint_interaction_in_channel(&mut channel, seeds(SEEDS), true);
+        assert_eq!(channel.digest(), joint_digest(SEEDS, proof.pow_nonce));
+    }
+
+    #[test]
+    fn the_verifier_absorbs_both_seeds_and_the_nonce() {
+        let proof =
+            prove_joint_interaction_in_channel(&mut Blake2sChannel::default(), seeds(SEEDS), true);
+        let mut channel = Blake2sChannel::default();
+        verify_joint_interaction_in_channel(&mut channel, seeds(SEEDS), proof, true)
+            .expect("the nonce passes the check");
+        assert_eq!(channel.digest(), joint_digest(SEEDS, proof.pow_nonce));
     }
 
     #[test]

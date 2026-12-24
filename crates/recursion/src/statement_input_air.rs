@@ -33,10 +33,8 @@ use super::transcript_binding_air::TranscriptCallPreprocessed;
 use super::transcript_layout::TranscriptLayout;
 use super::transcript_payload_air::{CONSUME_ONCE, VerifierInputKind};
 use super::wire::ProofKind;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 use crate::universal_relations::UniversalRelations;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 pub const SEGMENT_STATEMENT_SCOPE: u32 = 0;
 pub const LEFT_STATEMENT_SCOPE: u32 = 1;
@@ -241,8 +239,8 @@ stwo_macros::define_air_fns! {
         vm_claim_scope: VM_CLAIM_STATEMENT_SCOPE,
     },
 
-    relation verifier_input_word(5);
-    relation statement_word(3);
+    relation verifier_input_word;
+    relation statement_word;
 
     fn statement_input(
         value,
@@ -334,9 +332,17 @@ pub fn push_statement_inputs(
         } else {
             0
         };
-        table.push(value);
+        table.activate(StatementInputActivation { value });
     }
     Ok(())
+}
+
+pub(crate) const STATEMENT_WORD: prover::relations::RelationDescriptor =
+    UniversalRelations::descriptor("statement_word");
+
+/// Shared tuple order for the public verifier term and the child circuit.
+pub(crate) fn statement_word_tuple<T>(scope: T, index: T, word: T) -> [T; STATEMENT_WORD.size] {
+    [scope, index, word]
 }
 
 /// Verifier-owned contribution that emits every public parent statement word.
@@ -357,11 +363,11 @@ fn statement_scope_terms(
     for (index, word) in words.into_iter().enumerate() {
         let index = u32::try_from(index)
             .map_err(|_| StatementInputError::WordIndexOutOfRange { word_index: index })?;
-        let denominator: QM31 = relations.statement_word.combine(&[
+        let denominator: QM31 = relations.statement_word.combine(&statement_word_tuple(
             M31::from(scope),
             M31::from(index),
             M31::from(word.as_u32()),
-        ]);
+        ));
         total += denominator.inverse();
     }
     Ok(total)

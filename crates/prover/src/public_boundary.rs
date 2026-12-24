@@ -4,6 +4,7 @@
 //! limbs and presence bits for every slot of a fixed-capacity claim.
 
 use air::relations::relation_types::{journal, memory_access, merkle, registers_state};
+use air::trace::{MEMORY_SPACE, REGISTER_SPACE};
 use air::trees::{FINAL_MEMORY_ROLE, INITIAL_MEMORY_ROLE, PROGRAM_ROLE};
 use stwo::core::fields::m31::M31;
 
@@ -67,7 +68,7 @@ pub const PUBLIC_CHALLENGES: [u32; 4] = [
 
 /// Input words are contiguous at four-byte intervals.
 pub fn input_offset(index: u32) -> u32 {
-    index.saturating_mul(4)
+    index.saturating_mul(air::WORD_BYTES)
 }
 
 /// Each mandatory tuple belongs to the segment. Optional tuples also require
@@ -131,7 +132,7 @@ pub fn visit_public_terms<C: BoundaryClaim>(
             Positive,
             None,
             memory(
-                0,
+                REGISTER_SPACE,
                 address.clone(),
                 constant(0),
                 claim.bytes(Word::InitialRegister(reg))?,
@@ -141,7 +142,7 @@ pub fn visit_public_terms<C: BoundaryClaim>(
             Negative,
             None,
             memory(
-                0,
+                REGISTER_SPACE,
                 address,
                 claim.scalar(RegisterClock(reg)),
                 claim.bytes(Word::FinalRegister(reg))?,
@@ -152,7 +153,12 @@ pub fn visit_public_terms<C: BoundaryClaim>(
         emit(
             Positive,
             Some(present),
-            memory(1, address, constant(0), claim.bytes(Word::Input(index))?),
+            memory(
+                MEMORY_SPACE,
+                address,
+                constant(0),
+                claim.bytes(Word::Input(index))?,
+            ),
         )?;
     }
     for (index, present) in claim.outputs().enumerate() {
@@ -160,7 +166,7 @@ pub fn visit_public_terms<C: BoundaryClaim>(
             Negative,
             Some(present),
             memory(
-                1,
+                MEMORY_SPACE,
                 claim.scalar(OutputAddress(index)),
                 claim.scalar(OutputClock(index)),
                 claim.bytes(Word::Output(index))?,

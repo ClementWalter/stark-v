@@ -6,6 +6,7 @@
 #![allow(clippy::possible_missing_comma)]
 
 use stwo::core::fields::m31::M31;
+use stwo::prover::backend::simd::m31::PackedM31;
 
 pub const T: usize = 16;
 /// Sponge rate in words; the other half of the state is capacity.
@@ -67,118 +68,78 @@ pub const INTERNAL_MATRIX: [u32; 16] = [
     1404946132, 1549369918, 709303410, 1284988537, 1490838740, 115945821, 754131590, 800486749,
 ];
 
+trait Word: Copy + From<M31> + core::ops::Add<Output = Self> + core::ops::Mul<Output = Self> {}
+
+impl Word for M31 {}
+impl Word for PackedM31 {}
+
 #[inline]
-fn add_m31(a: u32, b: u32) -> u32 {
-    (M31::from(a) + M31::from(b)).0
+fn apply_m4<F: Word>([a, b, c, d]: [F; 4]) -> [F; 4] {
+    let ab = a + b;
+    let cd = c + d;
+    let t2 = (b + b) + cd;
+    let t3 = (d + d) + ab;
+    let t4 = ((cd + cd) + (cd + cd)) + t3;
+    let t5 = ((ab + ab) + (ab + ab)) + t2;
+    [t3 + t5, t5, t2 + t4, t4]
 }
 
 #[inline]
-fn mul_m31(a: u32, b: u32) -> u32 {
-    (M31::from(a) * M31::from(b)).0
-}
-
-#[inline]
-fn square_m31(x: u32) -> u32 {
-    (M31::from(x) * M31::from(x)).0
-}
-
-#[inline]
-fn apply_m4(x: [u32; 4]) -> [u32; 4] {
-    let t0 = add_m31(x[0], x[1]);
-    let t02 = add_m31(t0, t0);
-    let t1 = add_m31(x[2], x[3]);
-    let t12 = add_m31(t1, t1);
-    let t2 = add_m31(add_m31(x[1], x[1]), t1);
-    let t3 = add_m31(add_m31(x[3], x[3]), t0);
-    let t4 = add_m31(add_m31(t12, t12), t3);
-    let t5 = add_m31(add_m31(t02, t02), t2);
-    let t6 = add_m31(t3, t5);
-    let t7 = add_m31(t2, t4);
-    [t6, t5, t7, t4]
-}
-
-#[inline]
-fn apply_external_round_matrix(state: &mut [u32; 16]) {
-    for i in 0..4 {
-        let base = 4 * i;
-        let out = apply_m4([
-            state[base],
-            state[base + 1],
-            state[base + 2],
-            state[base + 3],
-        ]);
-        state[base] = out[0];
-        state[base + 1] = out[1];
-        state[base + 2] = out[2];
-        state[base + 3] = out[3];
+fn apply_external_round_matrix<F: Word>(state: &mut [F; T]) {
+    for block in state.as_chunks_mut::<4>().0 {
+        *block = apply_m4(*block);
     }
-
     for j in 0..4 {
-        let mut sum = 0u32;
-        sum = add_m31(sum, state[j]);
-        sum = add_m31(sum, state[j + 4]);
-        sum = add_m31(sum, state[j + 8]);
-        sum = add_m31(sum, state[j + 12]);
-        for i in 0..4 {
-            let idx = 4 * i + j;
-            state[idx] = add_m31(state[idx], sum);
+        let sum = (state[j] + state[j + 4]) + (state[j + 8] + state[j + 12]);
+        for block in state.as_chunks_mut::<4>().0 {
+            block[j] = block[j] + sum;
         }
     }
 }
 
 #[inline]
-fn apply_internal_round_matrix(state: &mut [u32; 16]) {
-    let mut sum = 0u32;
-    for val in state.iter() {
-        sum = add_m31(sum, *val);
-    }
+fn sbox<F: Word>(word: F, constant: u32) -> F {
+    let x = word + F::from(M31::from(constant));
+    let square = x * x;
+    (square * square) * x
+}
 
-    for (state_i, matrix_i) in state.iter_mut().zip(INTERNAL_MATRIX.iter()) {
-        *state_i = add_m31(mul_m31(*state_i, *matrix_i), sum);
+#[inline]
+fn full_round<F: Word>(state: &mut [F; T], constants: &[u32; T]) {
+    for (word, &constant) in state.iter_mut().zip(constants) {
+        *word = sbox(*word, constant);
+    }
+    apply_external_round_matrix(state);
+}
+
+fn permute<F: Word>(state: &mut [F; T]) {
+    apply_external_round_matrix(state);
+    let (first, last) = EXTERNAL_ROUND_CONSTS.split_at(FULL_ROUNDS / 2);
+    for constants in first {
+        full_round(state, constants);
+    }
+    for constant in INTERNAL_ROUND_CONSTS {
+        state[0] = sbox(state[0], constant);
+        let sum = state[1..].iter().fold(state[0], |acc, &word| acc + word);
+        for (word, diagonal) in state.iter_mut().zip(INTERNAL_MATRIX) {
+            *word = *word * F::from(M31::from(diagonal)) + sum;
+        }
+    }
+    for constants in last {
+        full_round(state, constants);
     }
 }
 
-/// The plain Poseidon2 permutation over `[M31; 16]`, without trace recording.
-///
-/// Same rounds, constants, and matrices as [`poseidon2_traced_state`]; used by the
-/// proof-system channel and Merkle hasher where no AIR trace is needed.
+/// Plain permutation with canonical input reduction and output words.
 pub fn poseidon2_permutation(state: &mut [u32; T]) {
-    apply_external_round_matrix(state);
+    let mut field = state.map(M31::from);
+    permute(&mut field);
+    *state = field.map(|word| word.0);
+}
 
-    for round_consts in EXTERNAL_ROUND_CONSTS.iter().take(FULL_ROUNDS / 2) {
-        for (state_i, round_const) in state.iter_mut().zip(round_consts.iter()) {
-            *state_i = add_m31(*state_i, *round_const);
-        }
-        let initial_state = *state;
-        for state_i in state.iter_mut() {
-            *state_i = square_m31(square_m31(*state_i));
-        }
-        for (state_i, init_i) in state.iter_mut().zip(initial_state.iter()) {
-            *state_i = mul_m31(*state_i, *init_i);
-        }
-        apply_external_round_matrix(state);
-    }
-
-    for round_const in INTERNAL_ROUND_CONSTS.iter() {
-        state[0] = add_m31(state[0], *round_const);
-        let initial_state = state[0];
-        state[0] = mul_m31(square_m31(square_m31(state[0])), initial_state);
-        apply_internal_round_matrix(state);
-    }
-
-    for round_consts in EXTERNAL_ROUND_CONSTS.iter().skip(FULL_ROUNDS / 2) {
-        for (state_i, round_const) in state.iter_mut().zip(round_consts.iter()) {
-            *state_i = add_m31(*state_i, *round_const);
-        }
-        let initial_state = *state;
-        for state_i in state.iter_mut() {
-            *state_i = square_m31(square_m31(*state_i));
-        }
-        for (state_i, init_i) in state.iter_mut().zip(initial_state.iter()) {
-            *state_i = mul_m31(*state_i, *init_i);
-        }
-        apply_external_round_matrix(state);
-    }
+/// Each SIMD lane holds an independent permutation.
+pub fn poseidon2_permutation_packed(state: &mut [PackedM31; T]) {
+    permute(state);
 }
 
 /// Hash two full-width child digests and return the complete permutation output.
@@ -300,6 +261,37 @@ pub fn poseidon2_traced_digest(
 #[cfg(test)]
 mod permutation_tests {
     use super::*;
+    use crate::relations::relation_types::{poseidon2, poseidon2_io};
+
+    // The permutation adapter emits prefix or full-state tuples without local declarations.
+    #[rstest::rstest]
+    #[case::state(poseidon2::ARITY, T)]
+    #[case::input_output(poseidon2_io::ARITY, 2 * T)]
+    fn adapter_width_matches_registry(#[case] width: usize, #[case] expected: usize) {
+        assert_eq!(width, expected);
+    }
+
+    #[test]
+    fn packed_matches_scalar_per_lane() {
+        use stwo::core::fields::m31::P;
+        use stwo::prover::backend::simd::m31::N_LANES;
+
+        let input: [[u32; T]; N_LANES] =
+            core::array::from_fn(|lane| core::array::from_fn(|word| P - (lane * T + word) as u32));
+        let mut packed = core::array::from_fn(|word| {
+            PackedM31::from_array(core::array::from_fn(|lane| M31(input[lane][word])))
+        });
+        poseidon2_permutation_packed(&mut packed);
+        let actual = packed.map(PackedM31::to_array);
+        let expected = input.map(|mut state| {
+            poseidon2_permutation(&mut state);
+            state
+        });
+        assert_eq!(
+            actual,
+            core::array::from_fn(|word| core::array::from_fn(|lane| M31(expected[lane][word])))
+        );
+    }
 
     #[test]
     fn test_fill_matches_permutation() {

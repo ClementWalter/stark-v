@@ -22,15 +22,13 @@ use super::control_air::{
     SEGMENT_VERIFIER_ID,
 };
 use super::fixed_columns::fixed_columns;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 use query_bits_dsl::QueryBitsFixedRow;
 use query_mapping_dsl::QueryMappingFixedRow;
 
 use super::protocol::{FixedProofShape, M31_BITS, ProofShapeError, ValidatedPcsParameters};
 use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 /// Non-interchangeable uses of one transcript-derived query position.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -454,9 +452,9 @@ pub mod query_bits_dsl {
             raw_query_kind: VerifierRandomnessKind::RawQuery.as_u32(),
         },
 
-        relation verifier_randomness_word(5);
-        relation query_bits(33);
-        relation query_bit_value(4);
+        relation verifier_randomness_word;
+        relation query_bits;
+        relation query_bit_value;
 
         fn query_bits(
             word, canonical_inverse,
@@ -602,8 +600,8 @@ pub mod query_mapping_dsl {
             binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
         },
 
-        relation query_bits(33);
-        relation query_position(6);
+        relation query_bits;
+        relation query_position;
 
         fn query_mapping(
             position, offset,
@@ -704,9 +702,13 @@ pub fn push_query_positions(
             let bits = core::array::from_fn(|bit| (raw >> bit) & 1);
             let zero_count = M31_BITS as u32 - raw.count_ones();
             let inverse = BaseField::from(zero_count).inverse().0;
-            push_bits_row(bits_table, true, raw, inverse, bits);
+            bits_table.activate(query_bits_dsl::QueryBitsActivation {
+                word: raw,
+                canonical_inverse: inverse,
+                bit: bits,
+            });
         } else {
-            push_bits_row(bits_table, false, 0, 0, [0; M31_BITS]);
+            bits_table.push_padding();
         }
     }
     for row in &preprocessed.mapping_rows {
@@ -715,9 +717,13 @@ pub fn push_query_positions(
             let raw = word.as_u32();
             let bits = core::array::from_fn(|bit| (raw >> bit) & 1);
             let (position, offset) = row.evaluate(word)?;
-            push_mapping_row(mapping_table, true, position, offset, bits);
+            mapping_table.activate(query_mapping_dsl::QueryMappingActivation {
+                position,
+                offset,
+                bit: bits,
+            });
         } else {
-            push_mapping_row(mapping_table, false, 0, 0, [0; M31_BITS]);
+            mapping_table.push_padding();
         }
     }
     Ok(())
@@ -802,32 +808,6 @@ fn query_word(
                 .ok_or(QueryPositionError::QueryMissing { verifier_id, query })
         })
         .transpose()
-}
-
-fn push_bits_row(
-    table: &mut QueryBitsTable,
-    active: bool,
-    word: u32,
-    canonical_inverse: u32,
-    bits: [u32; M31_BITS],
-) {
-    let mut row = Vec::with_capacity(1 + 2 + M31_BITS);
-    row.extend([u32::from(active), word, canonical_inverse]);
-    row.extend(bits);
-    table.push_row(&row);
-}
-
-fn push_mapping_row(
-    table: &mut QueryMappingTable,
-    active: bool,
-    position: u32,
-    offset: u32,
-    bits: [u32; M31_BITS],
-) {
-    let mut row = Vec::with_capacity(1 + 2 + M31_BITS);
-    row.extend([u32::from(active), position, offset]);
-    row.extend(bits);
-    table.push_row(&row);
 }
 
 /// Invalid profile geometry, universal witness, or canonical position.

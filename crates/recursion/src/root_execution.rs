@@ -127,9 +127,9 @@ fn digest(words: Poseidon2Digest) -> Result<Digest8, RootExecutionError> {
 
 #[cfg(test)]
 mod tests {
-    use air::digest::RecursionPreprocessedRoot;
+    use air::digest::{ProtocolId, RecursionPreprocessedRoot};
     use prover::PublicData;
-    use prover::e2e::{ensure_guest_built, guest_bin_dir};
+    use prover::e2e::{ensure_guest_built, guest_bin_dir, patchable_guest_elf, with_instruction};
     use prover::program_binding::HaltState;
     use rstest::{fixture, rstest};
     use runner::{RunResult, run_with_input};
@@ -259,6 +259,25 @@ mod tests {
         assert_eq!(honest.check(), Err(expected.to_owned()));
     }
 
+    #[rstest]
+    fn a_root_of_another_protocol_is_rejected(mut honest: Received) {
+        let actual = honest.execution;
+        honest.execution = CompleteExecutionStatement::new(
+            ProtocolId::from(crate::test_fixtures::digest(50)),
+            actual.program(),
+            actual.initial_state(),
+            actual.final_state(),
+            actual.public_input(),
+            actual.public_output(),
+            actual.total_cycles(),
+        )
+        .expect("the protocol does not change the run");
+        assert_eq!(
+            honest.check(),
+            Err("root protocol does not match the expected execution".to_owned())
+        );
+    }
+
     /// A root whose statement commits to the received public words themselves.
     fn root_over_public_words(change: fn(&mut IoEntries)) -> Received {
         let elf = guest_elf("input_len_echo");
@@ -315,6 +334,59 @@ mod tests {
                 .map(|execution| execution.halt),
             Err("public output words do not encode the claimed output length".to_owned())
         );
+    }
+
+    /// Checks the root of one guest against another, which differ in their
+    /// second instruction. It writes no register that a later one reads.
+    fn check_across([proven, expected]: [u32; 2]) -> Result<HaltState, String> {
+        let elf = patchable_guest_elf();
+        let pc = runner::load_elf(&elf).expect("guest ELF loads").entry + 4;
+        let elf_with = |word| with_instruction(&elf, pc, word);
+        let run = run_with_input(&elf_with(proven), &[], 10_000_000).expect("guest halts");
+        let data = PublicData::new(&run).expect("run has public data");
+        let profile = frozen_protocol_profile().expect("frozen profile is valid");
+        let job = execution_job(
+            &profile,
+            std::slice::from_ref(&data),
+            run.cycles,
+            1,
+            RecursionPreprocessedRoot::default(),
+        )
+        .expect("an honest run has a statement");
+        let received = Received {
+            execution: *job.complete(),
+            program: ProgramCommitment::from_elf(&elf_with(expected))
+                .expect("guest ELF is a program"),
+            io: data.io_entries,
+            halt_flag: run.halt_flag,
+            profile,
+        };
+        received.check().map(|execution| execution.halt)
+    }
+
+    /// `add x0, x0, x0`
+    const ADD_X0: u32 = 0x0000_0033;
+    /// `slli x0, x0, 0` and a word that differs in a bit the decoder ignores.
+    const SHIFTS: [u32; 2] = [0x0000_1013, 0x0200_1013];
+
+    #[rstest]
+    #[case::zero_word(
+        [ADD_X0, 0],
+        "root program does not match the expected execution"
+    )]
+    #[case::code_bytes(
+        SHIFTS,
+        "root initial machine state does not match the expected execution"
+    )]
+    fn a_root_binds_the_code_of_its_elf(#[case] words: [u32; 2], #[case] expected: &str) {
+        assert_eq!(check_across(words), Err(expected.to_owned()));
+    }
+
+    #[rstest]
+    #[case::addition(ADD_X0)]
+    #[case::shift(SHIFTS[1])]
+    fn a_root_is_accepted_for_its_own_elf(#[case] word: u32) {
+        assert!(check_across([word; 2]).is_ok());
     }
 
     #[rstest]

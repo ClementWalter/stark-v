@@ -23,9 +23,7 @@ use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::transcript_payload_air::VerifierInputKind;
 use super::verifier_randomness_air::VerifierRandomnessKind;
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 const VM_ASSERTIONS: [VerifierStep; 2] = [
     VerifierStep::AssertVmSharedRelation,
@@ -320,9 +318,9 @@ stwo_macros::define_air_fns! {
         interaction_seed_kind: VerifierRandomnessKind::InteractionSeed.as_u32(),
     },
 
-    relation verifier_step(7);
-    relation verifier_input_word(5);
-    relation verifier_randomness_word(5);
+    relation verifier_step;
+    relation verifier_input_word;
+    relation verifier_randomness_word;
 
     fn vm_public_logup_control(
         value_a,
@@ -445,7 +443,7 @@ pub fn push_vm_public_logup_control(
             ),
             (BinderKind::None, _) | (_, None) => (0, 0),
         };
-        table.push(value_a, value_b);
+        table.activate(VmPublicLogupControlActivation { value_a, value_b });
     }
     Ok(())
 }

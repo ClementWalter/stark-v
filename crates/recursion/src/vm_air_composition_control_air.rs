@@ -20,9 +20,7 @@ use super::fixed_columns::fixed_columns;
 use super::kernel::{VerifierControlPlan, VerifierSchema, VerifierStep};
 use super::vm_air_composition_circuit::VmAirCompositionProfile;
 use super::wire::ProofKind;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 
 /// Trusted universal AIR-composition control rows for fixed circuit profiles.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -289,7 +287,7 @@ stwo_macros::define_air_fns! {
         binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
     },
 
-    relation verifier_step(7);
+    relation verifier_step;
 
     fn vm_air_composition_control(
         row_mask,
@@ -377,7 +375,7 @@ impl std::error::Error for VmAirCompositionControlError {}
 mod tests {
     use crate::universal_relations::UniversalRelations;
     use num_traits::Zero;
-    use prover::components::COMPONENT_NAMES;
+
     use prover::poseidon2_channel::Poseidon2M31Channel;
     use rstest::rstest;
     use stwo::core::fields::FieldExpOps;
@@ -399,14 +397,10 @@ mod tests {
     }
 
     fn component_log_sizes() -> [u32; VM_AIR_COMPONENT_COUNT] {
-        core::array::from_fn(|index| match COMPONENT_NAMES[index] {
-            "bitwise" => 18,
-            "range_check_20" | "range_check_8_8_4" => 20,
-            "range_check_8_11" => 19,
-            "range_check_8_8" => 16,
-            "range_check_m31" => 15,
-            _ => 6,
-        })
+        prover::components::Claim::with_trace_log_size(
+            crate::profile::VM_DYNAMIC_COMPONENT_LOG_SIZE,
+        )
+        .component_log_sizes()
     }
 
     fn profile() -> VmAirCompositionProfile {

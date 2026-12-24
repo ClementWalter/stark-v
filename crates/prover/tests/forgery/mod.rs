@@ -10,6 +10,7 @@
 #![allow(dead_code)]
 
 use std::collections::BTreeMap;
+use std::ops::{Deref, DerefMut};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use air::poseidon2::{
@@ -17,7 +18,7 @@ use air::poseidon2::{
 };
 use air::trace::{Tracer, access_timestamp};
 use prover::{PcsConfig, VerificationError, preprocess, prove_rv32im, verify_rv32im};
-use runner::RunResult;
+use runner::{Memory, RunResult, load_elf};
 use stwo::core::fields::m31::P;
 
 pub use air::trees::{
@@ -31,8 +32,42 @@ pub struct Leaf {
     pub openings: u32,
 }
 
-/// Leaves by tree index (a byte address).
-pub type Leaves = BTreeMap<u32, Leaf>;
+/// Leaves by tree index (a byte address), and the subtrees that no row opens.
+#[derive(Clone, Debug, Default)]
+pub struct Leaves {
+    leaves: BTreeMap<u32, Leaf>,
+    /// Digests by depth and index. The code is in the memory trees this way.
+    unopened: BTreeMap<(u32, u32), Poseidon2Digest>,
+}
+
+impl Leaves {
+    /// Lists every byte of `image` that no row opens as a leaf, in place of the
+    /// subtrees. The root is the same, and a forgery can then change one leaf.
+    pub fn with_image(mut self, image: &Memory) -> Self {
+        self.unopened.clear();
+        for address in image.keys() {
+            let value = u32::from(image.read_u8(address));
+            self.leaves
+                .entry(address)
+                .or_insert(Leaf { value, openings: 0 });
+        }
+        self
+    }
+}
+
+impl Deref for Leaves {
+    type Target = BTreeMap<u32, Leaf>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.leaves
+    }
+}
+
+impl DerefMut for Leaves {
+    fn deref_mut(&mut self) -> &mut Self::Target {
+        &mut self.leaves
+    }
+}
 
 /// How proving a run with the stock prover and verifying the proof ended.
 #[derive(Debug, PartialEq, Eq)]
@@ -92,6 +127,12 @@ pub fn guest_run() -> RunResult {
     let elf = std::fs::read(prover::e2e::guest_bin_dir().join("base_alu_reg_output"))
         .expect("base_alu_reg_output elf");
     runner::run(&elf, 1_000_000).expect("run")
+}
+
+/// Memory that the ELF of [`guest_run`] loads.
+pub fn guest_image() -> Memory {
+    let elf = prover::e2e::patchable_guest_elf();
+    load_elf(&elf).expect("guest ELF loads").memory
 }
 
 /// Runs a guest that calls COMMIT once on `a0`.
@@ -238,7 +279,7 @@ pub fn drop_one_fetch(tracer: &mut Tracer, pc: u32) -> [u32; 4] {
 /// The leaves opened by the program rows.
 pub fn program_leaves(tracer: &Tracer) -> Leaves {
     let program = &tracer.program;
-    let mut leaves = Leaves::new();
+    let mut leaves = Leaves::default();
     for row in 0..program.addr.len() {
         let word = [
             program.value_0[row],
@@ -256,10 +297,11 @@ pub fn program_leaves(tracer: &Tracer) -> Leaves {
     leaves
 }
 
-/// The leaves opened by the memory rows of one tree.
+/// The leaves opened by the memory rows of one tree, and the subtrees that its
+/// node rows leave unopened. It reads the node rows, so it precedes a reset.
 pub fn memory_leaves(tracer: &Tracer, role: u32) -> Leaves {
     let memory = &tracer.memory;
-    let mut leaves = Leaves::new();
+    let mut leaves = Leaves::default();
     for row in 0..memory.addr.len() {
         if memory.role[row] != role {
             continue;
@@ -277,7 +319,48 @@ pub fn memory_leaves(tracer: &Tracer, role: u32) -> Leaves {
             );
         }
     }
+    leaves.unopened = unopened_subtrees(tracer, role);
     leaves
+}
+
+/// Children that the node rows of one tree report as unopened. The empty ones
+/// are left out, because `push_tree` supplies them.
+fn unopened_subtrees(tracer: &Tracer, role: u32) -> BTreeMap<(u32, u32), Poseidon2Digest> {
+    let defaults = poseidon2_default_hashes();
+    let merkle = &tracer.merkle;
+    let mut subtrees = BTreeMap::new();
+    for row in (0..merkle.index.len()).filter(|&row| merkle.role[row] == role) {
+        let left = [
+            merkle.lhs_0[row],
+            merkle.lhs_1[row],
+            merkle.lhs_2[row],
+            merkle.lhs_3[row],
+            merkle.lhs_4[row],
+            merkle.lhs_5[row],
+            merkle.lhs_6[row],
+            merkle.lhs_7[row],
+        ];
+        let right = [
+            merkle.rhs_0[row],
+            merkle.rhs_1[row],
+            merkle.rhs_2[row],
+            merkle.rhs_3[row],
+            merkle.rhs_4[row],
+            merkle.rhs_5[row],
+            merkle.rhs_6[row],
+            merkle.rhs_7[row],
+        ];
+        let (index, depth) = (merkle.index[row], merkle.depth[row]);
+        for (child, digest, openings) in [
+            (index, left, merkle.lhs_mult[row]),
+            (index + 1, right, merkle.rhs_mult[row]),
+        ] {
+            if openings == 0 && digest != defaults[depth as usize] {
+                subtrees.insert((depth, child), digest);
+            }
+        }
+    }
+    subtrees
 }
 
 /// Digest of a scalar leaf.
@@ -317,6 +400,11 @@ pub fn push_tree(tracer: &mut Tracer, leaves: &Leaves, role: u32) -> Poseidon2Di
         .collect();
     let mut nodes = Vec::new();
     for depth in (1..air::MAX_TREE_HEIGHT).rev() {
+        for (&(_, index), &digest) in leaves.unopened.range((depth, 0)..=(depth, u32::MAX)) {
+            // A leaf inside such a subtree would replace the rest of it.
+            let replaced = level.insert(index, (digest, 0));
+            assert!(replaced.is_none(), "a leaf lies in an unopened subtree");
+        }
         let absent = (defaults[depth as usize], 0);
         let mut parents = BTreeMap::new();
         for &index in level.keys() {

@@ -415,6 +415,50 @@ pub fn without_halt_flag_store(elf: &[u8]) -> Vec<u8> {
     patched
 }
 
+/// Replaces the instruction at `pc` in the file image of `elf`.
+pub fn with_instruction(elf: &[u8], pc: u32, word: u32) -> Vec<u8> {
+    /// Instructions that identify the place in the file.
+    const WINDOW: u32 = 4;
+
+    let memory = runner::load_elf(elf).expect("guest ELF loads").memory;
+    let code = (0..WINDOW)
+        .flat_map(|index| memory.read_u32(pc + 4 * index).to_le_bytes())
+        .collect::<Vec<_>>();
+    let offsets = elf
+        .windows(code.len())
+        .enumerate()
+        .filter_map(|(offset, bytes)| (bytes == code).then_some(offset))
+        .collect::<Vec<_>>();
+    let [offset] = offsets[..] else {
+        panic!("the code at 0x{pc:08x} is not unique: {offsets:?}");
+    };
+    let mut patched = elf.to_vec();
+    patched[offset..offset + 4].copy_from_slice(&word.to_le_bytes());
+    patched
+}
+
+/// A guest whose second instruction writes `gp`, which no later one reads.
+pub fn patchable_guest_elf() -> Vec<u8> {
+    ensure_guest_built();
+    std::fs::read(guest_bin_dir().join("base_alu_reg_output")).expect("base_alu_reg_output elf")
+}
+
+/// The patchable guest, which loads the word at `(page << 12) + offset` into
+/// `gp` before its own work.
+pub fn guest_loading(page: u32, offset: i32) -> Vec<u8> {
+    const GP: u32 = 3;
+    // The guest starts with `gp` and `sp`, which the machine has already set.
+    let elf = patchable_guest_elf();
+    let entry = runner::load_elf(&elf).expect("guest ELF loads").entry;
+    let lui = page << 12 | GP << 7 | 0x37;
+    let lw = (offset as u32) << 20 | GP << 15 | 0b010 << 12 | GP << 7 | 0x03;
+    let nop = 0x13;
+    [nop, lui, lw, nop]
+        .into_iter()
+        .zip((entry..).step_by(4))
+        .fold(elf, |elf, (word, pc)| with_instruction(&elf, pc, word))
+}
+
 #[cfg(test)]
 mod tests {
     use std::cell::Cell;

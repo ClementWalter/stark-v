@@ -6,7 +6,6 @@
 //! materializes the interaction trace under those challenges.
 
 use core::fmt;
-use std::sync::Arc;
 
 use air::digest::{Digest8, ProtocolId, RecursionPreprocessedRoot};
 use num_traits::Zero;
@@ -17,12 +16,15 @@ use stwo::core::air::Components as CoreComponents;
 use stwo::core::channel::Channel;
 use stwo::core::fields::qm31::SecureField;
 use stwo::core::pcs::quotients::CommitmentSchemeProofAux;
-use stwo::core::pcs::{CommitmentSchemeVerifier, TreeVec};
+use stwo::core::pcs::{CommitmentSchemeVerifier, PcsConfig, TreeVec};
 use stwo::core::poly::circle::CanonicCoset;
 use stwo::core::proof::StarkProof;
+use stwo::core::utils::MaybeOwned;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::circle::PolyOps;
-use stwo::prover::{CommitmentSchemeProver, CommitmentTreeProver};
+use stwo::prover::poly::twiddles::TwiddleTree;
+use stwo::prover::vcs_lifted::prover::MerkleProverLifted;
+use stwo::prover::{CommitmentSchemeProver, CommitmentTreeProver, Poly};
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::profile::{FrozenProtocolProfile, RootProofWire, recursion_preprocessed_column_ids};
@@ -33,11 +35,14 @@ use crate::segment_leaf::VmSegmentLeafWire;
 use crate::statement::SpanStatement;
 use crate::universal_relations::UniversalRelations;
 use crate::universal_witness::{
-    UniversalMainWitness, UniversalPreprocessing, UniversalTrace, UniversalWitnessError,
-    finish_prepared_witness, prepare_binary_node, prepare_empty_leaf, prepare_segment_leaf,
-    universal_public_relation_sum,
+    UniversalColumn, UniversalInteractions, UniversalMainWitness, UniversalPreprocessing,
+    UniversalTrace, UniversalWitnessError, into_interactions, prepare_binary_node,
+    prepare_empty_leaf, prepare_segment_leaf, universal_public_relation_sum,
 };
 use crate::wire::ProofKind;
+
+/// Extended columns and their Poseidon2 commitment.
+type ColumnTree = CommitmentTreeProver<SimdBackend, ProfiledPoseidon2M31MerkleChannel>;
 
 /// Verifier-owned universal preprocessing and its cached Poseidon commitment.
 pub struct RecursionPreprocessing {
@@ -45,68 +50,30 @@ pub struct RecursionPreprocessing {
     component_log_sizes: UniversalComponentLogSizes,
     column_log_sizes: TreeVec<Vec<u32>>,
     ids: Vec<PreProcessedColumnId>,
-    cached: Arc<prover::Preprocessing<Poseidon2M31MerkleHasher>>,
-    universal: UniversalPreprocessing,
-}
-
-/// Shareable fixed data for constructing worker-local proving contexts.
-#[cfg(feature = "parallel")]
-pub(crate) struct ParallelRecursionPreprocessing {
-    protocol: ProtocolId,
-    component_log_sizes: UniversalComponentLogSizes,
-    column_log_sizes: TreeVec<Vec<u32>>,
-    ids: Vec<PreProcessedColumnId>,
-    cached: Arc<prover::Preprocessing<Poseidon2M31MerkleHasher>>,
-}
-
-#[cfg(feature = "parallel")]
-impl ParallelRecursionPreprocessing {
-    /// Builds only the recorder-backed state that cannot cross worker threads.
-    pub(crate) fn worker_local(
-        &self,
-        profile: &FrozenProtocolProfile,
-    ) -> Result<RecursionPreprocessing, RecursionProofError> {
-        let universal =
-            UniversalPreprocessing::new(profile).map_err(RecursionProofError::Witness)?;
-        Ok(RecursionPreprocessing {
-            protocol: self.protocol,
-            component_log_sizes: self.component_log_sizes,
-            column_log_sizes: self.column_log_sizes.clone(),
-            ids: self.ids.clone(),
-            cached: Arc::clone(&self.cached),
-            universal,
-        })
-    }
-}
-
-#[cfg(feature = "parallel")]
-impl RecursionPreprocessing {
-    /// Retains the expensive immutable commitment while isolating recorder arenas.
-    pub(crate) fn parallel_template(
-        &self,
-        profile: &FrozenProtocolProfile,
-    ) -> Result<ParallelRecursionPreprocessing, RecursionProofError> {
-        validate_preprocessing(profile, self)?;
-        Ok(ParallelRecursionPreprocessing {
-            protocol: self.protocol,
-            component_log_sizes: self.component_log_sizes,
-            column_log_sizes: self.column_log_sizes.clone(),
-            ids: self.ids.clone(),
-            cached: Arc::clone(&self.cached),
-        })
-    }
+    committed: ColumnTree,
 }
 
 impl RecursionPreprocessing {
     /// Trusted root of the fixed columns, as built from the frozen profile.
     pub fn root(&self) -> Result<RecursionPreprocessedRoot, RecursionProofError> {
-        let root = self
-            .cached
-            .commitment_root()
-            .ok_or(RecursionProofError::MissingPreprocessingCommitment)?;
-        Digest8::try_from(root.0)
+        Digest8::try_from(self.committed.commitment.root().0)
             .map(RecursionPreprocessedRoot::from)
             .map_err(|_| RecursionProofError::Geometry("non-canonical preprocessing root"))
+    }
+
+    /// The frozen geometry over an empty tree, whose root no proof can match.
+    #[cfg(test)]
+    pub(crate) fn without_fixed_columns(profile: &FrozenProtocolProfile) -> Self {
+        Self {
+            protocol: profile.manifest().protocol_id(),
+            component_log_sizes: *profile.recursion_program().component_log_sizes(),
+            column_log_sizes: profile.recursion_program().column_log_sizes().clone(),
+            ids: recursion_preprocessed_column_ids(),
+            committed: commit_fixed_tree(
+                profile.manifest().recursion_pcs().config(),
+                UniversalTrace::new(),
+            ),
+        }
     }
 }
 
@@ -149,12 +116,12 @@ pub fn preprocess_recursion(
         .into_iter()
         .flatten()
         .collect();
-    commit_fixed_columns(profile, universal, fixed_columns)
+    drop(universal);
+    commit_fixed_columns(profile, fixed_columns)
 }
 
 fn commit_fixed_columns(
     profile: &FrozenProtocolProfile,
-    universal: UniversalPreprocessing,
     trace: UniversalTrace,
 ) -> Result<RecursionPreprocessing, RecursionProofError> {
     let column_log_sizes = profile.recursion_program().column_log_sizes().clone();
@@ -165,19 +132,31 @@ fn commit_fixed_columns(
             "preprocessing column count differs from the frozen registry",
         ));
     }
-    let cached = prover::preprocessed::preprocess_trace_with_channel::<Poseidon2M31MerkleChannel>(
-        profile.manifest().recursion_pcs().config(),
-        ids.clone(),
-        trace,
-    );
+    let committed = commit_fixed_tree(profile.manifest().recursion_pcs().config(), trace);
     Ok(RecursionPreprocessing {
         protocol: profile.manifest().protocol_id(),
         component_log_sizes,
         column_log_sizes,
         ids,
-        cached: Arc::new(cached),
-        universal,
+        committed,
     })
+}
+
+/// Extends and commits the fixed columns outside any proof transcript.
+fn commit_fixed_tree(config: PcsConfig, trace: UniversalTrace) -> ColumnTree {
+    let max_log_size = trace.iter().map(|c| c.domain.log_size()).max().unwrap_or(0);
+    let twiddles = twiddles_for(max_log_size, config);
+    let mut scheme = CommitmentSchemeProver::<_, Poseidon2M31MerkleChannel>::new(config, &twiddles);
+    let mut builder = scheme.tree_builder();
+    builder.extend_evals(trace);
+    builder.commit(&mut Default::default());
+    let Some(MaybeOwned::Owned(tree)) = scheme.trees.0.pop() else {
+        unreachable!("the builder appends one owned tree")
+    };
+    CommitmentTreeProver {
+        polynomials: tree.polynomials,
+        commitment: tree.commitment,
+    }
 }
 
 /// Proves one authenticated VM segment through the universal recursion AIR.
@@ -188,8 +167,7 @@ pub fn prove_segment_leaf(
 ) -> Result<RecursionProof, RecursionProofError> {
     validate_preprocessing(profile, preprocessing)?;
     check_recursion_root(preprocessing, leaf.statement())?;
-    let main = prepare_segment_leaf(profile, leaf, &preprocessing.universal)
-        .map_err(RecursionProofError::Witness)?;
+    let main = prepare_segment_leaf(profile, leaf).map_err(RecursionProofError::Witness)?;
     prove_prepared(profile, preprocessing, *leaf.statement(), main)
 }
 
@@ -201,8 +179,7 @@ pub fn prove_empty_leaf(
 ) -> Result<RecursionProof, RecursionProofError> {
     validate_preprocessing(profile, preprocessing)?;
     check_recursion_root(preprocessing, statement)?;
-    let main = prepare_empty_leaf(profile, statement, &preprocessing.universal)
-        .map_err(RecursionProofError::Witness)?;
+    let main = prepare_empty_leaf(profile, statement).map_err(RecursionProofError::Witness)?;
     prove_prepared(profile, preprocessing, *statement, main)
 }
 
@@ -217,8 +194,7 @@ pub fn prove_binary_node(
     let statement = SpanStatement::fold(left.statement(), right.statement())
         .map_err(|error| RecursionProofError::StatementFold(error.to_string()))?;
     check_recursion_root(preprocessing, &statement)?;
-    let main = prepare_binary_node(profile, left, right, &preprocessing.universal)
-        .map_err(RecursionProofError::Witness)?;
+    let main = prepare_binary_node(profile, left, right).map_err(RecursionProofError::Witness)?;
     prove_prepared(profile, preprocessing, statement, main)
 }
 
@@ -239,14 +215,9 @@ fn prove_prepared(
     .map_err(|error| RecursionProofError::Transcript(error.to_string()))?;
     let mut commitment_scheme =
         CommitmentSchemeProver::<_, ProfiledPoseidon2M31MerkleChannel>::new(config, &twiddles);
-    commit_preprocessing(&mut commitment_scheme, &preprocessing.cached, &mut channel);
-    // The committed copy keeps the main polynomials alive while interaction
-    // generation still reads the original evaluations under the drawn relations.
-    commit_trace(
-        &mut commitment_scheme,
-        main.original_trace_cloned(),
-        &mut channel,
-    );
+    commitment_scheme.commit_tree(MaybeOwned::Borrowed(&preprocessing.committed), &mut channel);
+    let original = commit_main_tree(config, &twiddles, main.original_columns());
+    commitment_scheme.commit_tree(MaybeOwned::Owned(original), &mut channel);
     channel
         .absorb_recursion_public_claim()
         .map_err(|error| RecursionProofError::Transcript(error.to_string()))?;
@@ -256,31 +227,12 @@ fn prove_prepared(
     );
     channel.mix_u64(interaction_pow);
     let relations = UniversalRelations::draw(&mut channel);
-    let witness = finish_prepared_witness(&preprocessing.universal, main, &relations)
-        .map_err(RecursionProofError::Witness)?;
-    if !witness.global_relation_sum().is_zero() {
-        return Err(RecursionProofError::GlobalRelationSum);
-    }
-    let proof_kind = witness.proof_kind();
-    let claimed_sums = *witness.claimed_sums();
-    let public_relation_sum = witness.public_relation_sum();
-    let mut trees = witness.into_traces().0.into_iter();
-    let preprocessed_trace = trees
-        .next()
-        .ok_or(RecursionProofError::Geometry("missing preprocessing tree"))?;
-    let original_trace = trees
-        .next()
-        .ok_or(RecursionProofError::Geometry("missing main tree"))?;
-    let interaction_trace = trees
-        .next()
-        .ok_or(RecursionProofError::Geometry("missing interaction tree"))?;
-    if trees.next().is_some() {
-        return Err(RecursionProofError::Geometry(
-            "universal witness has more than three trace trees",
-        ));
-    }
-    drop(preprocessed_trace);
-    drop(original_trace);
+    let proof_kind = main.proof_kind();
+    let UniversalInteractions {
+        trace: interaction_trace,
+        claimed_sums,
+        public_relation_sum,
+    } = into_interactions(main, &relations).map_err(RecursionProofError::Witness)?;
     let interaction_log_sizes = interaction_trace
         .iter()
         .map(|column| column.domain.log_size())
@@ -347,7 +299,7 @@ pub fn verify_recursion_proof(
     }
     // Every proof below was verified against the fixed columns named here.
     check_recursion_root(preprocessing, expected_statement)?;
-    let expected_kind = proof_kind_for_statement(expected_statement);
+    let expected_kind = ProofKind::for_statement(expected_statement);
     if proof.component_claim.proof_kind != expected_kind {
         return Err(RecursionProofError::ProofKindMismatch);
     }
@@ -361,7 +313,7 @@ pub fn verify_recursion_proof(
     if proof.stark_proof.config != config {
         return Err(RecursionProofError::PcsConfigMismatch);
     }
-    if proof.stark_proof.commitments.len() != 4 {
+    if proof.stark_proof.commitments.len() != crate::kernel::COMMITMENT_TREE_COUNT {
         return Err(RecursionProofError::CommitmentCountMismatch);
     }
     // The transcript and the sums below accept only canonical words.
@@ -372,12 +324,7 @@ pub fn verify_recursion_proof(
             field: "claimed sums",
         }));
     }
-    if proof.stark_proof.commitments[0]
-        != preprocessing
-            .cached
-            .commitment_root()
-            .ok_or(RecursionProofError::MissingPreprocessingCommitment)?
-    {
+    if proof.stark_proof.commitments[0] != preprocessing.committed.commitment.root() {
         return Err(RecursionProofError::PreprocessingCommitmentMismatch);
     }
 
@@ -408,13 +355,8 @@ pub fn verify_recursion_proof(
     }
     channel.mix_u64(proof.interaction_pow);
     let relations = UniversalRelations::draw(&mut channel);
-    let public_relation_sum = universal_public_relation_sum(
-        &preprocessing.universal,
-        expected_statement,
-        expected_kind,
-        &relations,
-    )
-    .map_err(RecursionProofError::Witness)?;
+    let public_relation_sum = universal_public_relation_sum(expected_statement, &relations)
+        .map_err(RecursionProofError::Witness)?;
     if public_relation_sum != proof.interaction_claim.public_relation_sum {
         return Err(RecursionProofError::PublicRelationSumMismatch);
     }
@@ -500,52 +442,68 @@ fn check_recursion_root(
         .map_err(|_| RecursionProofError::RecursionRootMismatch)
 }
 
-fn proof_kind_for_statement(statement: &SpanStatement) -> ProofKind {
-    if statement.slots().height() == 0 {
-        if statement.body().is_empty() {
-            ProofKind::EmptyLeaf
-        } else {
-            ProofKind::SegmentLeaf
-        }
-    } else {
-        ProofKind::BinaryNode
-    }
-}
-
 fn universal_twiddles(
     column_log_sizes: &TreeVec<Vec<u32>>,
-    config: stwo::core::pcs::PcsConfig,
-) -> stwo::prover::poly::twiddles::TwiddleTree<SimdBackend> {
+    config: PcsConfig,
+) -> TwiddleTree<SimdBackend> {
     let max_log_size = column_log_sizes
         .iter()
         .flatten()
         .copied()
         .max()
         .unwrap_or(0);
+    twiddles_for(max_log_size, config)
+}
+
+/// Twiddles reaching the extension domain of columns up to `max_log_size`.
+fn twiddles_for(max_log_size: u32, config: PcsConfig) -> TwiddleTree<SimdBackend> {
+    // The registry includes the split composition columns. Cover both their
+    // extension and the unsplit polynomial interpolated before commitment.
+    let extra = config
+        .fri_config
+        .log_blowup_factor
+        .max(stwo::core::verifier::COMPOSITION_LOG_SPLIT);
     SimdBackend::precompute_twiddles(
-        CanonicCoset::new(max_log_size + 2 + config.fri_config.log_blowup_factor)
+        CanonicCoset::new(max_log_size + extra)
             .circle_domain()
             .half_coset,
     )
 }
 
-fn commit_preprocessing<'a>(
-    commitment_scheme: &mut CommitmentSchemeProver<
-        'a,
-        SimdBackend,
-        ProfiledPoseidon2M31MerkleChannel,
-    >,
-    preprocessing: &prover::Preprocessing<Poseidon2M31MerkleHasher>,
-    channel: &mut ProfiledPoseidon2M31Channel,
-) {
-    let (polynomials, commitment) = preprocessing.to_commitment_tree();
-    commitment_scheme.commit_tree(
-        stwo::core::utils::MaybeOwned::Owned(CommitmentTreeProver {
-            polynomials,
-            commitment,
-        }),
-        channel,
+/// Interactions still need the evaluations. Interpolate one private copy per
+/// worker so the coefficient buffers never span the entire main trace.
+fn commit_main_tree(
+    config: PcsConfig,
+    twiddles: &TwiddleTree<SimdBackend>,
+    columns: Vec<&UniversalColumn>,
+) -> ColumnTree {
+    #[cfg(feature = "parallel")]
+    use rayon::prelude::*;
+    #[cfg(feature = "parallel")]
+    let columns = columns.into_par_iter();
+    #[cfg(not(feature = "parallel"))]
+    let columns = columns.into_iter();
+    let polynomials = columns
+        .map(|column| {
+            let log = column.domain.log_size() + config.fri_config.log_blowup_factor;
+            let domain = CanonicCoset::new(log).circle_domain();
+            let coefficients = column.clone().interpolate_with_twiddles(twiddles);
+            Poly::new(None, coefficients.evaluate_with_twiddles(domain, twiddles))
+        })
+        .collect::<Vec<_>>();
+    let height = polynomials
+        .iter()
+        .map(|p| p.evals.domain.log_size())
+        .fold(config.min_lifting_log_size, u32::max);
+    let commitment = MerkleProverLifted::commit(
+        polynomials.iter().map(|p| &p.evals.values).collect(),
+        height,
+        0,
     );
+    ColumnTree {
+        polynomials,
+        commitment,
+    }
 }
 
 fn commit_trace(
@@ -576,7 +534,6 @@ pub enum RecursionProofError {
     InteractionLogSizesMismatch,
     PcsConfigMismatch,
     CommitmentCountMismatch,
-    MissingPreprocessingCommitment,
     PreprocessingCommitmentMismatch,
     InteractionPow,
     PublicRelationSumMismatch,
@@ -616,9 +573,6 @@ impl fmt::Display for RecursionProofError {
             }
             Self::PcsConfigMismatch => write!(formatter, "PCS configuration does not match"),
             Self::CommitmentCountMismatch => write!(formatter, "commitment count does not match"),
-            Self::MissingPreprocessingCommitment => {
-                write!(formatter, "preprocessing commitment is missing")
-            }
             Self::PreprocessingCommitmentMismatch => {
                 write!(formatter, "preprocessing commitment does not match")
             }
@@ -638,6 +592,9 @@ impl fmt::Display for RecursionProofError {
 impl std::error::Error for RecursionProofError {}
 
 #[cfg(test)]
+mod preprocessing_tests;
+
+#[cfg(test)]
 mod tests {
     use std::path::{Path, PathBuf};
     use std::sync::OnceLock;
@@ -652,17 +609,31 @@ mod tests {
     use super::*;
     use crate::statement::{CompleteExecutionStatement, EdgeClaim, ExecutedSpan, JobContext};
     use crate::test_fixtures::{digest, state};
+    use crate::universal_witness::finish_prepared_witness;
 
-    #[cfg(feature = "parallel")]
-    #[test]
-    fn parallel_workers_reuse_the_fixed_preprocessing_commitment() {
-        let profile = crate::profile::frozen_protocol_profile().expect("frozen profile is valid");
-        let preprocessing =
-            preprocess_recursion(&profile).expect("universal preprocessing is valid");
-        let parallel = preprocessing
-            .parallel_template(&profile)
-            .expect("the trusted preprocessing has the frozen geometry");
-        assert!(Arc::ptr_eq(&preprocessing.cached, &parallel.cached));
+    #[rstest]
+    #[case::natural(0)]
+    #[case::lifted(10)]
+    fn streamed_main_matches_stwo_tree(#[case] min_lifting_log_size: u32) {
+        let config = PcsConfig {
+            min_lifting_log_size,
+            ..PcsConfig::default()
+        };
+        let trace = [5u32, 7, 4, 7]
+            .into_iter()
+            .enumerate()
+            .map(|(index, log)| {
+                UniversalColumn::new(
+                    CanonicCoset::new(log).circle_domain(),
+                    (0..1u32 << log)
+                        .map(|row| BaseField::from(row + 31 * index as u32))
+                        .collect(),
+                )
+            })
+            .collect::<UniversalTrace>();
+        let actual = commit_main_tree(config, &twiddles_for(7, config), trace.iter().collect());
+        let expected = commit_fixed_tree(config, trace);
+        assert_eq!(actual.commitment.layers, expected.commitment.layers);
     }
 
     fn trusted_root(preprocessing: &RecursionPreprocessing) -> RecursionPreprocessedRoot {
@@ -778,30 +749,8 @@ mod tests {
                 preprocess_recursion(&profile).expect("universal preprocessing is valid");
             let (left_statement, right_statement, parent_statement) =
                 padding_pair(&profile, trusted_root(&preprocessing));
-            #[cfg(feature = "parallel")]
-            let (left, right) = {
-                let parallel = preprocessing
-                    .parallel_template(&profile)
-                    .expect("parallel preprocessing is valid");
-                rayon::join(
-                    || {
-                        let local = parallel
-                            .worker_local(&profile)
-                            .expect("left worker preprocessing is valid");
-                        proved_child_wire(&profile, &local, &left_statement, "left-child.bin")
-                    },
-                    || {
-                        let local = parallel
-                            .worker_local(&profile)
-                            .expect("right worker preprocessing is valid");
-                        proved_child_wire(&profile, &local, &right_statement, "right-child.bin")
-                    },
-                )
-            };
-            #[cfg(not(feature = "parallel"))]
             let left =
                 proved_child_wire(&profile, &preprocessing, &left_statement, "left-child.bin");
-            #[cfg(not(feature = "parallel"))]
             let right = proved_child_wire(
                 &profile,
                 &preprocessing,
@@ -1021,6 +970,104 @@ mod tests {
         std::fs::write(path, raw).expect("child cache file is writable");
     }
 
+    /// What a stored proof keeps beside the protocol and statement it proves:
+    /// the STARK proof and its expansion data, the claimed sums, the public
+    /// relation sum, the sizes of the interaction columns and the nonce.
+    type StoredProof = (
+        String,
+        StarkProof<Poseidon2M31MerkleHasher>,
+        CommitmentSchemeProofAux<Poseidon2M31MerkleHasher>,
+        Vec<SecureField>,
+        SecureField,
+        Vec<u32>,
+        u64,
+    );
+
+    /// Names the protocol and the statement of a stored proof, recursion root
+    /// included, so a file made under other AIRs is never taken for this one.
+    fn stored_proof_key(protocol: ProtocolId, statement: &SpanStatement) -> String {
+        format!("{protocol:?} {statement:?}")
+    }
+
+    fn write_stored_proof(path: &Path, proof: &RecursionProof) {
+        let stored = (
+            stored_proof_key(proof.protocol, &proof.statement),
+            &proof.stark_proof,
+            &proof.stark_aux,
+            proof.interaction_claim.claimed_sums.into_array().to_vec(),
+            proof.interaction_claim.public_relation_sum,
+            &proof.interaction_claim.log_sizes,
+            proof.interaction_pow,
+        );
+        let raw = serde_json::to_vec(&stored).expect("the proof encodes");
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("proof cache directory is writable");
+        }
+        std::fs::write(path, raw).expect("proof cache file is writable");
+    }
+
+    /// The empty-leaf proof of a file. The claims that the verifier compares
+    /// with its own inputs are rebuilt from those inputs.
+    fn read_stored_proof(
+        path: &Path,
+        preprocessing: &RecursionPreprocessing,
+        statement: &SpanStatement,
+    ) -> RecursionProof {
+        let raw = std::fs::read(path).expect("proof cache file is readable");
+        let stored: StoredProof =
+            serde_json::from_slice(&raw).expect("the proof cache file decodes");
+        let (key, stark_proof, stark_aux, claimed_sums, public_relation_sum, log_sizes, pow) =
+            stored;
+        if key != stored_proof_key(preprocessing.protocol, statement) {
+            panic!(
+                "{} proves another protocol or statement: delete it",
+                path.display()
+            );
+        }
+        let claimed_sums: [SecureField; crate::roster::UNIVERSAL_COMPONENT_COUNT] = claimed_sums
+            .try_into()
+            .expect("one claimed sum per component");
+        RecursionProof {
+            protocol: preprocessing.protocol,
+            statement: *statement,
+            component_claim: RecursionComponentClaim {
+                proof_kind: ProofKind::EmptyLeaf,
+                log_sizes: preprocessing.component_log_sizes,
+            },
+            interaction_claim: RecursionInteractionClaim {
+                claimed_sums: PerComponent::from_array(claimed_sums),
+                public_relation_sum,
+                log_sizes,
+            },
+            stark_proof,
+            stark_aux,
+            interaction_pow: pow,
+        }
+    }
+
+    /// The empty-leaf proof of `statement`. When
+    /// `STARK_V_RECURSION_PROOF_CACHE_DIR` names a folder the proof is the one
+    /// its file holds, proved and written first if the file is missing: a
+    /// machine too small to prove then checks a proof made elsewhere.
+    fn stored_empty_leaf(
+        profile: &FrozenProtocolProfile,
+        preprocessing: &RecursionPreprocessing,
+        statement: &SpanStatement,
+    ) -> RecursionProof {
+        let prove = || {
+            prove_empty_leaf(profile, preprocessing, statement).expect("canonical padding proves")
+        };
+        let Some(directory) = std::env::var_os("STARK_V_RECURSION_PROOF_CACHE_DIR") else {
+            return prove();
+        };
+        let path = PathBuf::from(directory).join("empty-leaf.json");
+        if !path.exists() {
+            write_stored_proof(&path, &prove());
+        }
+        // Also read after writing, so the run that makes the file checks it.
+        read_stored_proof(&path, preprocessing, statement)
+    }
+
     #[test]
     fn empty_proof_binds_every_public_claim_and_stark_region() {
         let _assembly_guard = crate::segment_leaf::tests::universal_assembly_guard();
@@ -1029,8 +1076,7 @@ mod tests {
             preprocess_recursion(&profile).expect("universal preprocessing is valid");
         let recursion_root = trusted_root(&preprocessing);
         let statement = empty_statement(&profile, recursion_root, 2);
-        let proof = prove_empty_leaf(&profile, &preprocessing, &statement)
-            .expect("canonical padding proves");
+        let proof = stored_empty_leaf(&profile, &preprocessing, &statement);
         let protocol = profile.manifest().protocol_id();
         let valid = verify_recursion_proof(
             &profile,
@@ -1136,14 +1182,16 @@ mod tests {
 
         let mut claimed_sum = proof.clone();
         claimed_sum.interaction_claim.claimed_sums.control += SecureField::one();
-        let claimed_sum_rejected =
-            verify_recursion_proof(&profile, &preprocessing, protocol, &statement, claimed_sum)
-                .is_err();
+        let claimed_sum_rejected = matches!(
+            verify_recursion_proof(&profile, &preprocessing, protocol, &statement, claimed_sum),
+            Err(RecursionProofError::GlobalRelationSum)
+        );
         let mut public_sum = proof.clone();
         public_sum.interaction_claim.public_relation_sum += SecureField::one();
-        let public_sum_rejected =
-            verify_recursion_proof(&profile, &preprocessing, protocol, &statement, public_sum)
-                .is_err();
+        let public_sum_rejected = matches!(
+            verify_recursion_proof(&profile, &preprocessing, protocol, &statement, public_sum),
+            Err(RecursionProofError::PublicRelationSumMismatch)
+        );
 
         let mut pcs_config = proof.clone();
         pcs_config.stark_proof.0.config.pow_bits += 1;
@@ -1152,14 +1200,16 @@ mod tests {
                 .is_err();
         let mut interaction_pow = proof.clone();
         interaction_pow.interaction_pow = interaction_pow.interaction_pow.wrapping_add(1);
-        let interaction_pow_rejected = verify_recursion_proof(
-            &profile,
-            &preprocessing,
-            protocol,
-            &statement,
-            interaction_pow,
-        )
-        .is_err();
+        let interaction_pow_rejected = matches!(
+            verify_recursion_proof(
+                &profile,
+                &preprocessing,
+                protocol,
+                &statement,
+                interaction_pow
+            ),
+            Err(RecursionProofError::InteractionPow)
+        );
         let mut commitment_count = proof.clone();
         commitment_count.stark_proof.0.commitments.pop();
         let commitment_count_rejected = verify_recursion_proof(
@@ -1333,19 +1383,12 @@ mod tests {
     fn two_recursion_children_close_binary_witness_relations() {
         let fixture = binary_child_fixture();
         let _assembly_guard = crate::segment_leaf::tests::universal_assembly_guard();
-        let preprocessing =
-            preprocess_recursion(&fixture.profile).expect("universal preprocessing is valid");
-        let main = prepare_binary_node(
-            &fixture.profile,
-            &fixture.left,
-            &fixture.right,
-            &preprocessing.universal,
-        )
-        .expect("two authenticated children assemble one binary witness");
+        let main = prepare_binary_node(&fixture.profile, &fixture.left, &fixture.right)
+            .expect("two authenticated children assemble one binary witness");
         let mut channel = Poseidon2M31Channel::default();
         let relations = UniversalRelations::draw(&mut channel);
-        let witness = finish_prepared_witness(&preprocessing.universal, main, &relations)
-            .expect("binary witness relations close");
+        let witness =
+            finish_prepared_witness(main, &relations).expect("binary witness relations close");
         assert!(witness.global_relation_sum().is_zero());
     }
 
@@ -1365,7 +1408,8 @@ mod tests {
             .expect("the Merkle root table has an item column");
         let honest = columns[item].values.at(0);
         columns[item].values.set(0, honest + BaseField::one());
-        commit_fixed_columns(profile, universal, columns).expect("foreign columns commit")
+        drop(universal);
+        commit_fixed_columns(profile, columns).expect("foreign columns commit")
     }
 
     /// Whether a binary node over two padding children satisfies every
@@ -1375,13 +1419,16 @@ mod tests {
     ) -> bool {
         let _assembly_guard = crate::segment_leaf::tests::universal_assembly_guard();
         let profile = crate::profile::frozen_protocol_profile().expect("frozen profile is valid");
-        let trusted = preprocess_recursion(&profile).expect("universal preprocessing is valid");
+        // Only the root is needed while proving over the child columns.
+        let root = trusted_root(
+            &preprocess_recursion(&profile).expect("universal preprocessing is valid"),
+        );
         let children = child_columns(&profile);
-        let (left, right, _) = padding_pair(&profile, trusted_root(&trusted));
+        let (left, right, _) = padding_pair(&profile, root);
         let [left, right] = [left, right].map(|statement| {
             // `prove_empty_leaf` refuses columns that the statement does not name.
-            let main = prepare_empty_leaf(&profile, &statement, &children.universal)
-                .expect("padding statement prepares");
+            let main =
+                prepare_empty_leaf(&profile, &statement).expect("padding statement prepares");
             let proof =
                 prove_prepared(&profile, &children, statement, main).expect("padding leaf proves");
             crate::recursion_child::adapt_recursion_child(&profile, &proof)
@@ -1389,8 +1436,8 @@ mod tests {
         });
         drop(children);
         let relations = UniversalRelations::draw(&mut Poseidon2M31Channel::default());
-        let Ok(witness) = prepare_binary_node(&profile, &left, &right, &trusted.universal)
-            .and_then(|main| finish_prepared_witness(&trusted.universal, main, &relations))
+        let Ok(witness) = prepare_binary_node(&profile, &left, &right)
+            .and_then(|main| finish_prepared_witness(main, &relations))
         else {
             return false;
         };
@@ -1433,11 +1480,11 @@ mod tests {
         let mutated = mutated_left_child(fixture, mutation);
         let _assembly_guard = crate::segment_leaf::tests::universal_assembly_guard();
         let preprocessing =
-            preprocess_recursion(&fixture.profile).expect("universal preprocessing is valid");
+            UniversalPreprocessing::new(&fixture.profile).expect("assembly schedules");
         assert!(
             crate::universal_witness::validate_recursion_child_for_test(
                 &fixture.profile,
-                &preprocessing.universal,
+                &preprocessing,
                 &mutated,
             )
             .is_err()

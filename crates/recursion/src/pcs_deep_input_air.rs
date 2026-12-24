@@ -166,13 +166,13 @@ stwo_macros::define_air_fns! {
         deep_position_kind: QueryPositionKind::Deep.as_u32(),
     },
 
-    relation verifier_input_word(5);
-    relation trace_query_value(5);
-    relation verifier_randomness_word(5);
-    relation query_bit_value(4);
-    relation query_position(6);
-    relation pcs_deep_answer_word(4);
-    relation wire(6);
+    relation verifier_input_word;
+    relation trace_query_value;
+    relation verifier_randomness_word;
+    relation query_bit_value;
+    relation query_position;
+    relation pcs_deep_answer_word;
+    relation wire;
 
     fn pcs_deep_input(
         value,
@@ -253,7 +253,7 @@ pub fn push_pcs_deep_inputs(
         references,
         witnesses,
         proof_kind,
-        |value| table.push(value),
+        |value| table.activate(PcsDeepInputActivation { value }),
     )
 }
 
@@ -435,7 +435,7 @@ mod tests {
                 .lanes()
                 .iter()
                 .map(|lane| lane.circuit.input_bindings().len())
-                .sum()
+                .sum::<usize>()
         );
     }
 

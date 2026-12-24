@@ -28,7 +28,7 @@ pub const U16_BASE: u32 = 1 << 16;
 pub const SECURE_WORD_COUNT: usize = SECURE_EXTENSION_DEGREE;
 
 const PROTOCOL_MANIFEST_HASH_DOMAIN: u16 = 0x5632;
-const MAX_POW_BITS: u32 = 31;
+pub(crate) const MAX_POW_BITS: u32 = MODULUS_BITS;
 const MIN_FRI_LOG_BLOWUP: u32 = 1;
 const MAX_FRI_LOG_BLOWUP: u32 = 16;
 const MAX_FRI_LAST_LAYER_LOG_DEGREE: u32 = 10;
@@ -43,6 +43,39 @@ pub const fn fri_packed_leaf_log_size(fold_step: u32) -> u32 {
         LOG_PACKED_LEAF_SIZE
     } else {
         0
+    }
+}
+
+/// The wire shape and manifest validation use the same partial final fold.
+pub(crate) struct FriGeometry {
+    folds: u32,
+    step: u32,
+}
+
+impl FriGeometry {
+    pub(crate) const fn new(degree: u32, last: u32, step: u32) -> Option<Self> {
+        if step == 0 || step > MAX_FRI_FOLD_STEP || degree < last || degree - last < step {
+            return None;
+        }
+        Some(Self {
+            folds: degree - last,
+            step,
+        })
+    }
+
+    pub(crate) const fn layer_count(&self) -> usize {
+        self.folds.div_ceil(self.step) as usize
+    }
+
+    /// Each layer commits its current domain before folding it.
+    pub(crate) fn layers(self, lifting_log_size: u32) -> impl Iterator<Item = (u32, u32)> {
+        (0..self.folds)
+            .step_by(self.step as usize)
+            .map(move |used| {
+                let step = (self.folds - used).min(self.step);
+                let height = lifting_log_size - used - fri_packed_leaf_log_size(step);
+                (1 << step, height)
+            })
     }
 }
 
@@ -302,13 +335,9 @@ impl<const N_TABLES: usize, const N_TREES: usize, const N_FRI_LAYERS: usize>
         let column_log_degree = lifting_log_size
             .checked_sub(log_blowup_factor)
             .ok_or_else(|| invalid_fri_range(0))?;
-        let folds = column_log_degree
-            .checked_sub(last_layer_log_degree)
+        let geometry = FriGeometry::new(column_log_degree, last_layer_log_degree, fold_step)
             .ok_or_else(|| invalid_fri_range(column_log_degree))?;
-        if folds < fold_step {
-            return Err(invalid_fri_range(column_log_degree));
-        }
-        let expected_fri_layers = folds.div_ceil(fold_step) as usize;
+        let expected_fri_layers = geometry.layer_count();
         if N_FRI_LAYERS != expected_fri_layers {
             return Err(ProofShapeError::FriLayerCountMismatch {
                 expected: expected_fri_layers,
@@ -327,16 +356,9 @@ impl<const N_TABLES: usize, const N_TREES: usize, const N_FRI_LAYERS: usize>
             self.last_layer_coefficient_count,
         )?;
 
-        let mut remaining_folds = folds;
-        let mut layer_domain_log_size = lifting_log_size;
-        for layer in 0..N_FRI_LAYERS {
-            let layer_fold_step = remaining_folds.min(fold_step);
-            let expected_width =
-                1_u32
-                    .checked_shl(layer_fold_step)
-                    .ok_or(ProofShapeError::ArithmeticOverflow {
-                        field: "FRI fold width",
-                    })?;
+        for (layer, (expected_width, expected_tree_height)) in
+            geometry.layers(lifting_log_size).enumerate()
+        {
             let actual_width = self.fri_layer_fold_widths[layer].as_u32();
             if actual_width != expected_width {
                 return Err(ProofShapeError::FriFoldWidthMismatch {
@@ -346,9 +368,6 @@ impl<const N_TABLES: usize, const N_TREES: usize, const N_FRI_LAYERS: usize>
                 });
             }
 
-            // A layer folds no more bits than its domain has, so a packed leaf fits.
-            let expected_tree_height =
-                layer_domain_log_size - fri_packed_leaf_log_size(layer_fold_step);
             let actual_tree_height = self.fri_layer_tree_heights[layer].as_u32();
             if actual_tree_height != expected_tree_height {
                 return Err(ProofShapeError::FriTreeHeightMismatch {
@@ -357,8 +376,6 @@ impl<const N_TABLES: usize, const N_TREES: usize, const N_FRI_LAYERS: usize>
                     actual: actual_tree_height,
                 });
             }
-            layer_domain_log_size -= layer_fold_step;
-            remaining_folds -= layer_fold_step;
         }
 
         Ok(ValidatedProofShape {
@@ -1071,6 +1088,15 @@ mod tests {
     use air::digest::Digest8;
 
     use super::*;
+
+    #[test]
+    fn fri_geometry_stops_at_the_last_layer_degree() {
+        let geometry = FriGeometry::new(9, 2, 3).expect("two full folds and a final bit");
+        assert_eq!(
+            geometry.layers(10).collect::<Vec<_>>(),
+            [(8, 8), (8, 5), (2, 4)]
+        );
+    }
 
     #[rstest]
     #[case::fold_step_one(8, 2, 7)]

@@ -24,10 +24,8 @@ use super::vm_public_claim::{
     canonical_vm_public_claim_words,
 };
 use super::wire::ProofKind;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 use prover::public_data::PublicData;
-
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 
 /// Scope consumed by the VM claim-to-statement semantic circuit.
 pub const VM_CLAIM_SEMANTICS_SCOPE: u32 = 0;
@@ -151,10 +149,10 @@ stwo_macros::define_air_fns! {
         high_byte_index: 1,
     },
 
-    relation vm_public_claim_word(3);
-    relation vm_public_claim_byte(3);
-    relation vm_public_io_word(3);
-    relation range_check_8_8(2);
+    relation vm_public_claim_word;
+    relation vm_public_claim_byte;
+    relation vm_public_io_word;
+    relation range_check_8_8;
 
     fn vm_public_claim_input(
         value, low_byte, high_byte,
@@ -264,7 +262,11 @@ pub fn push_vm_public_claim_word_inputs(
         } else {
             (0, 0)
         };
-        table.push(word.as_u32(), low_byte, high_byte);
+        table.activate(VmPublicClaimInputActivation {
+            value: word.as_u32(),
+            low_byte,
+            high_byte,
+        });
     }
     Ok(())
 }

@@ -85,7 +85,7 @@ impl Memory {
     /// specification.
     #[inline(always)]
     fn read_aligned_word_traced(&self, slot: u32, addr: u32, tracer: &mut Tracer) -> Access {
-        let aligned = addr & !3;
+        let aligned = air::word_base(addr);
         let word = self.read_u32(aligned);
         tracer.trace_mem_access(slot, aligned, word, word)
     }
@@ -122,7 +122,7 @@ impl Memory {
         val: u8,
         tracer: &mut Tracer,
     ) -> Access {
-        let aligned = addr & !3;
+        let aligned = air::word_base(addr);
         let prev_word = self.read_u32(aligned);
         self.write_u8(addr, val);
         let next_word = self.read_u32(aligned);
@@ -140,7 +140,7 @@ impl Memory {
         tracer: &mut Tracer,
     ) -> Access {
         debug_assert_eq!(addr & 1, 0, "Address must be 2-byte aligned");
-        let aligned = addr & !3;
+        let aligned = air::word_base(addr);
         let prev_word = self.read_u32(aligned);
         self.write_u16(addr, val);
         let next_word = self.read_u32(aligned);

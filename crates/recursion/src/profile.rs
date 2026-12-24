@@ -12,7 +12,8 @@ use air::digest::{
     Digest8, HashSuiteDigest, M31Word, Poseidon2AirProgramDigest, RecursionAirProgramDigest,
     RecursionPreprocessingDigest, VmAirProgramDigest, VmPreprocessingDigest,
 };
-use prover::components::{COMPONENT_COUNT, COMPONENT_NAMES};
+use air::preprocessed::{PreprocessedTable, range_check_8_8};
+use prover::components::{COMPONENT_COUNT, Claim};
 use prover::poseidon2_channel::poseidon2_hash_m31_words;
 use prover::relations::{PreProcessedTrace, Relations};
 use prover::security::{
@@ -21,13 +22,16 @@ use prover::security::{
 };
 use prover::verifier::{check_clock_range, check_term_counts};
 use prover::{FriConfig, PcsConfig};
+use stwo::core::fields::qm31::SECURE_EXTENSION_DEGREE;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
+
+use crate::air_program::COMPOSITION_SAMPLE_COUNT;
 
 pub use crate::kernel::COMMITMENT_TREE_COUNT;
 use crate::kernel::{BoundVerifierPlans, VerifierControlPlan, VerifierProgramSpec, VerifierSchema};
 use crate::protocol::{
-    FixedProofShape, OptionalM31Word, PcsParameters, ProtocolManifest, ProtocolVersion,
-    ValidatedProtocolManifest, fri_packed_leaf_log_size,
+    FixedProofShape, FriGeometry, OptionalM31Word, PcsParameters, ProtocolManifest,
+    ProtocolVersion, ValidatedProtocolManifest,
 };
 use crate::recursion_air_program::{RecursionAirProgram, universal_preprocessed_column_ids};
 use crate::roster::{PerComponent, UNIVERSAL_COMPONENT_COUNT, UniversalComponentLogSizes};
@@ -45,48 +49,76 @@ const VM_PREPROCESSING_HASH_DOMAIN: u16 = 0x5056;
 const RECURSION_PREPROCESSING_HASH_DOMAIN: u16 = 0x5052;
 const HASH_SUITE_HASH_DOMAIN: u16 = 0x4853;
 
-/// Version of the currently supported recursive protocol.
-pub const PROTOCOL_VERSION: u16 = 1;
+/// Raised whenever the meaning of a proof changes while the shapes stay the
+/// same: the digests below cover counts and shapes, not constraint coefficients.
+pub const PROTOCOL_VERSION: u16 = 2;
 /// Interaction proof-of-work emitted by the generated VM AIR roster.
 pub const INTERACTION_POW_BITS: u32 = prover::relations::INTERACTION_POW_BITS;
-/// The fixed VM degree bound produces five FRI layers.
-pub const VM_FRI_LAYER_COUNT: usize = 5;
-/// The universal arithmetic capacity produces six FRI layers.
-pub const RECURSION_FRI_LAYER_COUNT: usize = 6;
+
+// The split composition has the largest trace degree in these rosters.
+// The profile checks this against STWO's actual composition on construction.
+const fn largest_log_size(sizes: &[u32]) -> u32 {
+    let mut largest = 0;
+    let mut i = 0;
+    while i < sizes.len() {
+        if sizes[i] > largest {
+            largest = sizes[i];
+        }
+        i += 1;
+    }
+    largest
+}
+
+const VM_LOG_DEGREE: u32 = largest_log_size(&vm_component_log_sizes());
+const RECURSION_LOG_DEGREE: u32 = largest_log_size(&recursion_component_log_sizes().log_sizes());
+const fn fri_layer_count(degree: u32) -> usize {
+    FriGeometry::new(degree, FRI_LOG_LAST_LAYER_DEGREE_BOUND, FRI_FOLD_STEP)
+        .expect("fixed profile admits a full first fold")
+        .layer_count()
+}
+pub const VM_FRI_LAYER_COUNT: usize = fri_layer_count(VM_LOG_DEGREE);
+pub const RECURSION_FRI_LAYER_COUNT: usize = fri_layer_count(RECURSION_LOG_DEGREE);
 /// Largest fold subset carried by one fixed FRI query slot.
 pub const MAX_FRI_FOLD_WIDTH: usize = 1 << FRI_FOLD_STEP;
 /// Exact largest authentication path in the fixed VM proof.
-pub const VM_MAX_MERKLE_DEPTH: usize = 21;
+pub const VM_MAX_MERKLE_DEPTH: usize = (VM_LOG_DEGREE + FRI_LOG_BLOWUP_FACTOR) as usize;
 /// Exact largest authentication path in the universal recursion proof.
-pub const RECURSION_MAX_MERKLE_DEPTH: usize = 23;
+pub const RECURSION_MAX_MERKLE_DEPTH: usize =
+    (RECURSION_LOG_DEGREE + FRI_LOG_BLOWUP_FACTOR) as usize;
 /// Coefficients of the final polynomial.
 pub const LAST_LAYER_COEFFICIENT_COUNT: usize = 1 << FRI_LOG_LAST_LAYER_DEGREE_BOUND;
 
-/// Maximum public input coverage includes the length word and 4 KiB of data.
-pub const MAX_PUBLIC_INPUT_WORDS: u32 = 1025;
-/// Maximum public output coverage includes the length word and 4 KiB of data.
-pub const MAX_PUBLIC_OUTPUT_WORDS: u32 = 1025;
+/// Each public I/O vector holds a length word and up to 4 KiB of data.
+const PUBLIC_IO_WORDS: u32 = 1 + 4096 / air::WORD_BYTES;
+/// Input capacity including the length word.
+pub const MAX_PUBLIC_INPUT_WORDS: u32 = PUBLIC_IO_WORDS;
+/// Output capacity including the length word.
+pub const MAX_PUBLIC_OUTPUT_WORDS: u32 = PUBLIC_IO_WORDS;
 /// Exact canonical word count of the frozen VM public-claim capacity.
 ///
 /// The profile constructor checks this constant against the canonical claim
 /// encoder, so a claim-layout change cannot leave the fixed leaf type stale.
-pub const VM_PUBLIC_CLAIM_WORD_COUNT: usize = 10_533;
+pub const VM_PUBLIC_CLAIM_WORD_COUNT: usize =
+    VmPublicClaimShape::fixed_word_count(MAX_PUBLIC_INPUT_WORDS, MAX_PUBLIC_OUTPUT_WORDS);
+
+// Each LogUp accumulator also opens its last secure column at the previous row.
+const fn sampled_values(columns: usize, components: usize) -> usize {
+    columns + components * SECURE_EXTENSION_DEGREE
+}
 
 /// Maximum rows allocated to ordinary instruction and access components.
 pub const VM_DYNAMIC_COMPONENT_LOG_SIZE: u32 = 6;
-/// Fixed capacity for program, memory, Merkle, and Poseidon commitment work.
+/// Fixed capacity for program, memory and Merkle commitment work.
 ///
 /// Even a short segment finalizes a complete sparse commitment boundary, so
 /// these tables require more rows than its instruction tables.
 pub const VM_COMMITMENT_COMPONENT_LOG_SIZE: u32 = 11;
-/// VM table count compiled from the checked-in component roster.
-pub const VM_TABLE_COUNT: usize = 1806;
+/// Trace and split composition columns in the VM proof.
+pub const VM_TABLE_COUNT: usize = prover::components::TRACE_COLUMN_COUNT + COMPOSITION_SAMPLE_COUNT;
 /// VM OODS samples compiled from the checked-in component roster.
-pub const VM_SAMPLED_VALUE_COUNT: usize = 1914;
-/// VM AIR constraints compiled from the checked-in component roster.
-pub const VM_AIR_INSTRUCTION_COUNT: usize = 772;
+pub const VM_SAMPLED_VALUE_COUNT: usize = sampled_values(VM_TABLE_COUNT, VM_AIR_COMPONENT_COUNT);
 /// VM preprocessing columns in canonical commitment order.
-pub const VM_PREPROCESSED_COLUMN_COUNT: usize = 14;
+pub const VM_PREPROCESSED_COLUMN_COUNT: usize = prover::components::FIXED_COLUMN_COUNT;
 /// Flat authenticated VM values across every raw query.
 pub const VM_QUERY_VALUE_COUNT: usize = VM_TABLE_COUNT * FRI_QUERY_COUNT;
 /// One trace path exists for every commitment tree and query.
@@ -95,28 +127,27 @@ pub const VM_TRACE_PATH_COUNT: usize = COMMITMENT_TREE_COUNT * FRI_QUERY_COUNT;
 /// Frozen capacity of the detached Poseidon2 table.
 pub const POSEIDON2_COMPONENT_LOG_SIZE: u32 = 11;
 /// Detached Poseidon2 committed columns across all four trees.
-pub const POSEIDON2_TABLE_COUNT: usize = 461;
+pub const POSEIDON2_TABLE_COUNT: usize =
+    air::poseidon2::component::TRACE_COLUMN_COUNT + COMPOSITION_SAMPLE_COUNT;
 /// Detached Poseidon2 OODS samples in STWO order.
-pub const POSEIDON2_SAMPLED_VALUE_COUNT: usize = 465;
-/// Detached Poseidon2 constraints compiled from the direct DSL component.
-pub const POSEIDON2_AIR_INSTRUCTION_COUNT: usize = 432;
-/// The detached composition degree produces three FRI layers.
-pub const POSEIDON2_FRI_LAYER_COUNT: usize = 3;
-/// The detached proof authenticates three nonempty commitment trees.
-pub const POSEIDON2_TRACE_PATH_COUNT: usize = 3 * FRI_QUERY_COUNT;
+pub const POSEIDON2_SAMPLED_VALUE_COUNT: usize = sampled_values(POSEIDON2_TABLE_COUNT, 1);
+pub const POSEIDON2_FRI_LAYER_COUNT: usize = fri_layer_count(POSEIDON2_COMPONENT_LOG_SIZE);
+/// The detached proof has no preprocessing columns.
+pub const POSEIDON2_TRACE_PATH_COUNT: usize = (COMMITMENT_TREE_COUNT - 1) * FRI_QUERY_COUNT;
 /// Flat detached queried values across every raw query.
 pub const POSEIDON2_QUERY_VALUE_COUNT: usize = POSEIDON2_TABLE_COUNT * FRI_QUERY_COUNT;
 /// Largest detached trace or FRI authentication path.
-pub const POSEIDON2_MAX_MERKLE_DEPTH: usize = 12;
+pub const POSEIDON2_MAX_MERKLE_DEPTH: usize =
+    (POSEIDON2_COMPONENT_LOG_SIZE + FRI_LOG_BLOWUP_FACTOR) as usize;
 
 /// Universal table count compiled from the checked-in component roster.
-pub const RECURSION_TABLE_COUNT: usize = 2219;
+pub const RECURSION_TABLE_COUNT: usize =
+    crate::roster::TRACE_COLUMN_COUNT + COMPOSITION_SAMPLE_COUNT;
 /// Universal OODS samples compiled from the checked-in component roster.
-pub const RECURSION_SAMPLED_VALUE_COUNT: usize = 2363;
-/// Universal AIR constraints compiled from the checked-in component roster.
-pub const RECURSION_AIR_INSTRUCTION_COUNT: usize = 1320;
+pub const RECURSION_SAMPLED_VALUE_COUNT: usize =
+    sampled_values(RECURSION_TABLE_COUNT, UNIVERSAL_COMPONENT_COUNT);
 /// Universal preprocessing columns in canonical commitment order.
-pub const RECURSION_PREPROCESSED_COLUMN_COUNT: usize = 588;
+pub const RECURSION_PREPROCESSED_COLUMN_COUNT: usize = crate::roster::FIXED_COLUMN_COUNT;
 /// Flat authenticated recursion values across every raw query.
 pub const RECURSION_QUERY_VALUE_COUNT: usize = RECURSION_TABLE_COUNT * FRI_QUERY_COUNT;
 /// One recursion trace path exists for every commitment tree and query.
@@ -124,7 +155,7 @@ pub const RECURSION_TRACE_PATH_COUNT: usize = COMMITMENT_TREE_COUNT * FRI_QUERY_
 
 /// Canonical protocol identifier limbs for cross-language conformance.
 pub const PROTOCOL_ID_WORDS: [u32; 8] = [
-    2084125580, 1739143721, 1152426939, 1997876763, 1236017055, 1564939845, 1021318366, 1057493861,
+    850612315, 900854048, 109227453, 510490993, 555171254, 2098720190, 1502334334, 374885692,
 ];
 /// Commitment to the VM lookup tables under the VM PCS parameters.
 ///
@@ -515,20 +546,18 @@ fn build_frozen_protocol_profile(
 }
 
 /// Returns the fixed VM component capacities in generated roster order.
-pub fn vm_component_log_sizes() -> [u32; COMPONENT_COUNT] {
-    core::array::from_fn(|index| match COMPONENT_NAMES[index] {
-        "bitwise" => 18,
-        "range_check_20" | "range_check_8_8_4" => 20,
-        "range_check_8_11" => 19,
-        "range_check_8_8" => 16,
-        "range_check_m31" => 15,
-        "program" | "memory" | "merkle" | "poseidon2" => VM_COMMITMENT_COMPONENT_LOG_SIZE,
-        _ => VM_DYNAMIC_COMPONENT_LOG_SIZE,
-    })
+pub const fn vm_component_log_sizes() -> [u32; COMPONENT_COUNT] {
+    Claim {
+        program: VM_COMMITMENT_COMPONENT_LOG_SIZE,
+        memory: VM_COMMITMENT_COMPONENT_LOG_SIZE,
+        merkle: VM_COMMITMENT_COMPONENT_LOG_SIZE,
+        ..Claim::with_trace_log_size(VM_DYNAMIC_COMPONENT_LOG_SIZE)
+    }
+    .component_log_sizes()
 }
 
 /// Returns the fixed universal component capacities.
-pub fn recursion_component_log_sizes() -> UniversalComponentLogSizes {
+pub const fn recursion_component_log_sizes() -> UniversalComponentLogSizes {
     PerComponent {
         control: 15,
         transcript_air: 13,
@@ -565,7 +594,7 @@ pub fn recursion_component_log_sizes() -> UniversalComponentLogSizes {
         linear_ops: 22,
         merkle_path: 16,
         poseidon2: 19,
-        range_check_8_8: 16,
+        range_check_8_8: range_check_8_8::Table::LOG_SIZE,
     }
 }
 
@@ -683,7 +712,13 @@ fn derive_fri_geometry<const N_FRI_LAYERS: usize>(
     let column_log_degree = lifting_log_size
         .checked_sub(FRI_LOG_BLOWUP_FACTOR)
         .ok_or_else(|| ProfileError::at("FRI geometry", "blowup exceeds lifting domain"))?;
-    let layer_count = column_log_degree.div_ceil(FRI_FOLD_STEP) as usize;
+    let geometry = FriGeometry::new(
+        column_log_degree,
+        FRI_LOG_LAST_LAYER_DEGREE_BOUND,
+        FRI_FOLD_STEP,
+    )
+    .ok_or_else(|| ProfileError::at("FRI geometry", "invalid degree range"))?;
+    let layer_count = geometry.layer_count();
     if layer_count != N_FRI_LAYERS {
         return Err(ProfileError::mismatch(
             "FRI layer count",
@@ -693,18 +728,9 @@ fn derive_fri_geometry<const N_FRI_LAYERS: usize>(
     }
     let mut widths = [M31Word::ZERO; N_FRI_LAYERS];
     let mut heights = [M31Word::ZERO; N_FRI_LAYERS];
-    let mut remaining_folds = column_log_degree;
-    let mut layer_domain_log_size = lifting_log_size;
-    for layer in 0..N_FRI_LAYERS {
-        let layer_fold_step = remaining_folds.min(FRI_FOLD_STEP);
-        let width = 1_u32
-            .checked_shl(layer_fold_step)
-            .ok_or_else(|| ProfileError::at("FRI fold width", "overflow"))?;
-        let packed_leaf_log_size = fri_packed_leaf_log_size(layer_fold_step);
+    for (layer, (width, height)) in geometry.layers(lifting_log_size).enumerate() {
         widths[layer] = profile_word(width)?;
-        heights[layer] = profile_word(layer_domain_log_size - packed_leaf_log_size)?;
-        layer_domain_log_size -= layer_fold_step;
-        remaining_folds -= layer_fold_step;
+        heights[layer] = profile_word(height)?;
     }
     Ok((widths, heights))
 }
@@ -713,13 +739,11 @@ fn validate_vm_program_constants(program: &VmAirProgram) -> Result<(), ProfileEr
     let actual = [
         program.column_log_sizes().iter().flatten().count(),
         program.sample_coordinates().len(),
-        program.air_instruction_count(),
         vm_preprocessed_column_ids().len(),
     ];
     let expected = [
         VM_TABLE_COUNT,
         VM_SAMPLED_VALUE_COUNT,
-        VM_AIR_INSTRUCTION_COUNT,
         VM_PREPROCESSED_COLUMN_COUNT,
     ];
     if actual == expected {
@@ -737,13 +761,8 @@ fn validate_poseidon2_program_constants(program: &Poseidon2AirProgram) -> Result
     let actual = [
         program.column_log_sizes().iter().flatten().count(),
         program.sample_coordinates().len(),
-        program.air_instruction_count(),
     ];
-    let expected = [
-        POSEIDON2_TABLE_COUNT,
-        POSEIDON2_SAMPLED_VALUE_COUNT,
-        POSEIDON2_AIR_INSTRUCTION_COUNT,
-    ];
+    let expected = [POSEIDON2_TABLE_COUNT, POSEIDON2_SAMPLED_VALUE_COUNT];
     if actual == expected {
         Ok(())
     } else {
@@ -762,13 +781,11 @@ fn validate_recursion_program_constants(
     let actual = [
         program.column_log_sizes().iter().flatten().count(),
         program.sample_coordinates().len(),
-        program.air_instruction_count(),
         preprocessed_count,
     ];
     let expected = [
         RECURSION_TABLE_COUNT,
         RECURSION_SAMPLED_VALUE_COUNT,
-        RECURSION_AIR_INSTRUCTION_COUNT,
         RECURSION_PREPROCESSED_COLUMN_COUNT,
     ];
     if actual == expected {
@@ -920,6 +937,39 @@ mod tests {
 
     use super::*;
     use crate::protocol::CanonicalWords;
+
+    #[test]
+    fn wire_depths_cover_the_largest_extended_domains() {
+        let profile = frozen_protocol_profile().expect("profile matches the generated AIR");
+        let actual = [
+            profile.vm_program().max_log_degree_bound(),
+            profile.poseidon2_program().max_log_degree_bound(),
+            profile.recursion_program().max_log_degree_bound(),
+        ]
+        .map(|degree| (degree + FRI_LOG_BLOWUP_FACTOR) as usize);
+        assert_eq!(
+            actual,
+            [
+                VM_MAX_MERKLE_DEPTH,
+                POSEIDON2_MAX_MERKLE_DEPTH,
+                RECURSION_MAX_MERKLE_DEPTH
+            ]
+        );
+    }
+
+    #[test]
+    fn detached_dimensions_match_the_conformance_vector() {
+        let profile = frozen_protocol_profile().expect("profile matches the generated AIR");
+        let program = profile.poseidon2_program();
+        assert_eq!(
+            [
+                program.column_log_sizes().iter().flatten().count(),
+                program.sample_coordinates().len(),
+                program.air_instruction_count(),
+            ],
+            [461, 465, 432]
+        );
+    }
 
     #[test]
     fn generated_profile_geometry_matches_the_checked_in_dimensions() {

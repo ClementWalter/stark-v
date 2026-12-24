@@ -11,12 +11,12 @@ stwo_macros::define_air_fns! {
         tracer: crate::trace::Tracer,
     },
 
-    relation memory_access(7);
-    relation program_access(5);
-    relation registers_state(2);
-    relation range_check_8_8(2);
-    relation range_check_m31(2);
-    relation range_check_20(1);
+    relation memory_access;
+    relation program_access;
+    relation registers_state;
+    relation range_check_8_8;
+    relation range_check_m31;
+    relation range_check_20;
 
     inline fn low_product(lhs: [felt; 4], rhs: [felt; 4]) {
         let step_0 = split_m31(lhs[0] * rhs[0]);

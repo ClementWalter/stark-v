@@ -230,13 +230,13 @@ stwo_macros::define_air_fns! {
         coefficient_kind: VerifierInputKind::LastLayerCoefficient.as_u32(),
     },
 
-    relation verifier_input_word(5);
-    relation verifier_randomness_word(5);
-    relation query_bit_value(4);
-    relation pcs_deep_answer_word(4);
-    relation fri_merkle_value_word(6);
-    relation fri_verifier_route_word(6);
-    relation wire(6);
+    relation verifier_input_word;
+    relation verifier_randomness_word;
+    relation query_bit_value;
+    relation pcs_deep_answer_word;
+    relation fri_merkle_value_word;
+    relation fri_verifier_route_word;
+    relation wire;
 
     fn fri_verifier_input(
         value,
@@ -327,7 +327,7 @@ pub fn push_fri_verifier_inputs(
         references,
         witnesses,
         proof_kind,
-        |value| table.push(value),
+        |value| table.activate(FriVerifierInputActivation { value }),
     )
 }
 
@@ -514,7 +514,7 @@ mod tests {
                 .lanes()
                 .iter()
                 .map(|lane| lane.circuit.input_bindings().len())
-                .sum()
+                .sum::<usize>()
         );
     }
 

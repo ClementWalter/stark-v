@@ -1,0 +1,20 @@
+{
+  "hardware": "x86-64, 4 cores, 16 GB; an arm64 Apple laptop for the checks measured on the sources of `f9077ef63` and for the three that read the stored recursion proof (`public_sum`, `global_sum`, `interaction_pow`)",
+  "runs": [
+    {
+      "commit": "b8ad4f472",
+      "command": "uv run tools/mutate_native.py --only REGEX --skip REGEX --shard i/n",
+      "result": "in 11 shards, 110 to 130 s per check; a check no shard had finished when the table was written is listed as not run"
+    },
+    {
+      "commit": "c0d399296",
+      "command": "STARK_V_RECURSION_PROOF_CACHE_DIR=\"$PWD/target/mutation-native/proofs\" uv run tools/mutate_native.py --only '^native\\.recursive_proof' --features parallel --timeout 14400",
+      "result": "the checks of a recursion proof; the proof is made once and read back for each removed check"
+    },
+    {
+      "commit": "f9077ef63",
+      "command": "uv run tools/mutate_native.py --only REGEX",
+      "result": "the checks whose owner this commit adds or names"
+    }
+  ]
+}

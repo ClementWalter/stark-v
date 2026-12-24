@@ -59,10 +59,8 @@ jobs:
         with:
           tool: cargo-nextest@0.9.143
 
-      # The `ci` profile (.config/nextest.toml) excludes the heavy-proofs
-      # recursion modules: each needs tens of GiB and hours of proving, beyond
-      # any GitHub-hosted runner. They run locally under the guarded release
-      # procedure recorded in docs/roadmap.md (REL-001).
+      # The ci profile in .config/nextest.toml leaves memory-intensive proofs
+      # to the serialized release runs documented in docs/roadmap.md (REL-002).
       - name: Run tests (release, heavy proofs excluded)
         run: cargo nextest run --release --workspace --profile ci
 

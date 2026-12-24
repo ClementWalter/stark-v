@@ -21,11 +21,11 @@ stwo_macros::define_air_fns! {
     logup_batch: 2,
     embedded_proof_kind: crate::wire::ProofKind,
 
-    relation poseidon2_io(32);
-    relation hash_call_control(7);
-    relation hash_data(11);
-    relation hash_state(19);
-    relation hash_output(12);
+    relation poseidon2_io;
+    relation hash_call_control;
+    relation hash_data;
+    relation hash_state;
+    relation hash_output;
 
     fn transcript_hash_call(
         verifier_id, call_id, hash_id, step, is_first, is_last, is_draw,
@@ -143,22 +143,18 @@ pub fn push_transcript_calls(
             });
         }
 
-        let mut values = vec![
+        table.activate(TranscriptHashCallActivation {
             verifier_id,
-            row.id.call_id,
-            row.id.hash_id,
-            row.id.step,
+            call_id: row.id.call_id,
+            hash_id: row.id.hash_id,
+            step: row.id.step,
             is_first,
             is_last,
             is_draw,
-        ];
-        values.extend(row.previous.map(M31Word::as_u32));
-        values.extend(row.chunk.map(M31Word::as_u32));
-        values.extend(row.output.map(M31Word::as_u32));
-        let mut table_row = Vec::with_capacity(values.len() + 1);
-        table_row.push(1);
-        table_row.extend(values);
-        table.push_row(&table_row);
+            previous: row.previous.map(M31Word::as_u32),
+            chunk: row.chunk.map(M31Word::as_u32),
+            output,
+        });
     }
     Ok(())
 }

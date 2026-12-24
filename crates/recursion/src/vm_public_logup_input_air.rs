@@ -18,6 +18,7 @@ use stwo::prover::poly::circle::CircleEvaluation;
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::circuit::use_counts_for_outputs;
+use crate::fixed_columns::{MAX_LOG_SIZE, MIN_LOG_SIZE};
 use crate::protocol::SECURE_WORD_COUNT;
 use crate::recorder::Op;
 
@@ -31,8 +32,6 @@ use super::vm_public_logup_circuit::VmPublicLogupCircuit;
 use super::wire::ProofKind;
 use crate::verifier_circuit::InputSource;
 
-const MIN_LOG_SIZE: u32 = 4;
-const MAX_LOG_SIZE: u32 = 30;
 const CHALLENGE_WORDS: u32 = crate::air_relation_parameters::RELATION_CHALLENGE_WORD_COUNT as u32;
 
 /// One circuit input node and the typed source it must be bound to.
@@ -285,11 +284,11 @@ stwo_macros::define_air_fns! {
         shared_relation_sum_kind: VerifierInputKind::SharedRelationSum.as_u32(),
     },
 
-    relation vm_public_claim_word(3);
-    relation vm_public_claim_byte(3);
-    relation relation_challenge_word(5);
-    relation verifier_input_word(5);
-    relation wire(6);
+    relation vm_public_claim_word;
+    relation vm_public_claim_byte;
+    relation relation_challenge_word;
+    relation verifier_input_word;
+    relation wire;
 
     fn vm_public_logup_input(
         value,
@@ -407,7 +406,7 @@ pub fn push_vm_public_logup_inputs(
                 node_id: binding.node_id,
             });
         }
-        table.push(expected);
+        table.activate(VmPublicLogupInputActivation { value: expected });
     }
     Ok(())
 }

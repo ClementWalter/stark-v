@@ -139,7 +139,7 @@ pub(crate) fn preprocess<S: LaneSource<P>, P>(
         .checked_next_power_of_two()
         .ok_or(RowCountOverflow)?
         .ilog2()
-        .max(4);
+        .max(crate::fixed_columns::MIN_LOG_SIZE);
     if log_size > MAX_CIRCLE_DOMAIN_LOG_SIZE {
         return Err(LogSizeOutOfRange { log_size });
     }
