@@ -23,7 +23,8 @@ use stwo::core::utils::MaybeOwned;
 use stwo::prover::backend::simd::SimdBackend;
 use stwo::prover::poly::circle::PolyOps;
 use stwo::prover::poly::twiddles::TwiddleTree;
-use stwo::prover::{CommitmentSchemeProver, CommitmentTreeProver};
+use stwo::prover::vcs_lifted::prover::MerkleProverLifted;
+use stwo::prover::{CommitmentSchemeProver, CommitmentTreeProver, Poly};
 use stwo_constraint_framework::preprocessed_columns::PreProcessedColumnId;
 
 use crate::profile::{FrozenProtocolProfile, RootProofWire, recursion_preprocessed_column_ids};
@@ -34,14 +35,14 @@ use crate::segment_leaf::VmSegmentLeafWire;
 use crate::statement::SpanStatement;
 use crate::universal_relations::UniversalRelations;
 use crate::universal_witness::{
-    UniversalInteractions, UniversalMainWitness, UniversalPreprocessing, UniversalTrace,
-    UniversalWitnessError, into_interactions, prepare_binary_node, prepare_empty_leaf,
-    prepare_segment_leaf, universal_public_relation_sum,
+    UniversalColumn, UniversalInteractions, UniversalMainWitness, UniversalPreprocessing,
+    UniversalTrace, UniversalWitnessError, into_interactions, prepare_binary_node,
+    prepare_empty_leaf, prepare_segment_leaf, universal_public_relation_sum,
 };
 use crate::wire::ProofKind;
 
-/// Extended fixed columns and their Merkle tree, borrowed by every proof.
-type FixedColumnTree = CommitmentTreeProver<SimdBackend, ProfiledPoseidon2M31MerkleChannel>;
+/// Extended columns and their Poseidon2 commitment.
+type ColumnTree = CommitmentTreeProver<SimdBackend, ProfiledPoseidon2M31MerkleChannel>;
 
 /// Verifier-owned universal preprocessing and its cached Poseidon commitment.
 pub struct RecursionPreprocessing {
@@ -49,7 +50,7 @@ pub struct RecursionPreprocessing {
     component_log_sizes: UniversalComponentLogSizes,
     column_log_sizes: TreeVec<Vec<u32>>,
     ids: Vec<PreProcessedColumnId>,
-    committed: FixedColumnTree,
+    committed: ColumnTree,
 }
 
 impl RecursionPreprocessing {
@@ -127,7 +128,7 @@ fn commit_fixed_columns(
 }
 
 /// Extends and commits the fixed columns outside any proof transcript.
-fn commit_fixed_tree(config: PcsConfig, trace: UniversalTrace) -> FixedColumnTree {
+fn commit_fixed_tree(config: PcsConfig, trace: UniversalTrace) -> ColumnTree {
     let max_log_size = trace.iter().map(|c| c.domain.log_size()).max().unwrap_or(0);
     let twiddles = twiddles_for(max_log_size, config);
     let mut scheme = CommitmentSchemeProver::<_, Poseidon2M31MerkleChannel>::new(config, &twiddles);
@@ -200,13 +201,8 @@ fn prove_prepared(
     let mut commitment_scheme =
         CommitmentSchemeProver::<_, ProfiledPoseidon2M31MerkleChannel>::new(config, &twiddles);
     commitment_scheme.commit_tree(MaybeOwned::Borrowed(&preprocessing.committed), &mut channel);
-    // The committed copy keeps the main polynomials alive while interaction
-    // generation still reads the original evaluations under the drawn relations.
-    commit_trace(
-        &mut commitment_scheme,
-        main.original_trace_cloned(),
-        &mut channel,
-    );
+    let original = commit_main_tree(config, &twiddles, main.original_columns());
+    commitment_scheme.commit_tree(MaybeOwned::Owned(original), &mut channel);
     channel
         .absorb_recursion_public_claim()
         .map_err(|error| RecursionProofError::Transcript(error.to_string()))?;
@@ -459,6 +455,42 @@ fn twiddles_for(max_log_size: u32, config: PcsConfig) -> TwiddleTree<SimdBackend
     )
 }
 
+/// Interactions still need the evaluations. Interpolate one private copy per
+/// worker so the coefficient buffers never span the entire main trace.
+fn commit_main_tree(
+    config: PcsConfig,
+    twiddles: &TwiddleTree<SimdBackend>,
+    columns: Vec<&UniversalColumn>,
+) -> ColumnTree {
+    #[cfg(feature = "parallel")]
+    use rayon::prelude::*;
+    #[cfg(feature = "parallel")]
+    let columns = columns.into_par_iter();
+    #[cfg(not(feature = "parallel"))]
+    let columns = columns.into_iter();
+    let polynomials = columns
+        .map(|column| {
+            let log = column.domain.log_size() + config.fri_config.log_blowup_factor;
+            let domain = CanonicCoset::new(log).circle_domain();
+            let coeffs = column.clone().interpolate_with_twiddles(twiddles);
+            Poly::new(None, coeffs.evaluate_with_twiddles(domain, twiddles))
+        })
+        .collect::<Vec<_>>();
+    let height = polynomials
+        .iter()
+        .map(|p| p.evals.domain.log_size())
+        .fold(config.min_lifting_log_size, u32::max);
+    let commitment = MerkleProverLifted::commit(
+        polynomials.iter().map(|p| &p.evals.values).collect(),
+        height,
+        0,
+    );
+    ColumnTree {
+        polynomials,
+        commitment,
+    }
+}
+
 fn commit_trace(
     commitment_scheme: &mut CommitmentSchemeProver<
         '_,
@@ -560,6 +592,31 @@ mod tests {
     use crate::statement::{CompleteExecutionStatement, EdgeClaim, ExecutedSpan, JobContext};
     use crate::test_fixtures::{digest, state};
     use crate::universal_witness::finish_prepared_witness;
+
+    #[rstest]
+    #[case::natural(0)]
+    #[case::lifted(10)]
+    fn streamed_main_matches_stwo_tree(#[case] min_lifting_log_size: u32) {
+        let config = PcsConfig {
+            min_lifting_log_size,
+            ..PcsConfig::default()
+        };
+        let trace = [5u32, 7, 4, 7]
+            .into_iter()
+            .enumerate()
+            .map(|(index, log)| {
+                UniversalColumn::new(
+                    CanonicCoset::new(log).circle_domain(),
+                    (0..1u32 << log)
+                        .map(|row| BaseField::from(row + 31 * index as u32))
+                        .collect(),
+                )
+            })
+            .collect::<UniversalTrace>();
+        let actual = commit_main_tree(config, &twiddles_for(7, config), trace.iter().collect());
+        let expected = commit_fixed_tree(config, trace);
+        assert_eq!(actual.commitment.layers, expected.commitment.layers);
+    }
 
     fn trusted_root(preprocessing: &RecursionPreprocessing) -> RecursionPreprocessedRoot {
         preprocessing

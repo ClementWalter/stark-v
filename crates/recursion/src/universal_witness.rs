@@ -121,8 +121,10 @@ use crate::vm_public_logup_control_air::VmPublicLogupControlPreprocessed;
 use crate::vm_public_logup_input_air::VmPublicLogupInputPreprocessed;
 use crate::wire::{MerklePathWire, ProofKind};
 
+pub type UniversalColumn = CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>;
+
 /// One SIMD base-field trace tree used by the universal prover.
-pub type UniversalTrace = ColumnVec<CircleEvaluation<SimdBackend, BaseField, BitReversedOrder>>;
+pub type UniversalTrace = ColumnVec<UniversalColumn>;
 
 /// Fully assembled columns and public terms for one universal proof.
 #[derive(Clone, Debug)]
@@ -150,9 +152,8 @@ impl UniversalMainWitness {
         self.proof_kind
     }
 
-    /// Clones the main columns only for the transcript precommit that derives LogUp challenges.
-    pub(crate) fn original_trace_cloned(&self) -> UniversalTrace {
-        self.original_components.iter().flatten().cloned().collect()
+    pub(crate) fn original_columns(&self) -> Vec<&UniversalColumn> {
+        self.original_components.iter().flatten().collect()
     }
 }
 
