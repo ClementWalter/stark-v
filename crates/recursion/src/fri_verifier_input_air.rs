@@ -514,7 +514,7 @@ mod tests {
                 .lanes()
                 .iter()
                 .map(|lane| lane.circuit.input_bindings().len())
-                .sum()
+                .sum::<usize>()
         );
     }
 
