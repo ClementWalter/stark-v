@@ -842,17 +842,20 @@ def shape() -> Iterator[Mutation]:
             Edit(SHAPE, layer, layer.replace("hash_witness", "hash_witness[..0]")),
             case(hashes, "fri_witness"),
         ),
+    ):
+        yield Mutation(f"native.shape.{name}", (edit,), test, "poseidon2")
+    yield Mutation(
+        "native.shape.stwo_verify",
         (
-            "stwo_verify",
             Edit(
                 SHAPE,
                 "Ok(verify(components, channel, scheme, proof)?)",
                 "let _ = proof;\n    Ok(())",
             ),
-            "poseidon2_precompile::tests::forged_poseidon2_shared_sum_is_rejected$",
         ),
-    ):
-        yield Mutation(f"native.shape.{name}", (edit,), test, "poseidon2")
+        "value_outside_its_commitment_is_refused",
+        "shape",
+    )
 
 
 def security() -> Iterator[Mutation]:

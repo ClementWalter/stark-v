@@ -189,3 +189,26 @@ fn a_stark_nonce_without_work_is_refused() {
         Err(VerificationError::Stwo(StwoError::ProofOfWork))
     ));
 }
+
+/// The queries are drawn after the proof of work, so an opened value moves no
+/// earlier check: the STARK verifier alone compares it with its commitment.
+#[rstest]
+#[case::vm(|proof: &mut HonestProof| proof.vm.stark_proof.0.queried_values[1][0][0] += M31(1))]
+#[case::poseidon2(|proof: &mut HonestProof| proof.poseidon2.stark_proof.0.queried_values[1][0][0] += M31(1))]
+fn an_opened_value_outside_its_commitment_is_refused(#[case] change: fn(&mut HonestProof)) {
+    assert!(matches!(
+        verdict_after(change),
+        Err(VerificationError::Stwo(StwoError::Merkle(_)))
+    ));
+}
+
+#[test]
+fn a_fri_value_outside_its_commitment_is_refused() {
+    assert!(matches!(
+        verdict_after(|proof| {
+            proof.vm.stark_proof.0.fri_proof.first_layer.fri_witness[0] +=
+                SecureField::from(M31(1));
+        }),
+        Err(VerificationError::Stwo(StwoError::Fri(_)))
+    ));
+}
