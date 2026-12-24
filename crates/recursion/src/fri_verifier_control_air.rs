@@ -326,9 +326,9 @@ stwo_macros::define_air_fns! {
         offset_field: FriVerifierRouteField::Offset.as_u32(),
     },
 
-    relation verifier_step(7);
-    relation query_position(6);
-    relation fri_verifier_route_word(6);
+    relation verifier_step;
+    relation query_position;
+    relation fri_verifier_route_word;
 
     fn fri_verifier_control(
         position, offset,

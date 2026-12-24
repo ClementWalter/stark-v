@@ -128,7 +128,7 @@ stwo_macros::define_air_fns! {
         empty_active: u32::from(proof_kind == ProofKind::EmptyLeaf),
     },
 
-    relation wire(6);
+    relation wire;
 
     fn linear_ops(
         circuit_id, node_id, is_add, is_sub, is_neg,

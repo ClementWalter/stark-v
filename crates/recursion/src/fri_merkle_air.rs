@@ -509,12 +509,12 @@ pub mod fri_merkle_leaf_dsl {
             leaf_tag: LEAF_TAG,
         },
 
-        relation poseidon2_io(32);
-        relation fri_merkle_value_word(6);
-        relation fri_merkle_leaf_state(21);
-        relation fri_merkle_route(4);
-        relation merkle_node(11);
-        relation fri_merkle_local_root(11);
+        relation poseidon2_io;
+        relation fri_merkle_value_word;
+        relation fri_merkle_leaf_state;
+        relation fri_merkle_route;
+        relation merkle_node;
+        relation fri_merkle_local_root;
 
         fn fri_merkle_leaf(
             position, first_leaf,
@@ -710,9 +710,9 @@ pub mod fri_merkle_node_dsl {
             binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
         },
 
-        relation poseidon2_io(32);
-        relation merkle_node(11);
-        relation fri_merkle_local_root(11);
+        relation poseidon2_io;
+        relation merkle_node;
+        relation fri_merkle_local_root;
 
         fn fri_merkle_node(
             index,
@@ -837,11 +837,11 @@ pub mod fri_merkle_anchor_dsl {
             fri_merkle_kind: QueryPositionKind::FriMerkle.as_u32(),
         },
 
-        relation query_position(6);
-        relation merkle_node(11);
-        relation fri_merkle_local_root(11);
-        relation fri_merkle_route(4);
-        relation verifier_step(7);
+        relation query_position;
+        relation merkle_node;
+        relation fri_merkle_local_root;
+        relation fri_merkle_route;
+        relation verifier_step;
 
         fn fri_merkle_anchor(
             position,

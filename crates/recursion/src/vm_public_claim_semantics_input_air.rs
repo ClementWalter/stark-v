@@ -126,10 +126,10 @@ stwo_macros::define_air_fns! {
         statement_scope: VM_CLAIM_STATEMENT_SCOPE,
     },
 
-    relation vm_public_claim_word(3);
-    relation statement_word(3);
-    relation vm_public_io_digest(3);
-    relation wire(6);
+    relation vm_public_claim_word;
+    relation statement_word;
+    relation vm_public_io_digest;
+    relation wire;
 
     fn vm_public_claim_semantics_input(
         value,

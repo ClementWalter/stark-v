@@ -284,11 +284,11 @@ stwo_macros::define_air_fns! {
         shared_relation_sum_kind: VerifierInputKind::SharedRelationSum.as_u32(),
     },
 
-    relation vm_public_claim_word(3);
-    relation vm_public_claim_byte(3);
-    relation relation_challenge_word(5);
-    relation verifier_input_word(5);
-    relation wire(6);
+    relation vm_public_claim_word;
+    relation vm_public_claim_byte;
+    relation relation_challenge_word;
+    relation verifier_input_word;
+    relation wire;
 
     fn vm_public_logup_input(
         value,

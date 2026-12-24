@@ -181,8 +181,8 @@ stwo_macros::define_air_fns! {
         public_scope: VM_PUBLIC_LOGUP_CHALLENGE_SCOPE,
     },
 
-    relation transcript_draw_output(15);
-    relation relation_challenge_word(5);
+    relation transcript_draw_output;
+    relation relation_challenge_word;
 
     fn relation_challenge(
         output_0, output_1, output_2, output_3,

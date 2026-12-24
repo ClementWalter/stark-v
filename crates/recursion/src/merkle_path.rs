@@ -17,8 +17,8 @@ stwo_macros::define_air_fns! {
     embedded_dynamic_component: true,
     embedded_proof_kind: crate::wire::ProofKind,
 
-    relation poseidon2_io(32);
-    relation merkle_node(11);
+    relation poseidon2_io;
+    relation merkle_node;
 
     fn merkle_path(
         tree_id, depth, index, direction, is_leaf,

@@ -721,8 +721,8 @@ stwo_macros::define_air_fns! {
         vm_air_claimed_sum_kind: VerifierInputKind::AirClaimedSum.as_u32(),
     },
 
-    relation transcript_payload_word(9);
-    relation verifier_input_word(5);
+    relation transcript_payload_word;
+    relation verifier_input_word;
 
     fn transcript_payload(
         value,

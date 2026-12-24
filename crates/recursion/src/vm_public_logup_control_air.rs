@@ -318,9 +318,9 @@ stwo_macros::define_air_fns! {
         interaction_seed_kind: VerifierRandomnessKind::InteractionSeed.as_u32(),
     },
 
-    relation verifier_step(7);
-    relation verifier_input_word(5);
-    relation verifier_randomness_word(5);
+    relation verifier_step;
+    relation verifier_input_word;
+    relation verifier_randomness_word;
 
     fn vm_public_logup_control(
         value_a,

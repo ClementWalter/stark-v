@@ -176,10 +176,10 @@ stwo_macros::define_air_fns! {
         segment_active: u32::from(proof_kind == ProofKind::SegmentLeaf),
     },
 
-    relation poseidon2_io(32);
-    relation vm_public_io_word(3);
-    relation vm_public_io_hash_state(18);
-    relation vm_public_io_digest(3);
+    relation poseidon2_io;
+    relation vm_public_io_word;
+    relation vm_public_io_hash_state;
+    relation vm_public_io_digest;
 
     fn vm_public_io_hash(
         previous_0, previous_1, previous_2, previous_3,

@@ -306,8 +306,8 @@ stwo_macros::define_air_fns! {
         binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
     },
 
-    relation transcript_draw_output(15);
-    relation verifier_randomness_word(5);
+    relation transcript_draw_output;
+    relation verifier_randomness_word;
 
     fn verifier_randomness(
         output_0, output_1, output_2, output_3,

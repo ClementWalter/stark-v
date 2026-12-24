@@ -239,8 +239,8 @@ stwo_macros::define_air_fns! {
         vm_claim_scope: VM_CLAIM_STATEMENT_SCOPE,
     },
 
-    relation verifier_input_word(5);
-    relation statement_word(3);
+    relation verifier_input_word;
+    relation statement_word;
 
     fn statement_input(
         value,

@@ -277,8 +277,8 @@ stwo_macros::define_air_fns! {
         binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
     },
 
-    relation verifier_input_word(5);
-    relation merkle_node(11);
+    relation verifier_input_word;
+    relation merkle_node;
 
     fn merkle_root(
         digest_0, digest_1, digest_2, digest_3,

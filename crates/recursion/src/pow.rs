@@ -35,7 +35,7 @@ pub mod pow_check_dsl {
         logup_batch: 1,
         embedded_proof_kind: crate::wire::ProofKind,
 
-        relation pow_check(5);
+        relation pow_check;
 
         fn pow_check(
             verifier_id, pow_kind, call_id, bits, word,
@@ -83,8 +83,8 @@ pub mod pow_frame_dsl {
         logup_batch: 2,
         embedded_proof_kind: crate::wire::ProofKind,
 
-        relation transcript_pow_frame(14);
-        relation pow_check(5);
+        relation transcript_pow_frame;
+        relation pow_check;
 
         fn pow_frame(
             verifier_id, sequence, pow_kind, hash_id, call_id, bits,

@@ -21,11 +21,11 @@ stwo_macros::define_air_fns! {
     logup_batch: 2,
     embedded_proof_kind: crate::wire::ProofKind,
 
-    relation poseidon2_io(32);
-    relation hash_call_control(7);
-    relation hash_data(11);
-    relation hash_state(19);
-    relation hash_output(12);
+    relation poseidon2_io;
+    relation hash_call_control;
+    relation hash_data;
+    relation hash_state;
+    relation hash_output;
 
     fn transcript_hash_call(
         verifier_id, call_id, hash_id, step, is_first, is_last, is_draw,

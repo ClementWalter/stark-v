@@ -266,8 +266,8 @@ stwo_macros::define_air_fns! {
         binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
     },
 
-    relation transcript_frame_word(4);
-    relation transcript_payload_word(9);
+    relation transcript_frame_word;
+    relation transcript_payload_word;
 
     fn transcript_word(
         value,

@@ -225,11 +225,9 @@ struct AirFnsInput {
     embedded_params: Vec<(Ident, Expr)>,
     /// Optional witness VM integration used by generated access statements.
     vm_access: Option<(Path, Path)>,
-    /// Externally declared relations `relation name(arity);`, referenced by
-    /// `emit`/`consume` in bodies. Each becomes a `relation!` type and an
-    /// `AirFnRelations` field, so two function systems can share one
-    /// relation by drawing it once and passing it in.
-    relations: Vec<(Ident, usize)>,
+    /// Registry imports infer widths from flattened calls. Standalone systems
+    /// declare widths because they generate the relation types themselves.
+    relations: Vec<(Ident, Option<usize>)>,
     fns: Vec<AirFn>,
 }
 
@@ -438,7 +436,9 @@ impl Parse for AirFnsInput {
             None
         };
 
-        // Externally declared relations: `relation name(arity);`.
+        let registered = embedded.is_some()
+            && (embedded_proof_kind.is_some()
+                || (embedded_component && embedded_relations.is_none()));
         let mut relations = Vec::new();
         while input
             .cursor()
@@ -447,11 +447,21 @@ impl Parse for AirFnsInput {
         {
             input.parse::<Ident>()?;
             let name: Ident = input.parse()?;
-            let arity_content;
-            parenthesized!(arity_content in input);
-            let arity: syn::LitInt = arity_content.parse()?;
+            let arity = if registered {
+                if input.peek(syn::token::Paren) {
+                    return Err(
+                        input.error("registered relations use `relation name;` without a width")
+                    );
+                }
+                None
+            } else {
+                let content;
+                parenthesized!(content in input);
+                let arity: syn::LitInt = content.parse()?;
+                Some(arity.base10_parse()?)
+            };
             input.parse::<Token![;]>()?;
-            relations.push((name, arity.base10_parse()?));
+            relations.push((name, arity));
         }
 
         let mut fns: Vec<AirFn> = Vec::new();
@@ -652,8 +662,6 @@ struct Lowerer<'a> {
     cse: HashMap<String, Ident>,
     /// Flattened signatures of table-backed functions lowered so far.
     arities: &'a HashMap<String, (usize, usize)>,
-    /// Arities of externally declared relations.
-    relation_arities: &'a HashMap<String, usize>,
     inline_fns: &'a HashMap<String, AirFn>,
     fn_name: Ident,
     vm_access_enabled: bool,
@@ -1003,16 +1011,6 @@ impl Lowerer<'_> {
                             "split_m31 takes one felt and binds one four-limb array",
                         ));
                     }
-                    for (relation, arity) in
-                        [("range_check_8_8", 2usize), ("range_check_m31", 2usize)]
-                    {
-                        if self.relation_arities.get(relation) != Some(&arity) {
-                            return Err(syn::Error::new_spanned(
-                                call,
-                                format!("split_m31 requires `relation {relation}({arity});`"),
-                            ));
-                        }
-                    }
                     let (value, _) = self.lower(&call.args[0], scope, budget)?;
                     let limbs = std::array::from_fn(|position| {
                         let base = format_ident!("{}_{}", names[0], position);
@@ -1053,14 +1051,6 @@ impl Lowerer<'_> {
                             call,
                             "binary_u32 takes two four-limb words, an activity value, then add, sub, and, or, and xor selectors",
                         ));
-                    }
-                    for (relation, arity) in [("range_check_8_8", 2usize), ("bitwise", 4usize)] {
-                        if self.relation_arities.get(relation) != Some(&arity) {
-                            return Err(syn::Error::new_spanned(
-                                call,
-                                format!("binary_u32 requires `relation {relation}({arity});`"),
-                            ));
-                        }
                     }
                     let lhs = expect_word(&call.args[0], scope)?;
                     let rhs = expect_word(&call.args[1], scope)?;
@@ -1252,12 +1242,6 @@ impl Lowerer<'_> {
                             ),
                         ));
                     }
-                    if self.relation_arities.get("bitwise") != Some(&4) {
-                        return Err(syn::Error::new_spanned(
-                            call,
-                            format!("{callee} requires `relation bitwise(4);`"),
-                        ));
-                    }
                     let kind = match callee.to_string().as_str() {
                         "bitand" => BitwiseKind::And,
                         "bitor" => BitwiseKind::Or,
@@ -1325,12 +1309,6 @@ impl Lowerer<'_> {
                             format!(
                                 "{callee} takes two four-limb words, an optional range-check multiplicity, and binds `(result, carry_or_borrow)`"
                             ),
-                        ));
-                    }
-                    if self.relation_arities.get("range_check_8_8") != Some(&2) {
-                        return Err(syn::Error::new_spanned(
-                            call,
-                            format!("{callee} requires `relation range_check_8_8(2);`"),
                         ));
                     }
                     let lhs = expect_word(&call.args[0], scope)?;
@@ -1677,14 +1655,6 @@ impl Lowerer<'_> {
         scope: &HashMap<String, Value>,
         budget: usize,
     ) -> syn::Result<()> {
-        let Some(&arity) = self.relation_arities.get(&relation.to_string()) else {
-            return Err(syn::Error::new_spanned(
-                &relation,
-                format!(
-                    "unknown relation `{relation}` (declare it with `relation {relation}(arity);`)"
-                ),
-            ));
-        };
         let to_cell = |lowerer: &mut Self, expr: &Expr, base: Ident| -> syn::Result<Ident> {
             let (lowered, degree) = lowerer.lower(expr, scope, budget)?;
             // Degree-one tuple cells keep batched LogUp denominators within the AIR bound.
@@ -1721,12 +1691,6 @@ impl Lowerer<'_> {
             }
             let base = format_ident!("{}_e{}", relation, self.relation_entries.len());
             arg_cells.push(to_cell(self, arg, base)?);
-        }
-        if arg_cells.len() != arity {
-            return Err(syn::Error::new_spanned(
-                relation,
-                format!("relation has arity {arity}, got {} felts", arg_cells.len()),
-            ));
         }
         self.relation_entries
             .push((relation, arg_cells, emit, mult_cell));
@@ -1851,14 +1815,6 @@ impl Lowerer<'_> {
                 name.span(),
                 "access statements require `vm_access: { state: ..., tracer: ... },`",
             ));
-        }
-        for (relation, arity) in [("memory_access", 7usize), ("range_check_20", 1usize)] {
-            if self.relation_arities.get(relation) != Some(&arity) {
-                return Err(syn::Error::new(
-                    name.span(),
-                    format!("access statements require `relation {relation}({arity});`"),
-                ));
-            }
         }
         let (clock_expr, clock_degree) = self.lower(clock, scope, budget)?;
         let clock_cell = match &clock_expr {
@@ -2361,7 +2317,6 @@ fn lower_fn(
     function: &AirFn,
     max_degree: usize,
     arities: &HashMap<String, (usize, usize)>,
-    relation_arities: &HashMap<String, usize>,
     inline_fns: &HashMap<String, AirFn>,
     options: LowerFnOptions<'_>,
 ) -> syn::Result<LoweredFn> {
@@ -2383,7 +2338,6 @@ fn lower_fn(
         access_count: 0,
         cse: HashMap::new(),
         arities,
-        relation_arities,
         inline_fns,
         fn_name: function.name.clone(),
         vm_access_enabled: options.vm_access_enabled,
@@ -2806,6 +2760,48 @@ fn generate_evaluation_impl(function: &LoweredFn) -> syn::Result<TokenStream2> {
     })
 }
 
+/// Intrinsics, arrays and explicit lookups all emit flattened entries. Check
+/// those entries together so every use in the block agrees on the width.
+fn resolve_relations(
+    imports: Vec<(Ident, Option<usize>)>,
+    functions: &[LoweredFn],
+) -> syn::Result<Vec<(Ident, usize)>> {
+    let mut widths = HashMap::new();
+    for (name, width) in &imports {
+        if widths.insert(name.to_string(), *width).is_some() {
+            return Err(syn::Error::new(
+                name.span(),
+                format!("duplicate relation `{name}`"),
+            ));
+        }
+    }
+    for (name, values, _, _) in functions.iter().flat_map(|f| &f.relation_entries) {
+        let width = widths
+            .get_mut(&name.to_string())
+            .ok_or_else(|| syn::Error::new(name.span(), format!("unknown relation `{name}`")))?;
+        let expected = *width.get_or_insert(values.len());
+        if expected != values.len() {
+            return Err(syn::Error::new(
+                name.span(),
+                format!(
+                    "relation `{name}` has arity {expected}, got {} felts",
+                    values.len()
+                ),
+            ));
+        }
+    }
+    // Declaration order fixes the order of the generated types and assertions.
+    imports
+        .into_iter()
+        .map(|(name, _)| {
+            let width = widths[&name.to_string()].ok_or_else(|| {
+                syn::Error::new(name.span(), format!("unused relation import `{name}`"))
+            })?;
+            Ok((name, width))
+        })
+        .collect()
+}
+
 pub fn define_air_fns(input: TokenStream) -> TokenStream {
     let AirFnsInput {
         max_degree,
@@ -2832,11 +2828,6 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
             }
         }
     }
-
-    let relation_arities: HashMap<String, usize> = external_relations
-        .iter()
-        .map(|(name, arity)| (name.to_string(), *arity))
-        .collect();
 
     let inline_fns: HashMap<String, AirFn> = fns
         .iter()
@@ -2868,7 +2859,6 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
             function,
             max_degree,
             &arities,
-            &relation_arities,
             &inline_fns,
             LowerFnOptions {
                 materialize_rets: embedded.is_some(),
@@ -2886,6 +2876,10 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
         }
     }
 
+    let external_relations = match resolve_relations(external_relations, &lowered) {
+        Ok(relations) => relations,
+        Err(error) => return error.into_compile_error().into(),
+    };
     if let Some(flags) = embedded {
         let vm_registry = embedded_relations.is_none() && embedded_component;
         let embedded_relations =
@@ -2938,7 +2932,6 @@ pub fn define_air_fns(input: TokenStream) -> TokenStream {
             component.extend(TokenStream::from(sources));
             return component;
         }
-        // The parser needs tuple widths before Rust resolves the VM registry.
         let mut component = generate_embedded(
             &mut lowered,
             &flags,
@@ -5196,10 +5189,6 @@ mod tests {
             &input.fns[0],
             input.max_degree,
             &HashMap::new(),
-            &HashMap::from([
-                ("memory_access".to_string(), 7),
-                ("range_check_20".to_string(), 1),
-            ]),
             &HashMap::new(),
             LowerFnOptions {
                 materialize_rets: false,
@@ -5260,7 +5249,6 @@ mod tests {
         let lowered = lower_fn(
             &input.fns[0],
             input.max_degree,
-            &HashMap::new(),
             &HashMap::new(),
             &HashMap::new(),
             LowerFnOptions {

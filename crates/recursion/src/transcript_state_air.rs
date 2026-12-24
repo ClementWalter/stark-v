@@ -245,10 +245,10 @@ stwo_macros::define_air_fns! {
         binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
     },
 
-    relation transcript_frame_output(10);
-    relation transcript_draw_output(15);
-    relation transcript_digest_state(10);
-    relation transcript_frame_word(4);
+    relation transcript_frame_output;
+    relation transcript_draw_output;
+    relation transcript_digest_state;
+    relation transcript_frame_word;
 
     fn transcript_frame_state(
         input_0, input_1, input_2, input_3,

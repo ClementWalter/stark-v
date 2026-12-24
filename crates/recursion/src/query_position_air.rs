@@ -452,9 +452,9 @@ pub mod query_bits_dsl {
             raw_query_kind: VerifierRandomnessKind::RawQuery.as_u32(),
         },
 
-        relation verifier_randomness_word(5);
-        relation query_bits(33);
-        relation query_bit_value(4);
+        relation verifier_randomness_word;
+        relation query_bits;
+        relation query_bit_value;
 
         fn query_bits(
             word, canonical_inverse,
@@ -600,8 +600,8 @@ pub mod query_mapping_dsl {
             binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
         },
 
-        relation query_bits(33);
-        relation query_position(6);
+        relation query_bits;
+        relation query_position;
 
         fn query_mapping(
             position, offset,

@@ -673,7 +673,7 @@ mod preprocessed_schedule {
             active: u32::from(proof_kind),
         },
 
-        relation pass(1);
+        relation pass;
 
         fn schedule(row_mask, value, active) {
             emit(row_mask * active) pass(value);
@@ -718,7 +718,7 @@ mod mixed_preprocessed_schedule {
             active: u32::from(proof_kind),
         },
 
-        relation pass(1);
+        relation pass;
 
         fn mixed_schedule(value, row_mask, expected, active) {
             constrain enabler - row_mask;
@@ -740,7 +740,7 @@ mod activation_schedule {
         },
         embedded_proof_kind: bool,
 
-        relation pass(1);
+        relation pass;
 
         fn named_row(value, limb: [felt; 2], row_mask) {
             let total = limb[0] + limb[1];

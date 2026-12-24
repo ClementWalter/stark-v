@@ -170,7 +170,7 @@ stwo_macros::define_air_fns! {
         binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
     },
 
-    relation verifier_step(7);
+    relation verifier_step;
 
     fn control(
         segment_mask,

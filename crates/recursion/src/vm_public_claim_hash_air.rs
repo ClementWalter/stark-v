@@ -145,10 +145,10 @@ stwo_macros::define_air_fns! {
         verifier_input_kind: VerifierInputKind::VmPublicClaimDigest.as_u32(),
     },
 
-    relation poseidon2_io(32);
-    relation vm_public_claim_word(3);
-    relation vm_public_claim_hash_state(17);
-    relation verifier_input_word(5);
+    relation poseidon2_io;
+    relation vm_public_claim_word;
+    relation vm_public_claim_hash_state;
+    relation verifier_input_word;
 
     fn vm_public_claim_hash(
         previous_0, previous_1, previous_2, previous_3,

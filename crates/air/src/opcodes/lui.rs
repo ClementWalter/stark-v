@@ -11,11 +11,11 @@ stwo_macros::define_air_fns! {
         tracer: crate::trace::Tracer,
     },
 
-    relation memory_access(7);
-    relation program_access(5);
-    relation registers_state(2);
-    relation range_check_8_8_4(3);
-    relation range_check_20(1);
+    relation memory_access;
+    relation program_access;
+    relation registers_state;
+    relation range_check_8_8_4;
+    relation range_check_20;
 
     fn lui(clock, pc, rd_addr, imm_0, imm_1, imm_2) {
         let imm = imm_0 + 16 * imm_1 + 4096 * imm_2;

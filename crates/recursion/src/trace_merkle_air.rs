@@ -438,12 +438,12 @@ stwo_macros::define_air_fns! {
         trace_position_kind: QueryPositionKind::TraceTree.as_u32(),
     },
 
-    relation poseidon2_io(32);
-    relation verifier_step(7);
-    relation query_position(6);
-    relation trace_leaf_hash_state(20);
-    relation trace_query_value(5);
-    relation merkle_node(11);
+    relation poseidon2_io;
+    relation verifier_step;
+    relation query_position;
+    relation trace_leaf_hash_state;
+    relation trace_query_value;
+    relation merkle_node;
 
     fn trace_merkle_leaf(
         position,

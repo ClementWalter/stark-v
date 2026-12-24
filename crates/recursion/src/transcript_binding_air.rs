@@ -261,13 +261,13 @@ stwo_macros::define_air_fns! {
         binary_active: u32::from(proof_kind == ProofKind::BinaryNode),
     },
 
-    relation hash_call_control(7);
-    relation hash_data(11);
-    relation hash_output(12);
-    relation transcript_frame_output(10);
-    relation transcript_pow_frame(14);
-    relation verifier_step(7);
-    relation transcript_frame_word(4);
+    relation hash_call_control;
+    relation hash_data;
+    relation hash_output;
+    relation transcript_frame_output;
+    relation transcript_pow_frame;
+    relation verifier_step;
+    relation transcript_frame_word;
 
     fn transcript_call_binding(
         chunk_0, chunk_1, chunk_2, chunk_3,

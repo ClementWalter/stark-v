@@ -107,7 +107,7 @@ stwo_macros::define_air_fns! {
         empty_active: u32::from(proof_kind == ProofKind::EmptyLeaf),
     },
 
-    relation wire(6);
+    relation wire;
 
     fn qm31_inv(
         a_0, a_1, a_2, a_3,

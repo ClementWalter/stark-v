@@ -137,9 +137,9 @@ stwo_macros::define_air_fns! {
         zero: 0,
     },
 
-    relation statement_word(3);
-    relation wire(6);
-    relation range_check_8_8(2);
+    relation statement_word;
+    relation wire;
+    relation range_check_8_8;
 
     fn statement_semantics_input(
         value, low_byte, high_byte,

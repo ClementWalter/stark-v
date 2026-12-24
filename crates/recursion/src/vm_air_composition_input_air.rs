@@ -726,11 +726,11 @@ stwo_macros::define_air_fns! {
         oods_point_kind: VerifierRandomnessKind::OodsPoint.as_u32(),
     },
 
-    relation verifier_input_word(5);
-    relation relation_challenge_word(5);
-    relation verifier_randomness_word(5);
-    relation statement_word(3);
-    relation wire(6);
+    relation verifier_input_word;
+    relation relation_challenge_word;
+    relation verifier_randomness_word;
+    relation statement_word;
+    relation wire;
 
     fn vm_air_composition_input(
         value,
