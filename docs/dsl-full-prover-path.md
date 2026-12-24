@@ -5,14 +5,36 @@ and formulas live in the linked declarations. The tests below identify what
 compares independent representations. Only the [ledger](roadmap.md) records
 which tests ran on a particular revision.
 
+## Checking a DSL extension
+
+The [propagation driver](../tools/air_propagation.py) copies tracked files under
+`target/` and builds in release mode. Run `uv run tools/air_propagation.py vm`
+for the ADDI family and `program_access`, or use `recursion` for the PoW frame
+and `pow_check`. Each adds a constrained hint and a sixth lookup coordinate.
+The driver compares compiled column and constraint counts, tuple widths and
+protocol IDs. The same tests check composition, native replay of a `commit_once`
+proof and the universal leaf constraints before and after the edit.
+
+For separate jobs, run `--stage baseline` once per revision, then use
+`--stage dimensions`, `--stage variant`, `--stage column` and `--stage tuple`
+for each mode. The last two isolate a wrong hint and an inconsistent lookup.
+The VM checks require rejection during proving and segment adaptation,
+respectively. The recursion checks require a failing row constraint and a
+nonzero global lookup sum.
+
+Use `export` to keep both extensions in one tree. The `root` mode also runs
+the parallel benchmark on `mulhu_alias` with a 64-cycle cut target and
+requires a verified two-segment root. The tree retains `metrics.json` and
+`root.bin`.
+
 ## VM and detached Poseidon2
 
 [The schema](../crates/air/src/schema.rs) names the relations in challenge
 order. `relations.rs` in `stwo-macros` generates the tuple widths, draw,
-descriptors and counter types. The local signatures in felt functions give the
-parser the widths before Rust can resolve the registry. The VM compiler emits
-constant assertions against the generated relation types. Recursion checks its
-local signatures against `UniversalRelations::arity`.
+descriptors and counter types. Embedded components import a registered relation
+with `relation name;`. The compiler counts the flattened values in each lookup,
+checks that all uses agree and emits a constant assertion against the generated
+VM relation type or `UniversalRelations::arity`.
 
 For the instruction groups below, each family name is the stem of a file in
 [air/src/opcodes](../crates/air/src/opcodes). Its function parameters, hints,
