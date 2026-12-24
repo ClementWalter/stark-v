@@ -1,6 +1,7 @@
 # Project execution ledger
 
 <!-- cspell:ignore leanvm qkeccak -->
+<!-- cspell:words pathlib shutil copytree srmo -->
 
 This file is the canonical entry point for all unfinished project work. It is
 both the dependency-ordered implementation plan and the progress ledger. Design
@@ -1122,6 +1123,13 @@ the root workspace, `crates/air-syntax` and `crates/binary-air-macros`.
 [leanvm-dsl-assessment.md](leanvm-dsl-assessment.md) holds the design and
 [leanvm-machine.md](leanvm-machine.md) the declaration and what stays in Rust.
 The tasks here cover the declaration and the data the in-guest verifier reads.
+
+The pinned machine's proofs matched the reference byte for byte, so this branch
+establishes no new property of that machine. An unwritten cell may hold any
+value consistent with its uses, as the
+[VM specification](../leanvm/reference/doc/leanvm/body/02-vm-specification.tex)
+allows. The removal campaign checks selected rules and does not constitute an
+audit.
 
 ### `[done] LVM-001` Evidence that the guest follows the declaration
 
@@ -2360,7 +2368,7 @@ including the compiler, count as handwritten.
 
 ### `LVM-001` — 2026-12-23
 
-Run on `22e2729`:
+Run on the scratch revision `22e2729` before the initial merge.
 
 - `cargo test --release --locked -p conformance --test guest_literals` passed
   its 20 cases.
@@ -2378,9 +2386,9 @@ Run on `22e2729`:
 
 ### `LVM-002` and public input — 2026-12-24
 
-Run on `8cb3967` before integration. The rebase to `64743432b` changed only the
-CI workflow. Cargo commands for the macro run at the repository root. The other
-Cargo commands run in `leanvm/`.
+Run on the scratch revision `8cb3967` before integration. The rebase to
+`64743432b` changed only the CI workflow. Cargo commands for the macro run at
+the repository root. The other Cargo commands run in `leanvm/`.
 
 - `cargo test --release -p binary-air-macros --lib -- program_condition public_input_binding`
   passed 18 cases. `cargo test --release --locked -p binary-air-macros` and
@@ -2412,8 +2420,7 @@ Cargo commands run in `leanvm/`.
 
 ### `LVM-003` second machine — 2026-12-24
 
-On `3abf4e3bd`, lean-2 job `4c1548e9` passed the following checks from the
-repository root.
+On `3abf4e3bd`, the following checks passed from the repository root.
 
 ```sh
 cargo test --release --locked -p binary-air-macros --test air -- a_column_is a_shared_column_spans
@@ -2421,7 +2428,7 @@ cargo test --release --locked -p binary-air-macros
 cargo clippy --release --locked -p binary-air-macros --all-targets -- -D warnings
 ```
 
-On `3abf4e3bd` in `leanvm/two_carriers`, lean-1 job `651198fe` ran
+On `3abf4e3bd` in `leanvm/two_carriers`, the tests were
 `cargo test --release --locked -p lean_vm_core --lib -- cpu::tests:: a_state_off_the_permutation`
 and `cargo test --release --locked -p verifier -p lean_vm_core --quiet`. With
 the build cache warm, `/usr/bin/time -v` measured
@@ -2430,14 +2437,14 @@ the build cache warm, `/usr/bin/time -v` measured
 1.92 seconds. All passed. Changing the first or the last lane of SET's middle
 state gave `KeccakProduct` in both cases.
 
-On the same commit, lean-1 job `d1bbe3ee` ran
+On the same commit, the command
 `uv run leanvm/tools/mutate.py --only carrier --report "$HOME/$(git rev-parse --short HEAD)-carrier.json"`
-from the repository root. The unmodified machine passed 43 tests. The campaign
-caught all 30 removals on the second carrier. This is a focused subset of the
-439 rules listed by `uv run leanvm/tools/mutate.py --list`.
+ran from the repository root. The unmodified machine passed 43 tests. The
+campaign caught all 30 removals on the second carrier. This is a focused subset
+of the 439 rules listed by `uv run leanvm/tools/mutate.py --list`.
 
-Lean-2 job `25b5c2cc` ran the small comparison on `3abf4e3bd` in `leanvm/`. All
-seven proofs matched byte for byte and verified in both directions.
+The small comparison ran on `3abf4e3bd` in `leanvm/`. All seven proofs matched
+byte for byte and verified in both directions.
 
 ```sh
 cargo build --release --locked -p leanvm-conformance
@@ -2445,9 +2452,9 @@ uv run --script conformance/compare.py build-reference
 uv run --script conformance/compare.py run target/small-$(git rev-parse --short HEAD) --candidate target/release/leanvm-conformance
 ```
 
-On `948d3ed77`, lean-2 job `27718921` passed the following checks in `leanvm/`.
-The only change since `3abf4e3bd` was to list the second machine's executor test
-among its own files in the source ownership check.
+On `948d3ed77`, the following checks passed in `leanvm/`. The only change since
+`3abf4e3bd` was to list the second machine's executor test among its own files
+in the source ownership check.
 
 ```sh
 cargo test --release --locked -p conformance --test two_carriers only_the_declaration_and_cpu_tests_are_its_own
@@ -2458,7 +2465,7 @@ cargo clippy --release --locked --workspace --all-targets -- -D warnings
 
 ### `LVM-004` guest against the pin — 2026-12-24
 
-On `950bfc08b` in `leanvm/`, lean-3 job `88bff8a5` ran the following commands.
+On `950bfc08b` in `leanvm/`, the following commands passed.
 
 ```sh
 cargo build --release --locked -p leanvm-conformance
@@ -2474,25 +2481,161 @@ small cases cross-verified.
 
 ### leanVM CI rehearsal — 2026-12-24
 
-The runs below cover the pinned machine and small comparison. The
-[second machine](#lvm-003-second-machine--2026-12-24) has separate measurements.
-After the guest renderer landed at `950bfc08b`, repeating the same commands with
-fresh caches on lean-3 passed in 1,153 seconds including setup (job `375fbed5`).
+The rehearsal VM ran Ubuntu 24.04.5 LTS on a 2.20 GHz Intel Xeon with four vCPUs
+(two cores, two threads per core) and 16,369,264 KiB of RAM. The
+[benchmark VM](leanvm-dsl-assessment.md#2026-12-24--b3c9afd60) used the same CPU
+and OS. Both machines reported their configuration with these commands.
 
-On `f163e4bd6`, a clean run on lean-3 with fresh Cargo download and target
-directories took 972 seconds including setup (job `b7596304`). These are VM
-measurements. The GitHub job caches Cargo downloads only because the native
-kernels depend on the runner CPU. Each row gives elapsed time and peak process
-RSS from `/usr/bin/time -v` in `leanvm/`.
+```sh
+nproc && lscpu | grep -E '^CPU\(s\):|^Model name:|^Thread\(s\) per core:|^Core\(s\) per socket:|^Socket\(s\):' && grep -E '^MemTotal:' /proc/meminfo && grep '^PRETTY_NAME=' /etc/os-release && uname -srmo
+```
 
-| Command                                                                                                 | Elapsed | Peak RSS (KiB) |
-| ------------------------------------------------------------------------------------------------------- | ------: | -------------: |
-| `rustup show active-toolchain`                                                                          | 0:00.04 |          30920 |
-| `cargo test --release --locked --workspace`                                                             | 7:11.22 |        2729268 |
-| `cargo clippy --release --locked --workspace --all-targets -- -D warnings`                              | 0:16.59 |         465152 |
-| `cargo build --release --locked -p leanvm-conformance`                                                  | 1:03.80 |         447300 |
-| `uv run --script conformance/compare.py build-reference`                                                | 2:02.42 |         440688 |
-| `uv run --script conformance/compare.py run target/small --candidate target/release/leanvm-conformance` | 5:34.67 |        1076208 |
+The rehearsal used the `leanvm` steps from `.github/workflows/ci.yml` at
+`b3c9afd60`. It read each command and working directory from YAML, used a fresh
+source copy, Cargo home and target directories, and measured each step with
+`/usr/bin/time -v`. The worker supplied the checkout and uv. This measures a
+cold VM run without GitHub's setup and cache actions. The run took 1,254 seconds
+including setup. All steps passed and all seven small cases cross-verified.
+
+| Directory              | Command                                                                                                 | Elapsed | Peak process RSS (KiB) |
+| ---------------------- | ------------------------------------------------------------------------------------------------------- | ------: | ---------------------: |
+| `leanvm/`              | `rustup show active-toolchain`                                                                          | 0:00.10 |                 30,856 |
+| `leanvm/`              | `cargo test --release --locked --workspace`                                                             | 9:53.44 |              5,552,824 |
+| `leanvm/`              | `cargo clippy --release --locked --workspace --all-targets -- -D warnings`                              | 0:18.22 |                465,120 |
+| `leanvm/two_carriers/` | `cargo test --release --locked --workspace`                                                             | 1:38.33 |                549,432 |
+| `leanvm/two_carriers/` | `cargo clippy --release --locked --workspace --all-targets -- -D warnings`                              | 0:10.73 |                465,412 |
+| `leanvm/`              | `cargo build --release --locked -p leanvm-conformance`                                                  | 1:05.66 |                451,212 |
+| `leanvm/`              | `uv run --script conformance/compare.py build-reference`                                                | 2:03.83 |                446,220 |
+| `leanvm/`              | `uv run --script conformance/compare.py run target/small --candidate target/release/leanvm-conformance` | 5:31.61 |              1,079,728 |
+
+After the run,
+`du -sh leanvm/target/release leanvm/target/reference/target leanvm/target/small leanvm/two_carriers/target "$CARGO_HOME"`
+reported 618 MiB, 234 MiB, 900 MiB, 230 MiB and 275 MiB respectively.
+`du -sh leanvm/target` reported 1.8 GiB. The workflow caches Cargo downloads
+only because the native kernels depend on the runner CPU.
+
+### leanVM release checks — 2026-12-24
+
+The source revision for these checks is `b3c9afd60` unless stated otherwise. The
+diff to `66d1d443a` contains only the five leanVM documentation files. The
+campaign began on `b3c9afd60`. Subsequent changes were confined to
+documentation, the campaign driver and one bytecode test file. At `98794d075`
+the driver uses one build directory per workspace because sharing a directory
+could run the other workspace's test binary.
+
+The run repeated the four commands in the
+[guest comparison](#lvm-004-guest-against-the-pin--2026-12-24). The guest digest
+and all 188 constants matched. All seven small proofs matched byte for byte and
+cross-verified.
+
+The benchmark ran at the
+[README sizes](leanvm-dsl-assessment.md#readme-size-measurements) alone on its
+VM. In `leanvm/`, the build commands were the same as for the small proofs. The
+comparison used
+`uv run --script conformance/compare.py run "$dest/readme" --candidate target/release/leanvm-conformance --readme --repeat 5`
+with `dest` set to an empty output directory. All five cases agreed and
+cross-verified.
+
+The same VM ran the [LeanDA control](leanvm-dsl-assessment.md#leanda-control) in
+`leanvm/` with the same drivers and destination.
+
+```sh
+uv run --script tools/ab_times.py --case da --size 32 --rounds 10 --json "$dest/da.json" reference=target/reference/target/release/leanvm-conformance again=target/reference/target/release/leanvm-conformance ours=target/release/leanvm-conformance
+```
+
+The run reused the two XMSS leaf proofs from the README run for the
+[recursion control](leanvm-dsl-assessment.md#recursion-control). The directory
+and `dest` are the same as for the LeanDA control.
+
+```sh
+uv run --no-project python -c 'from tools import ab_times as ab
+from pathlib import Path
+from argparse import Namespace
+import json,logging,shutil,sys
+logging.basicConfig(level=logging.INFO)
+dest=Path(sys.argv[1])
+root=dest/"control"
+ref=Path("target/reference/target/release/leanvm-conformance").resolve()
+builds={"reference":ref,"again":ref,"ours":Path("target/release/leanvm-conformance").resolve()}
+for label in builds:
+    for child in ("xmss","second"):
+        shutil.copytree(dest/"readme"/"reference"/child,root/label/child,dirs_exist_ok=True)
+args=Namespace(case="recursion",size=1300,rounds=20,threads=4,stages=False)
+rounds=ab.measure(builds,root,args)
+rows=[ab.compare(rounds,"reference",label,ab.WHOLE) for label in ("again","ours")]
+logging.info("%s",rows)
+(dest/"recursion.json").write_text(json.dumps({**vars(args),"rounds":rounds,"comparisons":rows},indent=2))' "$dest"
+```
+
+The two root packages that support leanVM passed their checks. All 144 tests
+passed. The doctest and Clippy commands also passed.
+
+```sh
+cargo nextest run --release --profile ci -p binary-air-macros -p air-syntax
+cargo test --release --doc -p binary-air-macros -p air-syntax
+cargo clippy --release --locked --all-targets -p binary-air-macros -p air-syntax -- -D warnings
+```
+
+#### Root workspace
+
+The release build and doctests passed. Nextest ran 1,945 tests and all passed.
+It skipped 86. The CI profile excludes the heavy recursion proofs in
+`recursive_proof`, `tree`, `root` and `segment_leaf`.
+
+```sh
+rustup show active-toolchain
+rustup target add riscv32im-unknown-none-elf
+cargo build --release
+cargo nextest run --release --workspace --profile ci
+cargo test --release --doc --workspace
+```
+
+The two Stwo packages passed all 281 tests and their doctests. Root Clippy
+completed with the repository's warning cap.
+
+```sh
+cargo nextest run --release --locked --manifest-path external/stwo/Cargo.toml --target-dir target --package stwo --package stwo-constraint-framework --features prover
+cargo test --release --doc --locked --manifest-path external/stwo/Cargo.toml --target-dir target --package stwo --package stwo-constraint-framework --features prover
+cargo clippy --release --message-format json --locked -- --cap-lints=warn --no-deps
+```
+
+At `98794d075`, `prek run --all-files` passed both the external directory guard
+and Trunk.
+
+In `leanvm/` at `782a99fd1`, both implementations agreed on the six cases in the
+zero-word test. The conformance crate passed.
+
+```sh
+cargo test --release --locked -p conformance --test bytecode_shape a_zero_word_is_not_an_instruction
+cargo test --release --locked -p conformance
+```
+
+#### Rule removal campaign
+
+The three filters below partition the rules listed by
+`uv run --script tools/mutate.py --list` in `leanvm/`. Each run used its own
+output directory `$dest`.
+
+```sh
+/usr/bin/time -v uv run --script tools/mutate.py --only '^(?!(word|protocol|carrier)\.|count\.product$)' --report "$dest/part-1.json"
+/usr/bin/time -v uv run --script tools/mutate.py --only '^(word\.(output|input)_|count\.product$)' --report "$dest/part-2.json"
+/usr/bin/time -v uv run --script tools/mutate.py --only '^(word\.flag_|protocol\.|carrier\.)' --report "$dest/part-3.json"
+```
+
+The third filter finished the pinned machine's rules and stopped during the
+second machine's baseline. The corrected driver at `98794d075` runs the
+remaining carrier cases with this command. Each rule counts once, including
+rules repeated for confirmation.
+
+```sh
+/usr/bin/time -v uv run --script tools/mutate.py --only '^carrier\.' --report "$dest/carrier-fixed.json"
+```
+
+The four reports covered 337, 51, 21 and 30 distinct rules respectively. Their
+combined rule names matched all 439 entries in `--list` without duplicates.
+Rechecking the test names, fingerprints and verdicts gave 431 accepted
+forgeries, four changes of rejection error and four failures of honest execution
+alone. No removal survived.
 
 ## Project finish line
 
