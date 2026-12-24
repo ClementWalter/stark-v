@@ -1,11 +1,14 @@
-//! `leanvm/two_carriers` proves another machine by the same sources: nothing in it differs but what it declares and
-//! what it forges.
+//! The second machine shares the protocol sources and supplies its own declaration and CPU tests.
 
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// The files of that workspace's crates that are its own.
-const OWN: [&str; 2] = ["lean_vm_core/src/cpu/forged.rs", "verifier/src/machine.rs"];
+const OWN: [&str; 3] = [
+    "lean_vm_core/src/cpu/forged.rs",
+    "lean_vm_core/src/cpu/tests.rs",
+    "verifier/src/machine.rs",
+];
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -27,7 +30,7 @@ fn walk(path: &Path, files: &mut Vec<PathBuf>) {
 
 /// Its crates' files that are not links to the files of the same names.
 #[test]
-fn only_the_declaration_and_the_forgeries_are_its_own() {
+fn only_the_declaration_and_cpu_tests_are_its_own() {
     let second = root().join("two_carriers/crates");
     let mut files = Vec::new();
     walk(&second, &mut files);
