@@ -77,7 +77,7 @@ fn the_permuting_tables_differ_in_height() {
     );
 }
 
-/// The run where every `SET` row, and the cell they write, hold the word `column` with one bit flipped.
+/// The altered word also changes the cell when the memory tuple reads it.
 fn false_word(column: usize, limb: E) -> Machine {
     let mut machine = HONEST.clone();
     for row in &mut machine.rows[OP_SET] {
@@ -88,10 +88,18 @@ fn false_word(column: usize, limb: E) -> Machine {
 }
 
 #[rstest]
-#[case::first(set::OUT, E::new(1, 0, 0))]
-#[case::second(set::OUT + 1, E::new(0, 1, 0))]
-fn an_output_word_that_is_not_the_permutations_is_rejected(#[case] column: usize, #[case] limb: E) {
-    assert_eq!(verdict(&false_word(column, limb)), Some(KeccakProduct));
+fn an_output_word_that_is_not_the_permutations_is_rejected(
+    #[values(
+        0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24
+    )]
+    word: usize,
+) {
+    let limb = match word {
+        0 => E::ONE,
+        1 => E::new(0, 1, 0),
+        _ => E::ZERO,
+    };
+    assert_eq!(verdict(&false_word(set::OUT + word, limb)), Some(KeccakProduct));
 }
 
 #[test]

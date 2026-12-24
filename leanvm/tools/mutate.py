@@ -735,13 +735,13 @@ def carriers() -> Iterator[Mutation]:
         return Mutation(f"carrier.set.{rule}", changed, owner, "two_carriers")
 
     batched = "add_word(weights, WINDOWS.get(table, w), scale);"
-    for index, owner in enumerate(
-        (
-            case("forged::an_output_word", "first"),
-            case("forged::an_output_word", "second"),
-            "forged::an_input_word",
+    # SET declares the complete output followed by its one input word.
+    for index in range(26):
+        owner = (
+            at("forged::an_output_word", "word", index)
+            if index < 25
+            else "forged::an_input_word"
         )
-    ):
         dropped = f"let scale = if table == crate::layout::OP_SET && w == {index} {{ E::ZERO }} else {{ scale }};"
         yield second(
             f"word_{index}", owner, ("words", batched, f"{dropped} {batched}")
